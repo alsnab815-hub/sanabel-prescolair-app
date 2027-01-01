@@ -187,9 +187,9 @@ try {
   assert.equal(full1.json.formProgress.completedPartsCount, 1);
   assert.equal(full1.json.formProgress.totalAssignedParts, 1);
 
-  // إعادة حفظ نفس الجزء قبل الإرسال فقط (مسودة) -> ثم اختبار منع التعديل/الحذف بعد الإرسال
+  // اختبار الحفظ التلقائي للمسودة (isAutoSave: true) واسترجاعها بعد الخروج والعودة دون اعتبارها مرسلة
   const p2Test = boot0.json.periods.find((p) => p.code === 'P2');
-  const draftToDelete = await api('/api/teacher/assessments', {
+  const autoSavedDraft = await api('/api/teacher/assessments', {
     method: 'POST',
     token: eng1Token,
     body: {
@@ -197,10 +197,36 @@ try {
       periodId: p2Test.id,
       specialty: 'Anglais',
       results: { [eng1Keys[0]]: 'acquired' },
+      generalNotes: 'ملاحظة مسودة محفوظة تلقائياً',
+      isAutoSave: true,
+      submitForValidation: true, // يجب أن يتجاهل الخادم الإرسال عند الحفظ التلقائي وتبقى مسودة
     },
   });
-  assert.equal(draftToDelete.status, 200);
-  const delDraftOk = await api(`/api/teacher/assessments/${draftToDelete.json.assessment.id}`, {
+  assert.equal(autoSavedDraft.status, 200);
+  assert.equal(
+    autoSavedDraft.json.assessment.validationStatus,
+    'draft',
+    'Auto-save must NEVER submit or finalize a draft'
+  );
+  assert.equal(autoSavedDraft.json.formProgress.isFormComplete, false);
+  assert.ok(
+    Array.isArray(autoSavedDraft.json.formProgress.missingParts) &&
+      autoSavedDraft.json.formProgress.missingParts.length === 1,
+    'Missing parts must report remaining skills for incomplete draft'
+  );
+
+  // محاكاة الخروج والعودة واسترجاع المسودة من قاعدة البيانات
+  const resumedDraft = await api(
+    `/api/teacher/assessments?childId=${ch1.json.id}&periodId=${p2Test.id}&specialty=Anglais`,
+    { token: eng1Token }
+  );
+  assert.equal(resumedDraft.status, 200);
+  assert.equal(resumedDraft.json.assessment.id, autoSavedDraft.json.assessment.id);
+  assert.equal(resumedDraft.json.assessment.validationStatus, 'draft');
+  assert.equal(resumedDraft.json.assessment.generalNotes, 'ملاحظة مسودة محفوظة تلقائياً');
+  assert.equal(resumedDraft.json.results[eng1Keys[0]], 'acquired');
+
+  const delDraftOk = await api(`/api/teacher/assessments/${autoSavedDraft.json.assessment.id}`, {
     method: 'DELETE',
     token: eng1Token,
   });
@@ -348,6 +374,11 @@ try {
   assert.equal(saveFr2.json.formProgress.ownPartComplete, true);
   assert.equal(saveFr2.json.formProgress.ownPartPercent, 100);
   assert.equal(saveFr2.json.formProgress.isFormComplete, false);
+  assert.ok(
+    Array.isArray(saveFr2.json.formProgress.missingParts) &&
+      saveFr2.json.formProgress.missingParts.some((m) => m.specialty === 'Anglais'),
+    'Missing parts must identify the pending Anglais educator'
+  );
   assert.equal(saveFr2.json.formProgress.completedPartsCount, 1);
   assert.equal(saveFr2.json.formProgress.totalAssignedParts, 2);
   const expectedPctAfterFr = Math.round(

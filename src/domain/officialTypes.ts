@@ -471,6 +471,24 @@ export interface TeacherFormProgressSummaryDto {
   ownPartPercent: number;
   ownEvaluatedCount: number;
   ownRequiredCount: number;
+  totalRequiredSkills?: number;
+  totalEvaluatedSkills?: number;
+  completedParts?: Array<{
+    specialty: Specialty;
+    teacherName: string;
+    partPercent: number;
+    evaluatedCount: number;
+    requiredCount: number;
+    remainingCount: number;
+  }>;
+  missingParts?: Array<{
+    specialty: Specialty;
+    teacherName: string;
+    partPercent: number;
+    evaluatedCount: number;
+    requiredCount: number;
+    remainingCount: number;
+  }>;
 }
 
 export interface CollaborativeReportStatusDto {

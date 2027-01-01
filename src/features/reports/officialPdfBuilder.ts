@@ -37,8 +37,9 @@ function defaultLogoSvg(size = 58): string {
 }
 
 function renderLogoHtml(inst: InstitutionSettingsDto, size = 58): string {
-  if (inst.logoDataUrl) {
-    return `<img src="${inst.logoDataUrl}" alt="${esc(inst.nameAr)}" style="width:${size}px;height:${size}px;object-fit:contain;border-radius:10px;border:1px solid #BAE6FD;background:#fff;padding:2px;" />`;
+  const src = inst.logoDataUrl || inst.logoUrl || '';
+  if (src) {
+    return `<img src="${esc(src)}" alt="${esc(inst.nameAr)}" crossorigin="anonymous" style="width:${size}px;height:${size}px;object-fit:contain;border-radius:10px;border:1px solid #BAE6FD;background:#fff;padding:2px;display:block;" />`;
   }
   return defaultLogoSvg(size);
 }
@@ -61,17 +62,78 @@ function openPrintHtml(html: string): boolean {
 }
 
 /**
- * استمارة تقييم مكتسبات الطفل الرسمية (Fiche d'évaluation des acquis de l'enfant) بصيغة A4.
- * تحترم اتجاه RTL للعربية والقرآن، واتجاه LTR الدقيق للفرنسية والإنجليزية وبطاقة البيانات الفرنسية.
+ * بناء كتل استمارة تقييم مكتسبات الطفل (لطفل واحد فقط بدقة وعزل تام).
+ * يُستخدم لكلٍّ من التنزيل المباشر بصيغة PDF والطباعة A4.
  */
-export function printOfficialChildReport(report: ParentPortalResponse): boolean {
+function buildOfficialChildReportBlocks(report: ParentPortalResponse): {
+  safeFileName: string;
+  footerText: string;
+  blocks: string[];
+} | null {
   const child = report.selectedChild;
-  if (!child) return false;
+  if (!child) return null;
   const inst = report.institution;
   const period = report.periods.find((p) => p.id === report.selectedPeriodId);
   const sum = report.generalSummary;
   const footerText = `${inst.nameAr} — ${inst.nameFr}`.replace(/"/g, "'");
-  const safeFileName = `Fiche_Evaluation_Acquis_${child.fullName.replace(/\s+/g, '_')}`;
+  const safeChildSlug = child.fullName
+    .trim()
+    .replace(/[^\p{L}\p{N}_-]+/gu, '_')
+    .replace(/^_+|_+$/g, '') || 'Enfant';
+  const safeFileName = `Fiche_Evaluation_Acquis_${safeChildSlug}`;
+
+  // أحدث تاريخ تقييم وتاريخ المصادقة الإدارية (مع التحقق من وجود مصادقة رسمية)
+  const evaluatedSections = report.sections.filter((s) => s.evaluated || s.domains.length > 0);
+  const latestUpdatedMs = evaluatedSections.reduce((max, s) => {
+    const t = s.updatedAt ? new Date(s.updatedAt).getTime() : 0;
+    return Number.isFinite(t) && t > max ? t : max;
+  }, 0);
+  const evaluationDateLabel = latestUpdatedMs
+    ? new Date(latestUpdatedMs).toLocaleDateString('fr-FR', {
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+      })
+    : new Date().toLocaleDateString('fr-FR', {
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+      });
+
+  const validatedSections = evaluatedSections.filter((s) =>
+    ['validated', 'sent_to_parent', 'viewed_by_parent'].includes(s.validationStatus || '')
+  );
+  const isAdminValidated = validatedSections.length > 0;
+  const latestValidatedMs = validatedSections.reduce((max, s) => {
+    const t = s.validatedAt ? new Date(s.validatedAt).getTime() : 0;
+    return Number.isFinite(t) && t > max ? t : max;
+  }, 0);
+  const validatedDateLabel = latestValidatedMs
+    ? new Date(latestValidatedMs).toLocaleDateString('fr-FR', {
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+      })
+    : evaluationDateLabel;
+
+  // أسماء المربيات والأساتذة المعنيين بهذا الطفل في هذه الفترة
+  const teacherNamesSet = new Map<string, Set<string>>();
+  for (const c of report.contributors || []) {
+    if (!c.teacherName) continue;
+    if (!teacherNamesSet.has(c.teacherName)) teacherNamesSet.set(c.teacherName, new Set());
+    teacherNamesSet.get(c.teacherName)!.add(c.specialty);
+  }
+  for (const s of evaluatedSections) {
+    if (!s.teacherName) continue;
+    if (!teacherNamesSet.has(s.teacherName)) teacherNamesSet.set(s.teacherName, new Set());
+    teacherNamesSet.get(s.teacherName)!.add(s.specialty);
+  }
+  const teachersDisplay =
+    teacherNamesSet.size > 0
+      ? Array.from(teacherNamesSet.entries())
+          .map(([name, specs]) => `${name} (${Array.from(specs).join(' / ')})`)
+          .join(' • ')
+      : '—';
 
   const statusPill = (
     specialty: 'Arabe' | 'Français' | 'Anglais' | 'Coran',
@@ -87,164 +149,487 @@ export function printOfficialChildReport(report: ParentPortalResponse): boolean 
           : status === 'not_evaluated'
             ? { bg: '#f1f5f9', fg: '#475569', bd: '#cbd5e1' }
             : { bg: '#fee2e2', fg: '#b91c1c', bd: '#fca5a5' };
-    return `<span style="display:inline-flex;align-items:center;gap:5px;padding:3px 9px;border-radius:999px;font-weight:700;font-size:8.8pt;background:${colors.bg};color:${colors.fg};border:1px solid ${colors.bd};white-space:nowrap;">
+    return `<span style="display:inline-flex;align-items:center;gap:5px;padding:3px 9px;border-radius:999px;font-weight:700;font-size:8.6pt;background:${colors.bg};color:${colors.fg};border:1px solid ${colors.bd};white-space:nowrap;">
       <span style="width:7px;height:7px;border-radius:50%;background:${meta.dotColor};display:inline-block;"></span>
       ${esc(meta.label)}
     </span>`;
   };
 
-  const sectionsHtml = SPECIALTIES.map((sp) => {
+  // تجميع نقاط القوة (المهارات المكتسبة) والمهارات التي تحتاج إلى مزيد من التطوير
+  const acquiredHighlights: string[] = [];
+  const developmentSkills: Array<{ title: string; domain: string; status: string }> = [];
+  for (const sp of SPECIALTIES) {
     const sec = report.sections.find((s) => s.specialty === sp.code);
-    if (!sec || sec.domains.length === 0) return '';
+    if (!sec) continue;
+    for (const dom of sec.domains) {
+      const domLabel = pickDomainTitle(sp.code, dom.titleAr, dom.titleFr);
+      for (const sub of dom.subdomains) {
+        for (const sk of sub.skills) {
+          const skLabel = pickSkillTitle(sp.code, sk.titleAr, sk.titleFr);
+          if (sk.status === 'acquired' && acquiredHighlights.length < 10) {
+            acquiredHighlights.push(skLabel);
+          } else if (
+            (sk.status === 'in_progress' || sk.status === 'not_acquired') &&
+            developmentSkills.length < 10
+          ) {
+            developmentSkills.push({
+              title: skLabel,
+              domain: domLabel,
+              status: sk.status,
+            });
+          }
+        }
+      }
+    }
+  }
+
+  const blocks: string[] = [];
+
+  // الكتلة 1: رأس الوثيقة الرسمي + بطاقة معلومات الطفل كاملة
+  blocks.push(`
+    <div dir="rtl" style="border-bottom:3px solid #7A1C32;padding-bottom:10px;display:flex;justify-content:space-between;align-items:center;gap:14px;">
+      <div style="display:flex;align-items:center;gap:12px;">
+        ${renderLogoHtml(inst, 60)}
+        <div>
+          <div style="font-weight:800;font-size:13pt;color:#5C1224;">${esc(inst.nameAr)}</div>
+          <div dir="ltr" style="font-weight:700;font-size:9.3pt;color:#0369A1;text-align:right;">${esc(inst.nameFr)}</div>
+          ${inst.address ? `<div style="font-size:8.2pt;color:#475569;margin-top:2px;">العنوان: ${esc(inst.address)}</div>` : ''}
+        </div>
+      </div>
+      <div dir="ltr" style="text-align:left;background:#F0F9FF;border:1px solid #BAE6FD;border-radius:10px;padding:7px 12px;">
+        <div style="font-size:7.8pt;color:#475569;">Année scolaire</div>
+        <div style="font-weight:800;font-size:10.4pt;color:#5C1224;">${esc(report.activeSchoolYear.label)}</div>
+        ${period ? `<div style="font-size:8.3pt;color:#0369A1;font-weight:700;margin-top:2px;">${esc(period.nameFr)}</div>` : ''}
+      </div>
+    </div>
+
+    <div style="text-align:center;margin:12px 0;padding:8px 12px;background:#FDF2F4;border:1px solid #F8DCE2;border-radius:10px;">
+      <div style="font-weight:800;font-size:12.5pt;color:#5C1224;">استمارة تقييم مكتسبات الطفل</div>
+      <div dir="ltr" style="font-weight:700;font-size:10.2pt;letter-spacing:0.3px;color:#7A1C32;margin-top:2px;">Fiche d'évaluation des acquis de l'enfant</div>
+    </div>
+
+    <table dir="ltr" style="width:100%;border-collapse:collapse;border:1px solid #BAE6FD;font-size:9pt;text-align:left;">
+      <tr>
+        <td style="padding:7px 10px;background:#F0F9FF;font-weight:700;color:#075985;width:24%;border:1px solid #BAE6FD;">Nom et prénom :</td>
+        <td style="padding:7px 10px;font-weight:800;color:#5C1224;width:28%;border:1px solid #BAE6FD;"><span dir="auto">${esc(child.fullName)}</span></td>
+        <td style="padding:7px 10px;background:#F0F9FF;font-weight:700;color:#075985;width:20%;border:1px solid #BAE6FD;">Niveau / Classe :</td>
+        <td style="padding:7px 10px;font-weight:700;width:28%;border:1px solid #BAE6FD;">${esc(child.levelNameFr)} — <strong>${esc(child.classCode)}</strong></td>
+      </tr>
+      <tr>
+        <td style="padding:7px 10px;background:#F0F9FF;font-weight:700;color:#075985;border:1px solid #BAE6FD;">Période scolaire :</td>
+        <td style="padding:7px 10px;font-weight:700;border:1px solid #BAE6FD;"><span dir="auto">${esc(period?.nameAr || period?.nameFr || '')}</span></td>
+        <td style="padding:7px 10px;background:#F0F9FF;font-weight:700;color:#075985;border:1px solid #BAE6FD;">Date d'évaluation :</td>
+        <td style="padding:7px 10px;font-weight:700;border:1px solid #BAE6FD;">${esc(evaluationDateLabel)}</td>
+      </tr>
+      <tr>
+        <td style="padding:7px 10px;background:#F0F9FF;font-weight:700;color:#075985;border:1px solid #BAE6FD;">Éducatrices / Enseignants :</td>
+        <td colspan="3" style="padding:7px 10px;font-weight:600;color:#1e293b;border:1px solid #BAE6FD;"><span dir="auto">${esc(teachersDisplay)}</span></td>
+      </tr>
+    </table>
+  `);
+
+  // الكتلة 2: الملخص العام + نقاط القوة + المهارات التي تحتاج إلى مزيد من التطوير
+  if (sum?.hasAnyEvaluation) {
+    const progressPct = Math.max(0, Math.min(100, sum.overallProgressPercent || 0));
+    const strengthsListHtml =
+      sum.progressingDomains.length > 0
+        ? `<ul style="margin:4px 0 0;padding-right:16px;font-size:8.3pt;color:#14532d;line-height:1.55;">
+            ${sum.progressingDomains
+              .map(
+                (d) =>
+                  `<li><strong>${esc(d.titleAr)}</strong> (${d.acquiredCount}/${d.evaluatedCount} مكتسب — ${d.progressPercent}%)</li>`
+              )
+              .join('')}
+          </ul>`
+        : acquiredHighlights.length > 0
+          ? `<div style="margin-top:4px;font-size:8.3pt;color:#14532d;line-height:1.55;">${esc(acquiredHighlights.slice(0, 5).join(' • '))}</div>`
+          : `<div style="margin-top:4px;font-size:8.2pt;color:#475569;">يواصل الطفل بناء مكتسباته الأساسية بتشجيع ومواكبة مستمرة.</div>`;
+
+    const needsListHtml =
+      developmentSkills.length > 0
+        ? `<ul style="margin:4px 0 0;padding-right:16px;font-size:8.3pt;color:#7c2d12;line-height:1.55;">
+            ${developmentSkills
+              .slice(0, 6)
+              .map(
+                (sk) =>
+                  `<li><strong>${esc(sk.title)}</strong> <span style="color:#64748b;">(${esc(sk.domain)})</span></li>`
+              )
+              .join('')}
+          </ul>`
+        : sum.domainsNeedingSupport.length > 0
+          ? `<ul style="margin:4px 0 0;padding-right:16px;font-size:8.3pt;color:#7c2d12;line-height:1.55;">
+              ${sum.domainsNeedingSupport.map((d) => `<li>${esc(d.titleAr)}</li>`).join('')}
+            </ul>`
+          : `<div style="margin-top:4px;font-size:8.2pt;color:#15803d;font-weight:600;">مكتسبات ممتازة في جميع المهارات المقوَّمة لهذه الفترة.</div>`;
+
+    blocks.push(`
+      <section dir="rtl" class="avoid-break" style="margin-top:12px;border:1px solid #BAE6FD;background:#F0F9FF;border-radius:10px;padding:10px 12px;">
+        <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px;margin-bottom:6px;">
+          <div style="font-weight:800;font-size:10pt;color:#5C1224;">ملخص مكتسبات الطفل — Synthèse des acquis de l'enfant</div>
+          ${sum.totalEvaluatedSkills > 0 ? `<span style="background:#7A1C32;color:#ffffff;padding:2px 10px;border-radius:999px;font-size:8.4pt;font-weight:800;">نسبة التقدم العام: ${progressPct}%</span>` : ''}
+        </div>
+        ${
+          sum.totalEvaluatedSkills > 0
+            ? `<div style="height:8px;width:100%;background:#e2e8f0;border-radius:999px;overflow:hidden;margin-bottom:8px;">
+                <div style="height:100%;width:${progressPct}%;background:linear-gradient(90deg,#7A1C32,#0284C7);border-radius:999px;"></div>
+              </div>`
+            : ''
+        }
+        <div style="display:flex;flex-wrap:wrap;gap:8px;font-size:8.4pt;margin-bottom:8px;">
+          <span style="background:#dcfce7;color:#15803d;border:1px solid #86efac;padding:2px 9px;border-radius:999px;font-weight:700;">مكتسب / Acquis: ${sum.acquiredCount}</span>
+          <span style="background:#ffedd5;color:#c2410c;border:1px solid #fdba74;padding:2px 9px;border-radius:999px;font-weight:700;">في طور الاكتساب / En cours: ${sum.inProgressCount}</span>
+          <span style="background:#fee2e2;color:#b91c1c;border:1px solid #fca5a5;padding:2px 9px;border-radius:999px;font-weight:700;">غير مكتسب / Non acquis: ${sum.notAcquiredCount}</span>
+          ${sum.quranSummary.evaluatedCount > 0 ? `<span style="background:#ffffff;color:#5C1224;border:1px solid #F8DCE2;padding:2px 9px;border-radius:999px;font-weight:700;">القرآن الكريم: ${sum.quranSummary.memorizedCount} / ${sum.quranSummary.evaluatedCount} سورة متقنة</span>` : ''}
+        </div>
+
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
+          <div style="background:#f0fdf4;border:1px solid #bbf7d0;border-radius:8px;padding:8px 10px;">
+            <div style="font-weight:800;font-size:8.8pt;color:#15803d;">نقاط القوة — Points forts</div>
+            ${strengthsListHtml}
+          </div>
+          <div style="background:#fff7ed;border:1px solid #fed7aa;border-radius:8px;padding:8px 10px;">
+            <div style="font-weight:800;font-size:8.8pt;color:#c2410c;">مهارات تحتاج إلى تطوير — À renforcer</div>
+            ${needsListHtml}
+          </div>
+        </div>
+      </section>
+    `);
+  }
+
+  // الكتل 3..N: كل مجال داخل كل تخصص في كتلة مستقلة لضمان توزيع نظيف ومريح على الصفحات
+  for (const sp of SPECIALTIES) {
+    const sec = report.sections.find((s) => s.specialty === sp.code);
+    if (!sec || sec.domains.length === 0) continue;
 
     const loc = getSpecialtyLocale(sp.code);
     const isLtr = loc.dir === 'ltr';
     const align = isLtr ? 'left' : 'right';
     const borderSide = isLtr ? 'border-left:3px solid #0284C7;' : 'border-right:3px solid #0284C7;';
     const isPureEnglish = sp.code === 'Anglais';
+    const teacherBadge = sec.teacherName
+      ? `<span style="font-size:8.4pt;background:rgba(255,255,255,0.18);padding:2px 9px;border-radius:999px;">${esc(loc.teacherLabel)}: ${esc(sec.teacherName)}</span>`
+      : '';
 
-    const domainsHtml = sec.domains
-      .map((dom) => {
-        const domTitle = pickDomainTitle(sp.code, dom.titleAr, dom.titleFr);
-        const subsHtml = dom.subdomains
-          .map((sub) => {
-            const subTitle = pickDomainTitle(sp.code, sub.titleAr, sub.titleFr);
-            const rowsHtml = sub.skills
-              .map((sk) => {
-                const skTitle = pickSkillTitle(sp.code, sk.titleAr, sk.titleFr);
-                // في القسم الإنجليزي يُمنع ظهور أي عبارة عربية أو فرنسية
-                const showDesc = !isPureEnglish && sk.descriptionAr;
-                const showTip = !isPureEnglish && sk.status !== 'acquired' && sk.supportTipAr;
-                return `<tr>
-                  <td style="padding:6px 8px;border-bottom:1px solid #e2e8f0;vertical-align:top;text-align:${align};">
-                    <div style="font-weight:700;color:#0f172a;font-size:9.3pt;">${esc(skTitle)}</div>
-                    ${showDesc ? `<div style="font-size:8.2pt;color:#475569;margin-top:2px;">${esc(sk.descriptionAr)}</div>` : ''}
-                    ${showTip ? `<div style="font-size:8.1pt;color:#7A1C32;margin-top:2px;">${esc(loc.supportTipPrefix)} ${esc(sk.supportTipAr)}</div>` : ''}
-                  </td>
-                  <td style="padding:6px 8px;border-bottom:1px solid #e2e8f0;text-align:center;vertical-align:top;width:150px;">
-                    ${statusPill(sp.code, dom.scaleType, sk.status)}
-                  </td>
-                </tr>`;
-              })
-              .join('');
+    sec.domains.forEach((dom, domIdx) => {
+      const domTitle = pickDomainTitle(sp.code, dom.titleAr, dom.titleFr);
+      const subsHtml = dom.subdomains
+        .map((sub) => {
+          const subTitle = pickDomainTitle(sp.code, sub.titleAr, sub.titleFr);
+          const rowsHtml = sub.skills
+            .map((sk) => {
+              const skTitle = pickSkillTitle(sp.code, sk.titleAr, sk.titleFr);
+              const showDesc = !isPureEnglish && sk.descriptionAr;
+              const showTip = !isPureEnglish && sk.status !== 'acquired' && sk.supportTipAr;
+              return `<tr>
+                <td style="padding:6px 8px;border-bottom:1px solid #e2e8f0;vertical-align:top;text-align:${align};">
+                  <div style="font-weight:700;color:#0f172a;font-size:9.1pt;line-height:1.4;">${esc(skTitle)}</div>
+                  ${showDesc ? `<div style="font-size:8pt;color:#475569;margin-top:2px;">${esc(sk.descriptionAr)}</div>` : ''}
+                  ${showTip ? `<div style="font-size:8pt;color:#7A1C32;margin-top:2px;">${esc(loc.supportTipPrefix)} ${esc(sk.supportTipAr)}</div>` : ''}
+                </td>
+                <td style="padding:6px 8px;border-bottom:1px solid #e2e8f0;text-align:center;vertical-align:top;width:152px;">
+                  ${statusPill(sp.code, dom.scaleType, sk.status)}
+                </td>
+              </tr>`;
+            })
+            .join('');
 
-            return `<div style="margin-top:8px;">
-              <div style="background:#F0F9FF;${borderSide}padding:5px 9px;font-weight:700;font-size:9.3pt;color:#075985;text-align:${align};">
-                ${esc(subTitle)}
-                ${!isPureEnglish && sub.descriptionAr ? `<div style="font-weight:400;font-size:8.1pt;color:#475569;margin-top:1px;">${esc(sub.descriptionAr)}</div>` : ''}
-              </div>
-              <table dir="${loc.dir}" style="width:100%;border-collapse:collapse;margin-top:2px;">
-                <thead>
-                  <tr style="background:#f8fafc;border-bottom:1.5px solid #cbd5e1;">
-                    <th style="padding:5px 8px;text-align:${align};font-size:8.4pt;color:#334155;">${esc(loc.skillColHeader)}</th>
-                    <th style="padding:5px 8px;text-align:center;font-size:8.4pt;color:#334155;width:150px;">${esc(loc.resultColHeader)}</th>
-                  </tr>
-                </thead>
-                <tbody>${rowsHtml}</tbody>
-              </table>
-            </div>`;
-          })
-          .join('');
+          return `<div style="margin-top:7px;">
+            <div style="background:#F0F9FF;${borderSide}padding:5px 9px;font-weight:700;font-size:9pt;color:#075985;text-align:${align};">
+              ${esc(subTitle)}
+              ${!isPureEnglish && sub.descriptionAr ? `<div style="font-weight:400;font-size:7.9pt;color:#475569;margin-top:1px;">${esc(sub.descriptionAr)}</div>` : ''}
+            </div>
+            <table dir="${loc.dir}" style="width:100%;border-collapse:collapse;margin-top:2px;">
+              <thead>
+                <tr style="background:#f8fafc;border-bottom:1.5px solid #cbd5e1;">
+                  <th style="padding:5px 8px;text-align:${align};font-size:8.2pt;color:#334155;">${esc(loc.skillColHeader)}</th>
+                  <th style="padding:5px 8px;text-align:center;font-size:8.2pt;color:#334155;width:152px;">${esc(loc.resultColHeader)}</th>
+                </tr>
+              </thead>
+              <tbody>${rowsHtml}</tbody>
+            </table>
+          </div>`;
+        })
+        .join('');
 
-        const s = dom.summary;
-        const summaryLine = loc.formatDomainSummaryCounts(
-          s.acquiredCount,
-          s.inProgressCount,
-          s.notAcquiredCount,
-          s.progressPercent
-        );
-        const calcNote = loc.formatCalculationNote(
-          s.evaluatedCount,
-          dom.scaleType === 'quran_3'
-        );
-        const supportList = s.skillsNeedingSupport.length
-          ? `<div style="margin-top:4px;font-size:8.3pt;color:#334155;"><strong>${esc(loc.supportSkillsTitle)}</strong> ${esc(s.skillsNeedingSupport.map((x) => x.titleAr).join(', '))}</div>`
+      const s = dom.summary;
+      const summaryLine = loc.formatDomainSummaryCounts(
+        s.acquiredCount,
+        s.inProgressCount,
+        s.notAcquiredCount,
+        s.progressPercent
+      );
+      const supportList = s.skillsNeedingSupport.length
+        ? `<div style="margin-top:4px;font-size:8.1pt;color:#334155;"><strong>${esc(loc.supportSkillsTitle)}</strong> ${esc(s.skillsNeedingSupport.map((x) => x.titleAr).join('، '))}</div>`
+        : '';
+
+      const sectionHeader =
+        domIdx === 0
+          ? `<div dir="${loc.dir}" style="background:#7A1C32;color:#ffffff;padding:7px 12px;border-radius:8px;display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
+              <span style="font-weight:800;font-size:10.3pt;">${esc(loc.sectionTitle)}</span>
+              ${teacherBadge}
+            </div>`
           : '';
 
-        return `<div dir="${loc.dir}" style="border:1px solid #BAE6FD;border-radius:10px;margin-top:10px;overflow:hidden;text-align:${align};">
-          <div style="background:#FDF2F4;border-bottom:1px solid #F8DCE2;padding:7px 11px;">
-            <div style="font-weight:800;font-size:10.2pt;color:#5C1224;">${esc(domTitle)}</div>
-          </div>
-          <div style="padding:6px 10px 10px 10px;">
-            ${subsHtml}
-            <div class="avoid-break" style="margin-top:8px;padding:7px 10px;background:#F8FAFC;border:1px solid #e2e8f0;border-radius:8px;font-size:8.5pt;">
-              <strong style="color:#5C1224;">${esc(loc.domainSummaryTitle)}:</strong>
-              <span style="margin:0 6px;font-weight:700;color:#0f172a;">${esc(summaryLine)}</span>
-              <div style="font-size:7.9pt;color:#64748b;margin-top:2px;">${esc(calcNote)}</div>
-              ${supportList}
+      blocks.push(`
+        <section dir="${loc.dir}" style="margin-top:${domIdx === 0 ? '14px' : '10px'};">
+          ${sectionHeader}
+          <div style="border:1px solid #BAE6FD;border-radius:10px;overflow:hidden;text-align:${align};">
+            <div style="background:#FDF2F4;border-bottom:1px solid #F8DCE2;padding:7px 11px;">
+              <div style="font-weight:800;font-size:10pt;color:#5C1224;">${esc(domTitle)}</div>
+            </div>
+            <div style="padding:6px 10px 10px 10px;">
+              ${subsHtml}
+              <div class="avoid-break" style="margin-top:8px;padding:6px 10px;background:#F8FAFC;border:1px solid #e2e8f0;border-radius:8px;font-size:8.3pt;">
+                <strong style="color:#5C1224;">${esc(loc.domainSummaryTitle)}:</strong>
+                <span style="margin:0 6px;font-weight:700;color:#0f172a;">${esc(summaryLine)}</span>
+                ${supportList}
+              </div>
             </div>
           </div>
-        </div>`;
-      })
-      .join('');
+        </section>
+      `);
+    });
+  }
 
-    const teacherBadge = sec.teacherName
-      ? `<span style="font-size:8.4pt;background:rgba(255,255,255,0.16);padding:2px 8px;border-radius:999px;">${esc(loc.teacherLabel)}: ${esc(sec.teacherName)}</span>`
-      : '';
-
-    return `<section dir="${loc.dir}" style="margin-top:14px;">
-      <div style="background:#7A1C32;color:#ffffff;padding:7px 12px;border-radius:8px;display:flex;justify-content:space-between;align-items:center;">
-        <span style="font-weight:800;font-size:10.5pt;">${esc(loc.sectionTitle)}</span>
-        ${teacherBadge}
-      </div>
-      ${domainsHtml}
-    </section>`;
-  }).join('');
-
-  const contributorsHtml =
-    report.contributors && report.contributors.length > 0
-      ? `<section dir="rtl" class="avoid-break" style="margin-top:16px;border:1px solid #BAE6FD;border-radius:10px;overflow:hidden;">
-          <div style="background:#7A1C32;color:#ffffff;padding:7px 12px;font-weight:800;font-size:10pt;">
-            الملاحظات والتوصيات التربوية والفريق المساهم — Observations pédagogiques &amp; Équipe évaluatrice
-          </div>
-          <div style="padding:10px;">
-            ${report.contributors
-              .map((c) => {
-                const cLoc = getSpecialtyLocale(c.specialty);
-                const cAlign = cLoc.dir === 'ltr' ? 'left' : 'right';
-                return `<div dir="${cLoc.dir}" style="border:1px solid #e2e8f0;background:#F8FAFC;border-radius:8px;padding:8px 10px;margin-bottom:8px;text-align:${cAlign};">
-                  <div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:6px;border-bottom:1px solid #e2e8f0;padding-bottom:4px;margin-bottom:5px;">
-                    <strong style="color:#5C1224;font-size:9.3pt;">${esc(c.teacherName)}</strong>
-                    <span style="font-size:8.4pt;color:#0369A1;font-weight:700;">${esc(cLoc.sectionTitle)}</span>
-                  </div>
-                  ${c.generalNotes ? `<div style="font-size:8.7pt;margin-top:2px;"><strong>${esc(cLoc.generalNotesLabel)}:</strong> ${esc(c.generalNotes)}</div>` : ''}
-                  ${c.difficulties ? `<div style="font-size:8.7pt;margin-top:2px;"><strong>${esc(cLoc.difficultiesLabel)}:</strong> ${esc(c.difficulties)}</div>` : ''}
-                  ${c.supportNeeded ? `<div style="font-size:8.7pt;margin-top:2px;"><strong>${esc(cLoc.supportNeededLabel)}:</strong> ${esc(c.supportNeeded)}</div>` : ''}
-                  ${c.recommendations ? `<div style="font-size:8.7pt;margin-top:2px;"><strong>${esc(cLoc.recommendationsLabel)}:</strong> ${esc(c.recommendations)}</div>` : ''}
-                </div>`;
-              })
-              .join('')}
-          </div>
-        </section>`
-      : '';
-
-  const generalSummaryHtml = sum?.hasAnyEvaluation
-    ? `<section dir="rtl" class="avoid-break" style="margin-top:12px;border:1px solid #BAE6FD;background:#F0F9FF;border-radius:10px;padding:10px 12px;">
-        <div style="font-weight:800;font-size:10pt;color:#5C1224;margin-bottom:6px;">ملخص عام للتقدم التربوي — Synthèse générale des progrès</div>
-        <div style="display:flex;flex-wrap:wrap;gap:8px;font-size:8.6pt;margin-bottom:6px;">
-          <span style="background:#dcfce7;color:#15803d;border:1px solid #86efac;padding:2px 9px;border-radius:999px;font-weight:700;">مكتسب / Acquis: ${sum.acquiredCount}</span>
-          <span style="background:#ffedd5;color:#c2410c;border:1px solid #fdba74;padding:2px 9px;border-radius:999px;font-weight:700;">في طور الاكتساب / En cours: ${sum.inProgressCount}</span>
-          <span style="background:#fee2e2;color:#b91c1c;border:1px solid #fca5a5;padding:2px 9px;border-radius:999px;font-weight:700;">غير مكتسب / Non acquis: ${sum.notAcquiredCount}</span>
-          ${sum.totalEvaluatedSkills > 0 ? `<span style="background:#ffffff;color:#075985;border:1px solid #BAE6FD;padding:2px 9px;border-radius:999px;font-weight:700;">التقدم العام: ${sum.overallProgressPercent}%</span>` : ''}
-          ${sum.quranSummary.evaluatedCount > 0 ? `<span style="background:#ffffff;color:#5C1224;border:1px solid #F8DCE2;padding:2px 9px;border-radius:999px;font-weight:700;">القرآن الكريم: ${sum.quranSummary.memorizedCount} / ${sum.quranSummary.evaluatedCount} سورة متقنة</span>` : ''}
+  // كتلة ملاحظات المربيات والأساتذة عند توفرها
+  const contributorsWithNotes = (report.contributors || []).filter(
+    (c) => c.generalNotes || c.difficulties || c.supportNeeded || c.recommendations
+  );
+  if (contributorsWithNotes.length > 0) {
+    blocks.push(`
+      <section dir="rtl" class="avoid-break" style="margin-top:14px;border:1px solid #BAE6FD;border-radius:10px;overflow:hidden;">
+        <div style="background:#7A1C32;color:#ffffff;padding:7px 12px;font-weight:800;font-size:9.8pt;">
+          ملاحظات وتوصيات المربيات والأساتذة — Observations pédagogiques
         </div>
-        ${sum.progressingDomains.length > 0 ? `<div style="font-size:8.5pt;margin-top:3px;"><strong>مجالات يظهر فيها الطفل تقدماً:</strong> ${esc(sum.progressingDomains.map((d) => d.titleAr).join('، '))}</div>` : ''}
-        ${sum.domainsNeedingSupport.length > 0 ? `<div style="font-size:8.5pt;margin-top:3px;"><strong>مجالات تحتاج إلى مواكبة ودعم:</strong> ${esc(sum.domainsNeedingSupport.map((d) => d.titleAr).join('، '))}</div>` : ''}
-      </section>`
+        <div style="padding:10px;">
+          ${contributorsWithNotes
+            .map((c) => {
+              const cLoc = getSpecialtyLocale(c.specialty);
+              const cAlign = cLoc.dir === 'ltr' ? 'left' : 'right';
+              return `<div dir="${cLoc.dir}" style="border:1px solid #e2e8f0;background:#F8FAFC;border-radius:8px;padding:8px 10px;margin-bottom:8px;text-align:${cAlign};">
+                <div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:6px;border-bottom:1px solid #e2e8f0;padding-bottom:4px;margin-bottom:5px;">
+                  <strong style="color:#5C1224;font-size:9.2pt;">${esc(c.teacherName)}</strong>
+                  <span style="font-size:8.2pt;color:#0369A1;font-weight:700;">${esc(cLoc.sectionTitle)}</span>
+                </div>
+                ${c.generalNotes ? `<div style="font-size:8.5pt;margin-top:2px;"><strong>${esc(cLoc.generalNotesLabel)}:</strong> ${esc(c.generalNotes)}</div>` : ''}
+                ${c.difficulties ? `<div style="font-size:8.5pt;margin-top:2px;"><strong>${esc(cLoc.difficultiesLabel)}:</strong> ${esc(c.difficulties)}</div>` : ''}
+                ${c.supportNeeded ? `<div style="font-size:8.5pt;margin-top:2px;"><strong>${esc(cLoc.supportNeededLabel)}:</strong> ${esc(c.supportNeeded)}</div>` : ''}
+                ${c.recommendations ? `<div style="font-size:8.5pt;margin-top:2px;"><strong>${esc(cLoc.recommendationsLabel)}:</strong> ${esc(c.recommendations)}</div>` : ''}
+              </div>`;
+            })
+            .join('')}
+        </div>
+      </section>
+    `);
+  }
+
+  // كتلة المصادقة الإدارية وخانات التوقيعات الرسمية
+  const adminValidationBanner = isAdminValidated
+    ? `<div dir="rtl" style="margin-bottom:12px;border:1.5px solid #86efac;background:#f0fdf4;border-radius:10px;padding:9px 13px;display:flex;justify-content:space-between;align-items:center;gap:10px;">
+        <div>
+          <div style="font-weight:800;font-size:9.5pt;color:#15803d;">✓ مصادق عليها رسمياً من طرف إدارة ${esc(inst.nameAr)}</div>
+          <div dir="ltr" style="font-size:8.2pt;color:#166534;font-weight:600;text-align:right;">Validée officiellement par la direction — ${esc(inst.nameFr)}</div>
+        </div>
+        <div dir="ltr" style="background:#ffffff;border:1px solid #86efac;border-radius:8px;padding:4px 10px;font-size:8.3pt;font-weight:800;color:#15803d;white-space:nowrap;">
+          Validée le ${esc(validatedDateLabel)}
+        </div>
+      </div>`
     : '';
+
+  blocks.push(`
+    <section dir="rtl" class="avoid-break" style="margin-top:16px;">
+      ${adminValidationBanner}
+      <div style="display:grid;grid-template-columns:repeat(3, 1fr);gap:12px;">
+        <div style="border:1.5px solid #7A1C32;border-radius:10px;padding:10px;min-height:104px;display:flex;flex-direction:column;justify-content:space-between;">
+          <div style="text-align:center;border-bottom:1px dashed #cbd5e1;padding-bottom:6px;">
+            <div style="font-weight:800;font-size:9.2pt;color:#5C1224;">إمضاء الإدارة</div>
+            <div dir="ltr" style="font-size:7.8pt;color:#0369A1;">Signature de la direction</div>
+          </div>
+          <div style="height:56px;"></div>
+        </div>
+
+        <div style="border:1.5px solid #0284C7;border-radius:10px;padding:10px;min-height:104px;display:flex;flex-direction:column;justify-content:space-between;">
+          <div style="text-align:center;border-bottom:1px dashed #cbd5e1;padding-bottom:6px;">
+            <div style="font-weight:800;font-size:9.2pt;color:#5C1224;">إمضاء المربية أو الأستاذ</div>
+            <div dir="ltr" style="font-size:7.8pt;color:#0369A1;">Signature de l'éducatrice / de l'enseignant(e)</div>
+          </div>
+          <div style="height:56px;"></div>
+        </div>
+
+        <div style="border:1.5px solid #64748b;border-radius:10px;padding:10px;min-height:104px;display:flex;flex-direction:column;justify-content:space-between;">
+          <div style="text-align:center;border-bottom:1px dashed #cbd5e1;padding-bottom:6px;">
+            <div style="font-weight:800;font-size:9.2pt;color:#5C1224;">إمضاء ولي الأمر</div>
+            <div dir="ltr" style="font-size:7.8pt;color:#0369A1;">Signature du parent</div>
+          </div>
+          <div style="height:56px;"></div>
+        </div>
+      </div>
+    </section>
+  `);
+
+  return { safeFileName, footerText, blocks };
+}
+
+/**
+ * تنزيل تقرير الطفل مباشرة بصيغة PDF A4 (دون نوافذ منبثقة) مع توزيع منظم للكتل عبر الصفحات
+ * ودعم كامل للعربية RTL والفرنسية LTR وعزل تام لبيانات الطفل المحدد فقط.
+ */
+export async function downloadOfficialChildReportPdfDirect(
+  report: ParentPortalResponse
+): Promise<boolean> {
+  const built = buildOfficialChildReportBlocks(report);
+  if (!built) return false;
+
+  const [{ jsPDF }, html2canvasMod] = await Promise.all([
+    import('jspdf'),
+    import('html2canvas'),
+  ]);
+  const html2canvas = html2canvasMod.default;
+
+  const pdf = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
+  const pageWidth = pdf.internal.pageSize.getWidth();
+  const pageHeight = pdf.internal.pageSize.getHeight();
+  const marginX = 11;
+  const marginTop = 11;
+  const marginBottom = 14;
+  const contentWidthMm = pageWidth - marginX * 2;
+  const usableHeightMm = pageHeight - marginTop - marginBottom;
+
+  const host = document.createElement('div');
+  host.setAttribute('dir', 'rtl');
+  host.style.position = 'fixed';
+  host.style.left = '-12000px';
+  host.style.top = '0';
+  host.style.width = '760px';
+  host.style.background = '#ffffff';
+  host.style.color = '#0f172a';
+  host.style.fontFamily = "'Noto Sans Arabic', 'Cairo', 'Inter', 'Segoe UI', Tahoma, Arial, sans-serif";
+  host.style.boxSizing = 'border-box';
+  document.body.appendChild(host);
+
+  try {
+    if (document.fonts && document.fonts.ready) {
+      await document.fonts.ready;
+    }
+
+    let cursorY = marginTop;
+    let pageCount = 1;
+
+    for (const blockHtml of built.blocks) {
+      host.innerHTML = `<div style="padding:2px 4px 6px 4px;background:#ffffff;">${blockHtml}</div>`;
+      const canvas = await html2canvas(host, {
+        scale: 2,
+        useCORS: true,
+        backgroundColor: '#ffffff',
+        logging: false,
+      });
+
+      const blockHeightMm = (canvas.height * contentWidthMm) / canvas.width;
+
+      if (blockHeightMm <= usableHeightMm) {
+        // إذا لم تتسع الكتلة في المساحة المتبقية ننتقل لصفحة جديدة لتجنب قصّ النصوص
+        if (cursorY > marginTop && cursorY + blockHeightMm > pageHeight - marginBottom) {
+          pdf.addPage();
+          pageCount++;
+          cursorY = marginTop;
+        }
+        const imgData = canvas.toDataURL('image/png');
+        pdf.addImage(imgData, 'PNG', marginX, cursorY, contentWidthMm, blockHeightMm, undefined, 'FAST');
+        cursorY += blockHeightMm + 2;
+      } else {
+        // للكتل الطويلة جداً (مجال يحتوي مهارات كثيرة): نقسّمها إلى شرائح نظيفة
+        if (cursorY > marginTop) {
+          pdf.addPage();
+          pageCount++;
+          cursorY = marginTop;
+        }
+        const pxPerMm = canvas.width / contentWidthMm;
+        const sliceHeightPx = Math.floor(usableHeightMm * pxPerMm);
+        let offsetY = 0;
+        while (offsetY < canvas.height) {
+          const currentSlicePx = Math.min(sliceHeightPx, canvas.height - offsetY);
+          const sliceCanvas = document.createElement('canvas');
+          sliceCanvas.width = canvas.width;
+          sliceCanvas.height = currentSlicePx;
+          const ctx = sliceCanvas.getContext('2d');
+          if (ctx) {
+            ctx.fillStyle = '#ffffff';
+            ctx.fillRect(0, 0, sliceCanvas.width, sliceCanvas.height);
+            ctx.drawImage(
+              canvas,
+              0,
+              offsetY,
+              canvas.width,
+              currentSlicePx,
+              0,
+              0,
+              canvas.width,
+              currentSlicePx
+            );
+          }
+          const sliceHeightMm = (currentSlicePx * contentWidthMm) / canvas.width;
+          pdf.addImage(
+            sliceCanvas.toDataURL('image/png'),
+            'PNG',
+            marginX,
+            marginTop,
+            contentWidthMm,
+            sliceHeightMm,
+            undefined,
+            'FAST'
+          );
+          offsetY += currentSlicePx;
+          if (offsetY < canvas.height) {
+            pdf.addPage();
+            pageCount++;
+            cursorY = marginTop;
+          } else {
+            cursorY = marginTop + sliceHeightMm + 2;
+          }
+        }
+      }
+    }
+
+    // ترقيم الصفحات في أسفل كل صفحة A4
+    for (let i = 1; i <= pageCount; i++) {
+      pdf.setPage(i);
+      pdf.setFontSize(8);
+      pdf.setTextColor(100, 116, 139);
+      pdf.text(`Page ${i} / ${pageCount}`, marginX, pageHeight - 6);
+      pdf.text(
+        report.institution.nameFr || 'Institution Al-Sanabel',
+        pageWidth - marginX,
+        pageHeight - 6,
+        { align: 'right' }
+      );
+    }
+
+    pdf.save(`${built.safeFileName}.pdf`);
+    return true;
+  } finally {
+    document.body.removeChild(host);
+  }
+}
+
+/**
+ * استمارة تقييم مكتسبات الطفل الرسمية (Fiche d'évaluation des acquis de l'enfant) بصيغة A4 للطباعة.
+ */
+export function printOfficialChildReport(report: ParentPortalResponse): boolean {
+  const built = buildOfficialChildReportBlocks(report);
+  if (!built) return false;
 
   const html = `<!doctype html>
 <html lang="ar" dir="rtl">
 <head>
   <meta charset="utf-8" />
-  <title>${esc(safeFileName)}</title>
+  <title>${esc(built.safeFileName)}</title>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;800&family=Noto+Sans+Arabic:wght@400;600;700;800&display=swap" rel="stylesheet" />
   <style>
     @page {
       size: A4 portrait;
       margin: 13mm 12mm 17mm 12mm;
       @bottom-right {
-        content: "${footerText}";
+        content: "${built.footerText}";
         font-family: "Noto Sans Arabic", Tahoma, Arial, sans-serif;
         font-size: 8pt;
         color: #64748b;
@@ -287,82 +672,11 @@ export function printOfficialChildReport(report: ParentPortalResponse): boolean 
 </head>
 <body>
   <div class="print-bar">
-    <span>استمارة تقييم مكتسبات الطفل — Fiche d'évaluation des acquis de l'enfant (جاهزة للطباعة أو الحفظ PDF)</span>
+    <span>استمارة تقييم مكتسبات الطفل — Fiche d'évaluation des acquis de l'enfant</span>
     <button onclick="window.print()">طباعة / تنزيل PDF</button>
   </div>
-
   <div class="sheet">
-    <!-- رأس الوثيقة الرسمي -->
-    <header dir="rtl" style="border-bottom:3px solid #7A1C32;padding-bottom:10px;display:flex;justify-content:space-between;align-items:center;gap:14px;">
-      <div style="display:flex;align-items:center;gap:12px;">
-        ${renderLogoHtml(inst, 60)}
-        <div>
-          <div style="font-weight:800;font-size:13pt;color:#5C1224;">${esc(inst.nameAr)}</div>
-          <div dir="ltr" style="font-weight:700;font-size:9.3pt;color:#0369A1;text-align:right;">${esc(inst.nameFr)}</div>
-          ${inst.address ? `<div style="font-size:8.2pt;color:#475569;margin-top:2px;">العنوان: ${esc(inst.address)}</div>` : ''}
-        </div>
-      </div>
-      <div dir="ltr" style="text-align:left;background:#F0F9FF;border:1px solid #BAE6FD;border-radius:10px;padding:7px 12px;">
-        <div style="font-size:8pt;color:#475569;">Année scolaire</div>
-        <div style="font-weight:800;font-size:10.5pt;color:#5C1224;">${esc(report.activeSchoolYear.label)}</div>
-        ${period ? `<div style="font-size:8.4pt;color:#0369A1;font-weight:700;margin-top:2px;">${esc(period.nameFr)}</div>` : ''}
-      </div>
-    </header>
-
-    <!-- العنوان الرسمي المعتمد -->
-    <div style="text-align:center;margin:12px 0;padding:8px 12px;background:#FDF2F4;border:1px solid #F8DCE2;border-radius:10px;">
-      <div style="font-weight:800;font-size:12.5pt;color:#5C1224;">استمارة تقييم مكتسبات الطفل</div>
-      <div dir="ltr" style="font-weight:700;font-size:10.5pt;letter-spacing:0.3px;color:#7A1C32;margin-top:2px;">Fiche d'évaluation des acquis de l'enfant</div>
-    </div>
-
-    <!-- بطاقة بيانات الطفل باتجاه LTR دقيق للبيانات الفرنسية مع عرض الاسم العربي باتجاهه السليم -->
-    <table dir="ltr" style="width:100%;border-collapse:collapse;border:1px solid #BAE6FD;font-size:9.2pt;text-align:left;">
-      <tr>
-        <td style="padding:7px 10px;background:#F0F9FF;font-weight:700;color:#075985;width:24%;border:1px solid #BAE6FD;">Nom et prénom de l'enfant :</td>
-        <td style="padding:7px 10px;font-weight:800;color:#5C1224;width:26%;border:1px solid #BAE6FD;"><span dir="auto">${esc(child.fullName)}</span></td>
-        <td style="padding:7px 10px;background:#F0F9FF;font-weight:700;color:#075985;width:20%;border:1px solid #BAE6FD;">Niveau scolaire :</td>
-        <td style="padding:7px 10px;font-weight:700;width:30%;border:1px solid #BAE6FD;">${esc(child.levelNameFr)}</td>
-      </tr>
-      <tr>
-        <td style="padding:7px 10px;background:#F0F9FF;font-weight:700;color:#075985;border:1px solid #BAE6FD;">Classe :</td>
-        <td style="padding:7px 10px;font-weight:800;border:1px solid #BAE6FD;">${esc(child.classCode)}</td>
-        <td style="padding:7px 10px;background:#F0F9FF;font-weight:700;color:#075985;border:1px solid #BAE6FD;">Année / Période :</td>
-        <td style="padding:7px 10px;font-weight:700;border:1px solid #BAE6FD;">${esc(report.activeSchoolYear.label)} — ${esc(period?.nameFr || '')}</td>
-      </tr>
-    </table>
-
-    ${generalSummaryHtml}
-    ${sectionsHtml}
-    ${contributorsHtml}
-
-    <!-- خانات التوقيعات اليدوية الثلاث المعتمدة -->
-    <section dir="rtl" class="avoid-break" style="margin-top:20px;">
-      <div style="display:grid;grid-template-columns:repeat(3, 1fr);gap:12px;">
-        <div style="border:1.5px solid #7A1C32;border-radius:10px;padding:10px;min-height:110px;display:flex;flex-direction:column;justify-content:space-between;">
-          <div style="text-align:center;border-bottom:1px dashed #cbd5e1;padding-bottom:6px;">
-            <div style="font-weight:800;font-size:9.3pt;color:#5C1224;">إمضاء الإدارة</div>
-            <div dir="ltr" style="font-size:8pt;color:#0369A1;">Signature de la direction</div>
-          </div>
-          <div style="height:64px;"></div>
-        </div>
-
-        <div style="border:1.5px solid #0284C7;border-radius:10px;padding:10px;min-height:110px;display:flex;flex-direction:column;justify-content:space-between;">
-          <div style="text-align:center;border-bottom:1px dashed #cbd5e1;padding-bottom:6px;">
-            <div style="font-weight:800;font-size:9.3pt;color:#5C1224;">إمضاء المربية أو الأستاذ</div>
-            <div dir="ltr" style="font-size:8pt;color:#0369A1;">Signature de l'éducatrice / de l'enseignant(e)</div>
-          </div>
-          <div style="height:64px;"></div>
-        </div>
-
-        <div style="border:1.5px solid #64748b;border-radius:10px;padding:10px;min-height:110px;display:flex;flex-direction:column;justify-content:space-between;">
-          <div style="text-align:center;border-bottom:1px dashed #cbd5e1;padding-bottom:6px;">
-            <div style="font-weight:800;font-size:9.3pt;color:#5C1224;">إمضاء ولي الأمر</div>
-            <div dir="ltr" style="font-size:8pt;color:#0369A1;">Signature du parent</div>
-          </div>
-          <div style="height:64px;"></div>
-        </div>
-      </div>
-    </section>
+    ${built.blocks.join('\n')}
   </div>
 </body>
 </html>`;

@@ -30,7 +30,10 @@ import {
   pickDomainTitle,
   pickSkillTitle,
 } from '../../domain/specialtyLocale';
-import { printOfficialChildReport } from '../reports/officialPdfBuilder';
+import {
+  downloadOfficialChildReportPdfDirect,
+  printOfficialChildReport,
+} from '../reports/officialPdfBuilder';
 import { ChildrenDuasSection } from '../duas/ChildrenDuasSection';
 import { Button } from '../../components/ui/Primitives';
 
@@ -125,11 +128,30 @@ export function OfficialParentPortalPage() {
     { intervalMs: 25_000 }
   );
 
-  const handleDownloadPdf = () => {
+  const [downloadingPdf, setDownloadingPdf] = useState(false);
+
+  const handleDownloadPdf = async () => {
+    if (!data || downloadingPdf) return;
+    try {
+      setDownloadingPdf(true);
+      const ok = await downloadOfficialChildReportPdfDirect(data);
+      if (ok) {
+        notify('تم تنزيل استمارة تقييم طفلكم بصيغة PDF بنجاح.');
+      } else {
+        notify('تعذّر إنشاء ملف PDF للتقرير.', 'error');
+      }
+    } catch {
+      notify('تعذّر تنزيل ملف PDF مباشرة. يمكنك استخدام زر الطباعة.', 'error');
+    } finally {
+      setDownloadingPdf(false);
+    }
+  };
+
+  const handlePrintPdf = () => {
     if (!data) return;
     const opened = printOfficialChildReport(data);
     if (!opened) {
-      notify('يرجى السماح بالنوافذ المنبثقة لطباعة وتنزيل الاستمارة PDF.', 'warning');
+      notify('يرجى السماح بالنوافذ المنبثقة لطباعة الاستمارة.', 'warning');
     }
   };
 
@@ -299,11 +321,16 @@ export function OfficialParentPortalPage() {
           </div>
 
           <div className="no-print flex flex-wrap items-center gap-2">
-            <Button variant="primary" size="sm" onClick={handleDownloadPdf}>
+            <Button
+              variant="primary"
+              size="sm"
+              onClick={() => void handleDownloadPdf()}
+              disabled={downloadingPdf}
+            >
               <Download className="h-3.5 w-3.5" />
-              <span>تحميل الاستمارة PDF</span>
+              <span>{downloadingPdf ? 'جارٍ إعداد PDF...' : 'تحميل الاستمارة PDF'}</span>
             </Button>
-            <Button variant="outline" size="sm" onClick={handleDownloadPdf}>
+            <Button variant="outline" size="sm" onClick={handlePrintPdf}>
               <Printer className="h-3.5 w-3.5" />
               <span>طباعة</span>
             </Button>

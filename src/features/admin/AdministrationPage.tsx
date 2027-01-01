@@ -57,6 +57,7 @@ import { InstitutionSettingsPanel } from './InstitutionSettingsPanel';
 import { ChildrenDuasSection } from '../duas/ChildrenDuasSection';
 import {
   downloadCredentialsTextFile,
+  downloadOfficialChildReportPdfDirect,
   downloadTeachersCredentialsPdfDirect,
   printChildrenListPdf,
   printClassSummaryReportPdf,
@@ -872,9 +873,14 @@ export function AdministrationPage() {
       const report = await apiRequest<ParentPortalResponse>(
         `/api/admin/reports/child?${params.toString()}`
       );
-      const opened = printOfficialChildReport(report);
-      if (!opened) {
-        notify('يرجى السماح بالنوافذ المنبثقة لطباعة وتنزيل التقرير PDF.', 'warning');
+      const downloaded = await downloadOfficialChildReportPdfDirect(report);
+      if (downloaded) {
+        notify('تم تنزيل تقرير الطفل بصيغة PDF بنجاح.');
+      } else {
+        const opened = printOfficialChildReport(report);
+        if (!opened) {
+          notify('تعذّر تنزيل التقرير PDF.', 'warning');
+        }
       }
     } catch (err) {
       notify(err instanceof Error ? err.message : 'تعذّر إصدار التقرير.', 'error');

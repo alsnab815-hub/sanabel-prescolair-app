@@ -1,12 +1,16 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   BookOpenCheck,
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
+  Cloud,
+  CloudOff,
   Edit3,
+  Loader2,
   Lock,
+  RefreshCw,
   Save,
   Send,
   Sparkles,
@@ -81,6 +85,26 @@ export function EducatorFormPage() {
 
   const [loadingForm, setLoadingForm] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [autoSaveState, setAutoSaveState] = useState<
+    'idle' | 'pending' | 'saving' | 'saved' | 'error' | 'offline'
+  >('idle');
+  const [autoSaveError, setAutoSaveError] = useState<string | null>(null);
+  const [dirtyVersion, setDirtyVersion] = useState(0);
+  const [showMissingDetails, setShowMissingDetails] = useState(false);
+  const autoSaveInFlightRef = useRef(false);
+  const latestPayloadRef = useRef<{
+    childId: string;
+    periodId: string;
+    specialty: Specialty | '';
+    results: Record<string, EvaluationStatus>;
+    generalNotes: string;
+    difficulties: string;
+    supportNeeded: string;
+    recommendations: string;
+    shareWithParent: boolean;
+    assessmentVersion: number | null;
+    isLockedValidated: boolean;
+  } | null>(null);
   const [saveBanner, setSaveBanner] = useState<{
     tone: 'success' | 'error';
     text: string;
@@ -229,6 +253,9 @@ export function EducatorFormPage() {
 
     let active = true;
     setSaveBanner(null);
+    setDirtyVersion(0);
+    setAutoSaveState('idle');
+    setAutoSaveError(null);
 
     (async () => {
       try {
@@ -313,6 +340,99 @@ export function EducatorFormPage() {
     return Object.keys(results).filter((id) => validIds.has(id)).length;
   }, [activeDomains, results]);
 
+  const ownCompletionPercent = useMemo(() => {
+    if (totalVisibleSkills <= 0) return 0;
+    if (evaluatedCount >= totalVisibleSkills) return 100;
+    return Math.min(99, Math.round((evaluatedCount / totalVisibleSkills) * 100));
+  }, [evaluatedCount, totalVisibleSkills]);
+
+  const missingOwnDomains = useMemo(() => {
+    return activeDomains
+      .map((d) => {
+        const missingSkills = d.visibleSkills.filter((sk) => !results[sk.id]);
+        return {
+          id: d.id,
+          title: pickDomainTitle(selectedSpecialty || 'Arabe', d.titleAr, d.titleFr),
+          missingCount: missingSkills.length,
+          totalCount: d.visibleSkills.length,
+          missingSkillTitles: missingSkills.slice(0, 4).map((sk) =>
+            pickSkillTitle(selectedSpecialty || 'Arabe', sk.titleAr, sk.titleFr)
+          ),
+        };
+      })
+      .filter((item) => item.missingCount > 0);
+  }, [activeDomains, results, selectedSpecialty]);
+
+  const liveFormCompletion = useMemo(() => {
+    if (!formProgress) {
+      return {
+        percent: ownCompletionPercent,
+        isComplete: totalVisibleSkills > 0 && evaluatedCount >= totalVisibleSkills,
+        completedPartsCount: totalVisibleSkills > 0 && evaluatedCount >= totalVisibleSkills ? 1 : 0,
+        totalAssignedParts: totalVisibleSkills > 0 ? 1 : 0,
+        missingParts: [] as NonNullable<TeacherFormProgressSummaryDto['missingParts']>,
+        completedParts: [] as NonNullable<TeacherFormProgressSummaryDto['completedParts']>,
+      };
+    }
+
+    const totalReq = formProgress.totalRequiredSkills ?? formProgress.ownRequiredCount;
+    const otherEval = Math.max(
+      0,
+      (formProgress.totalEvaluatedSkills ?? formProgress.ownEvaluatedCount) -
+        formProgress.ownEvaluatedCount
+    );
+    const liveEval = otherEval + Math.min(evaluatedCount, totalVisibleSkills);
+    const ownDoneNow = totalVisibleSkills > 0 && evaluatedCount >= totalVisibleSkills;
+    const otherCompletedParts =
+      formProgress.completedPartsCount - (formProgress.ownPartComplete ? 1 : 0);
+    const liveCompletedPartsCount = Math.max(0, otherCompletedParts) + (ownDoneNow ? 1 : 0);
+    const isComplete =
+      formProgress.totalAssignedParts > 0 &&
+      liveCompletedPartsCount >= formProgress.totalAssignedParts &&
+      totalReq > 0 &&
+      liveEval >= totalReq;
+    const rawPct = totalReq > 0 ? Math.round((liveEval / totalReq) * 100) : formProgress.formCompletionPercent;
+    const percent = isComplete ? 100 : Math.min(99, rawPct);
+
+    const otherMissing = (formProgress.missingParts || []).filter(
+      (p) => p.specialty !== selectedSpecialty
+    );
+    const missingParts = [...otherMissing];
+    if (!ownDoneNow && selectedSpecialty && totalVisibleSkills > 0) {
+      missingParts.unshift({
+        specialty: selectedSpecialty,
+        teacherName: workspace?.teacher.fullName || '',
+        partPercent: ownCompletionPercent,
+        evaluatedCount,
+        requiredCount: totalVisibleSkills,
+        remainingCount: Math.max(0, totalVisibleSkills - evaluatedCount),
+      });
+    }
+
+    return {
+      percent,
+      isComplete,
+      completedPartsCount: liveCompletedPartsCount,
+      totalAssignedParts: formProgress.totalAssignedParts,
+      missingParts,
+      completedParts: formProgress.completedParts || [],
+    };
+  }, [
+    formProgress,
+    ownCompletionPercent,
+    totalVisibleSkills,
+    evaluatedCount,
+    selectedSpecialty,
+    workspace?.teacher.fullName,
+  ]);
+
+  const markDirty = useCallback(() => {
+    if (isLockedValidated) return;
+    setDirtyVersion((v) => v + 1);
+    setAutoSaveState((prev) => (prev === 'saving' ? prev : 'pending'));
+    setAutoSaveError(null);
+  }, [isLockedValidated]);
+
   const handleSelectStatus = (skillId: string, status: EvaluationStatus) => {
     if (isLockedValidated) return;
     setSaveBanner(null);
@@ -324,7 +444,196 @@ export function EducatorFormPage() {
       }
       return { ...prev, [skillId]: status };
     });
+    markDirty();
   };
+
+  useEffect(() => {
+    latestPayloadRef.current = {
+      childId: selectedChildId,
+      periodId: selectedPeriodId,
+      specialty: selectedSpecialty,
+      results,
+      generalNotes,
+      difficulties,
+      supportNeeded,
+      recommendations,
+      shareWithParent,
+      assessmentVersion,
+      isLockedValidated,
+    };
+  }, [
+    selectedChildId,
+    selectedPeriodId,
+    selectedSpecialty,
+    results,
+    generalNotes,
+    difficulties,
+    supportNeeded,
+    recommendations,
+    shareWithParent,
+    assessmentVersion,
+    isLockedValidated,
+  ]);
+
+  const performAutoSave = useCallback(async () => {
+    const snap = latestPayloadRef.current;
+    if (
+      !snap ||
+      !snap.childId ||
+      !snap.periodId ||
+      !snap.specialty ||
+      snap.isLockedValidated ||
+      autoSaveInFlightRef.current
+    ) {
+      return;
+    }
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      setAutoSaveState('offline');
+      setAutoSaveError('انقطع الاتصال بالإنترنت — سيتم الحفظ تلقائياً فور عودة الاتصال.');
+      return;
+    }
+
+    const validIds = new Set(
+      activeDomains.flatMap((d) => d.visibleSkills.map((s) => s.id))
+    );
+    const cleanResults: Record<string, EvaluationStatus> = {};
+    for (const [k, v] of Object.entries(snap.results)) {
+      if (validIds.has(k)) cleanResults[k] = v;
+    }
+
+    autoSaveInFlightRef.current = true;
+    setAutoSaveState('saving');
+    setAutoSaveError(null);
+    const targetDirtyAtStart = dirtyVersion;
+
+    try {
+      const res = await apiRequest<{
+        ok: boolean;
+        assessment: {
+          id: string;
+          updatedAt: string;
+          validationStatus?: ValidationStatus;
+          version?: number;
+          evaluatedCount: number;
+        };
+        formProgress?: TeacherFormProgressSummaryDto;
+      }>('/api/teacher/assessments', {
+        method: 'POST',
+        body: JSON.stringify({
+          childId: snap.childId,
+          periodId: snap.periodId,
+          specialty: snap.specialty,
+          results: cleanResults,
+          generalNotes: snap.generalNotes,
+          difficulties: snap.difficulties,
+          supportNeeded: snap.supportNeeded,
+          recommendations: snap.recommendations,
+          shareWithParent: snap.shareWithParent,
+          submitForValidation: false,
+          isAutoSave: true,
+          createOnly: false,
+          expectedVersion: snap.assessmentVersion,
+        }),
+      });
+
+      setAssessmentId(res.assessment.id);
+      if (res.formProgress) setFormProgress(res.formProgress);
+      if (res.assessment.validationStatus) {
+        setValidationStatus(res.assessment.validationStatus);
+      }
+      if (res.assessment.version !== undefined) {
+        setAssessmentVersion(res.assessment.version);
+      }
+      setLastUpdatedAt(res.assessment.updatedAt);
+      setWorkspace((prev) => {
+        if (!prev) return prev;
+        const others = prev.savedAssessments.filter(
+          (a) =>
+            !(
+              a.childId === snap.childId &&
+              a.periodId === snap.periodId &&
+              a.specialty === snap.specialty
+            )
+        );
+        return {
+          ...prev,
+          savedAssessments: [
+            ...others,
+            {
+              id: res.assessment.id,
+              childId: snap.childId,
+              periodId: snap.periodId,
+              specialty: snap.specialty as Specialty,
+              updatedAt: res.assessment.updatedAt,
+              validationStatus: res.assessment.validationStatus || 'draft',
+              version: res.assessment.version ?? 1,
+              evaluatedCount: res.assessment.evaluatedCount,
+            },
+          ],
+        };
+      });
+
+      setDirtyVersion((current) => (current === targetDirtyAtStart ? 0 : current));
+      setAutoSaveState('saved');
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'تعذّر الحفظ التلقائي للمسودة.';
+      setAutoSaveState(
+        typeof navigator !== 'undefined' && navigator.onLine === false ? 'offline' : 'error'
+      );
+      setAutoSaveError(msg);
+    } finally {
+      autoSaveInFlightRef.current = false;
+    }
+  }, [activeDomains, dirtyVersion]);
+
+  useEffect(() => {
+    if (
+      dirtyVersion === 0 ||
+      loadingForm ||
+      saving ||
+      isLockedValidated ||
+      !selectedChildId ||
+      !selectedPeriodId ||
+      !selectedSpecialty
+    ) {
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      void performAutoSave();
+    }, 1800);
+    return () => window.clearTimeout(timer);
+  }, [
+    dirtyVersion,
+    loadingForm,
+    saving,
+    isLockedValidated,
+    selectedChildId,
+    selectedPeriodId,
+    selectedSpecialty,
+    performAutoSave,
+  ]);
+
+  // إعادة محاولة الحفظ التلقائي فور استعادة الاتصال بالإنترنت
+  useEffect(() => {
+    const onOnline = () => {
+      if (dirtyVersion > 0 && !isLockedValidated) {
+        void performAutoSave();
+      }
+    };
+    window.addEventListener('online', onOnline);
+    return () => window.removeEventListener('online', onOnline);
+  }, [dirtyVersion, isLockedValidated, performAutoSave]);
+
+  // تنبيه قبل إغلاق الصفحة فقط إذا كانت هناك تعديلات غير محفوظة بعد
+  useEffect(() => {
+    if (dirtyVersion === 0 || isLockedValidated) return;
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = '';
+    };
+    window.addEventListener('beforeunload', onBeforeUnload);
+    return () => window.removeEventListener('beforeunload', onBeforeUnload);
+  }, [dirtyVersion, isLockedValidated]);
 
   const handleSave = async (submitForValidation = false) => {
     if (!selectedChildId || !selectedPeriodId || !selectedSpecialty || isLockedValidated) return;
@@ -346,10 +655,10 @@ export function EducatorFormPage() {
       if (validIds.has(k)) cleanResults[k] = v;
     }
 
-    const draftKey = `sanabel_offline_draft_${selectedChildId}_${selectedPeriodId}_${selectedSpecialty}`;
-
     try {
       setSaving(true);
+      setAutoSaveState('saving');
+      setAutoSaveError(null);
       const res = await apiRequest<{
         ok: boolean;
         assessment: {
@@ -373,17 +682,13 @@ export function EducatorFormPage() {
           recommendations,
           shareWithParent,
           submitForValidation,
-          createOnly: !assessmentId,
+          createOnly: false,
           expectedVersion: assessmentVersion,
         }),
       });
 
-      try {
-        window.localStorage.removeItem(draftKey);
-      } catch {
-        // ignore
-      }
-
+      setDirtyVersion(0);
+      setAutoSaveState('saved');
       setAssessmentId(res.assessment.id);
       if (res.formProgress) {
         setFormProgress(res.formProgress);
@@ -429,23 +734,9 @@ export function EducatorFormPage() {
       setSaveBanner({ tone: 'success', text: okMsg });
       notify(submitForValidation ? okMsg : loc.savedSuccessToast);
     } catch (err) {
-      // حفظ نسخة احتياطية محلية عند تعذّر الاتصال لمنع ضياع التعديلات
-      try {
-        window.localStorage.setItem(
-          draftKey,
-          JSON.stringify({
-            results: cleanResults,
-            generalNotes,
-            difficulties,
-            supportNeeded,
-            recommendations,
-            savedAt: new Date().toISOString(),
-          })
-        );
-      } catch {
-        // ignore
-      }
       const msg = err instanceof Error ? err.message : loc.saveErrorFallback;
+      setAutoSaveState('error');
+      setAutoSaveError(msg);
       setSaveBanner({ tone: 'error', text: msg });
       notify(msg, 'error');
     } finally {
@@ -529,6 +820,9 @@ export function EducatorFormPage() {
       setSupportNeeded('');
       setRecommendations('');
       setLastUpdatedAt(null);
+      setDirtyVersion(0);
+      setAutoSaveState('idle');
+      setAutoSaveError(null);
       setSaveBanner({
         tone: 'success',
         text: assessmentId
@@ -823,6 +1117,173 @@ export function EducatorFormPage() {
             </div>
           ) : (
             <>
+              {/* بطاقة مؤشر اكتمال الاستمارة التفاعلي والأجزاء الناقصة + حالة الحفظ التلقائي */}
+              <section className="rounded-2xl border border-sage-200 bg-white p-4 shadow-xs">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-sage-100 pb-3">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-xs font-extrabold text-emerald-deep">
+                      مؤشر اكتمال الاستمارة
+                    </span>
+                    <span
+                      className={`rounded-full border px-2.5 py-0.5 text-[11px] font-bold tabular-nums ${
+                        liveFormCompletion.isComplete
+                          ? 'border-[#86efac] bg-[#dcfce7] text-[#15803d]'
+                          : 'border-[#fdba74] bg-[#ffedd5] text-[#c2410c]'
+                      }`}
+                    >
+                      {liveFormCompletion.percent}%{' '}
+                      {liveFormCompletion.isComplete ? '• مكتملة' : '• غير مكتملة'}
+                    </span>
+                  </div>
+
+                  {/* مؤشر الحفظ التلقائي للمسودة */}
+                  {!isLockedValidated && (
+                    <div className="flex items-center gap-1.5 text-[11px] font-bold">
+                      {autoSaveState === 'saving' && (
+                        <span className="inline-flex items-center gap-1 rounded-full border border-sky-200 bg-sky-50 px-2.5 py-0.5 text-sky-800">
+                          <Loader2 className="h-3 w-3 animate-spin" />
+                          <span>جارٍ الحفظ...</span>
+                        </span>
+                      )}
+                      {autoSaveState === 'pending' && (
+                        <span className="inline-flex items-center gap-1 rounded-full border border-amber-200 bg-amber-50 px-2.5 py-0.5 text-amber-800">
+                          <Cloud className="h-3 w-3" />
+                          <span>تعديلات قيد الحفظ التلقائي...</span>
+                        </span>
+                      )}
+                      {autoSaveState === 'saved' && (
+                        <span className="inline-flex items-center gap-1 rounded-full border border-[#86efac] bg-[#dcfce7] px-2.5 py-0.5 text-[#15803d]">
+                          <CheckCircle2 className="h-3 w-3" />
+                          <span>
+                            تم الحفظ تلقائياً
+                            {lastUpdatedAt
+                              ? ` (${new Date(lastUpdatedAt).toLocaleTimeString(timeLocale, {
+                                  hour: '2-digit',
+                                  minute: '2-digit',
+                                })})`
+                              : ''}
+                          </span>
+                        </span>
+                      )}
+                      {(autoSaveState === 'error' || autoSaveState === 'offline') && (
+                        <button
+                          type="button"
+                          onClick={() => void performAutoSave()}
+                          className="inline-flex cursor-pointer items-center gap-1 rounded-full border border-red-200 bg-red-50 px-2.5 py-0.5 text-red-700 transition hover:bg-red-100"
+                          title={autoSaveError || 'تعذّر الحفظ'}
+                        >
+                          <CloudOff className="h-3 w-3" />
+                          <span>
+                            {autoSaveState === 'offline'
+                              ? 'تعذر الحفظ (انقطاع الاتصال)'
+                              : 'تعذر الحفظ — إعادة المحاولة'}
+                          </span>
+                          <RefreshCw className="h-3 w-3" />
+                        </button>
+                      )}
+                    </div>
+                  )}
+                </div>
+
+                <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  {/* تقدّم الجزء المسند إلى المربية / الأستاذ */}
+                  <div className="rounded-xl border border-sage-100 bg-sage-50/50 p-3">
+                    <div className="flex items-center justify-between text-[11px] font-bold">
+                      <span className="text-emerald-deep">
+                        جزؤك المسند ({selectedSpecialty})
+                      </span>
+                      <span className="tabular-nums text-emerald-deep">
+                        {evaluatedCount} / {totalVisibleSkills} ({ownCompletionPercent}%)
+                      </span>
+                    </div>
+                    <div className="mt-1.5 h-2 w-full overflow-hidden rounded-full bg-white">
+                      <div
+                        className={`h-full rounded-full transition-all duration-300 ${
+                          ownCompletionPercent === 100 ? 'bg-[#15803d]' : 'bg-[#0284C7]'
+                        }`}
+                        style={{ width: `${ownCompletionPercent}%` }}
+                      />
+                    </div>
+                    <div className="mt-1.5 text-[10px] text-slate-600">
+                      {ownCompletionPercent === 100
+                        ? 'تم تقييم جميع المهارات المطلوبة في جزئك.'
+                        : `تبقّت ${Math.max(0, totalVisibleSkills - evaluatedCount)} مهارة لاستكمال جزئك.`}
+                    </div>
+                  </div>
+
+                  {/* الاكتمال الإجمالي للاستمارة عبر جميع المربيات والأساتذة */}
+                  <div className="rounded-xl border border-sage-100 bg-sage-50/50 p-3">
+                    <div className="flex items-center justify-between text-[11px] font-bold">
+                      <span className="text-emerald-deep">
+                        الاكتمال الإجمالي للاستمارة
+                      </span>
+                      <span className="tabular-nums text-emerald-deep">
+                        {liveFormCompletion.percent}% ({liveFormCompletion.completedPartsCount}/
+                        {liveFormCompletion.totalAssignedParts} أجزاء)
+                      </span>
+                    </div>
+                    <div className="mt-1.5 h-2 w-full overflow-hidden rounded-full bg-white">
+                      <div
+                        className={`h-full rounded-full transition-all duration-300 ${
+                          liveFormCompletion.isComplete ? 'bg-[#15803d]' : 'bg-emerald-brand'
+                        }`}
+                        style={{ width: `${liveFormCompletion.percent}%` }}
+                      />
+                    </div>
+                    <div className="mt-1.5 text-[10px] text-slate-600">
+                      {liveFormCompletion.isComplete
+                        ? 'جميع الأجزاء المطلوبة مكتملة (100%) — جاهزة للمصادقة النهائية.'
+                        : 'لا يمكن المصادقة النهائية أو الإرسال لولي الأمر قبل اكتمال 100% من جميع الأجزاء.'}
+                    </div>
+                  </div>
+                </div>
+
+                {/* عرض الأجزاء والمهارات الناقصة لتسهيل الاستكمال */}
+                {(missingOwnDomains.length > 0 || liveFormCompletion.missingParts.length > 0) && (
+                  <div className="mt-3 rounded-xl border border-amber-200 bg-amber-50/70 px-3 py-2 text-[11px] text-amber-950">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="font-bold">
+                        الأجزاء التي ما زالت ناقصة:
+                        {liveFormCompletion.missingParts.length > 0 && (
+                          <span className="mr-1.5 font-normal">
+                            {liveFormCompletion.missingParts
+                              .map(
+                                (p) =>
+                                  `${p.specialty}${p.teacherName ? ` (${p.teacherName})` : ''}: ${p.partPercent}% (تبقّت ${p.remainingCount})`
+                              )
+                              .join(' • ')}
+                          </span>
+                        )}
+                      </div>
+                      {missingOwnDomains.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => setShowMissingDetails((v) => !v)}
+                          className="cursor-pointer font-bold text-emerald-brand underline"
+                        >
+                          {showMissingDetails
+                            ? 'إخفاء المهارات الناقصة'
+                            : `عرض المهارات الناقصة في جزئك (${totalVisibleSkills - evaluatedCount})`}
+                        </button>
+                      )}
+                    </div>
+                    {showMissingDetails && missingOwnDomains.length > 0 && (
+                      <ul className="mt-2 space-y-1 border-t border-amber-200/80 pt-2 text-[11px]">
+                        {missingOwnDomains.map((dom) => (
+                          <li key={dom.id}>
+                            <strong>{dom.title}:</strong> تبقّت {dom.missingCount} من {dom.totalCount}{' '}
+                            <span className="text-slate-600">
+                              ({dom.missingSkillTitles.join('، ')}
+                              {dom.missingCount > dom.missingSkillTitles.length ? '…' : ''})
+                            </span>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </div>
+                )}
+              </section>
+
               {activeDomains.map((domain) => {
                 const options = getLocalizedScaleOptions(
                   selectedSpecialty,
@@ -954,9 +1415,13 @@ export function EducatorFormPage() {
                     <textarea
                       rows={2}
                       value={generalNotes}
-                      onChange={(e) => setGeneralNotes(e.target.value)}
+                      disabled={isLockedValidated}
+                      onChange={(e) => {
+                        setGeneralNotes(e.target.value);
+                        markDirty();
+                      }}
                       placeholder={loc.generalNotesPlaceholder}
-                      className="w-full rounded-xl border border-sage-200 bg-ivory/40 p-2.5 text-xs leading-relaxed text-slate-800 focus:border-emerald-brand focus:bg-white focus:outline-none"
+                      className="w-full rounded-xl border border-sage-200 bg-ivory/40 p-2.5 text-xs leading-relaxed text-slate-800 focus:border-emerald-brand focus:bg-white focus:outline-none disabled:opacity-60"
                     />
                   </div>
 
@@ -967,9 +1432,13 @@ export function EducatorFormPage() {
                     <textarea
                       rows={2}
                       value={difficulties}
-                      onChange={(e) => setDifficulties(e.target.value)}
+                      disabled={isLockedValidated}
+                      onChange={(e) => {
+                        setDifficulties(e.target.value);
+                        markDirty();
+                      }}
                       placeholder={loc.difficultiesPlaceholder}
-                      className="w-full rounded-xl border border-sage-200 bg-ivory/40 p-2.5 text-xs leading-relaxed text-slate-800 focus:border-emerald-brand focus:bg-white focus:outline-none"
+                      className="w-full rounded-xl border border-sage-200 bg-ivory/40 p-2.5 text-xs leading-relaxed text-slate-800 focus:border-emerald-brand focus:bg-white focus:outline-none disabled:opacity-60"
                     />
                   </div>
 
@@ -980,9 +1449,13 @@ export function EducatorFormPage() {
                     <textarea
                       rows={2}
                       value={supportNeeded}
-                      onChange={(e) => setSupportNeeded(e.target.value)}
+                      disabled={isLockedValidated}
+                      onChange={(e) => {
+                        setSupportNeeded(e.target.value);
+                        markDirty();
+                      }}
                       placeholder={loc.supportNeededPlaceholder}
-                      className="w-full rounded-xl border border-sage-200 bg-ivory/40 p-2.5 text-xs leading-relaxed text-slate-800 focus:border-emerald-brand focus:bg-white focus:outline-none"
+                      className="w-full rounded-xl border border-sage-200 bg-ivory/40 p-2.5 text-xs leading-relaxed text-slate-800 focus:border-emerald-brand focus:bg-white focus:outline-none disabled:opacity-60"
                     />
                   </div>
 
@@ -993,9 +1466,13 @@ export function EducatorFormPage() {
                     <textarea
                       rows={2}
                       value={recommendations}
-                      onChange={(e) => setRecommendations(e.target.value)}
+                      disabled={isLockedValidated}
+                      onChange={(e) => {
+                        setRecommendations(e.target.value);
+                        markDirty();
+                      }}
                       placeholder={loc.recommendationsPlaceholder}
-                      className="w-full rounded-xl border border-sage-200 bg-ivory/40 p-2.5 text-xs leading-relaxed text-slate-800 focus:border-emerald-brand focus:bg-white focus:outline-none"
+                      className="w-full rounded-xl border border-sage-200 bg-ivory/40 p-2.5 text-xs leading-relaxed text-slate-800 focus:border-emerald-brand focus:bg-white focus:outline-none disabled:opacity-60"
                     />
                   </div>
                 </div>
@@ -1004,7 +1481,11 @@ export function EducatorFormPage() {
                   <input
                     type="checkbox"
                     checked={shareWithParent}
-                    onChange={(e) => setShareWithParent(e.target.checked)}
+                    disabled={isLockedValidated}
+                    onChange={(e) => {
+                      setShareWithParent(e.target.checked);
+                      markDirty();
+                    }}
                     className="h-4 w-4 rounded border-sage-300 accent-emerald-brand"
                   />
                   <span>{loc.shareWithParentLabel}</span>
@@ -1042,51 +1523,41 @@ export function EducatorFormPage() {
               )}
 
               <div className="sticky bottom-3 z-20 space-y-2.5 rounded-2xl border border-sage-200 bg-white/95 px-4 py-3 shadow-md backdrop-blur">
-                {formProgress && (
-                  <div className="flex flex-wrap items-center justify-between gap-3 border-b border-sage-100 pb-2 text-[11px]">
-                    <div className="flex items-center gap-2">
-                      <span className="font-bold text-emerald-deep">
-                        تقدّم جزئك: {evaluatedCount} / {totalVisibleSkills} (
-                        {totalVisibleSkills > 0
-                          ? evaluatedCount >= totalVisibleSkills
-                            ? 100
-                            : Math.min(99, Math.round((evaluatedCount / totalVisibleSkills) * 100))
-                          : 0}
-                        %)
-                      </span>
-                      <span
-                        className={`rounded-full border px-2 py-0.5 text-[10px] font-bold ${
-                          totalVisibleSkills > 0 && evaluatedCount >= totalVisibleSkills
-                            ? 'border-[#86efac] bg-[#dcfce7] text-[#15803d]'
-                            : 'border-[#fdba74] bg-[#ffedd5] text-[#c2410c]'
-                        }`}
-                      >
-                        {totalVisibleSkills > 0 && evaluatedCount >= totalVisibleSkills
-                          ? 'جزؤك مكتمل'
-                          : 'جزؤك قيد الإنجاز'}
-                      </span>
-                    </div>
-                    <div className="flex min-w-[200px] items-center gap-2">
-                      <span className="font-semibold text-slate-600">
-                        اكتمال استمارة الطفل الإجمالي:
-                      </span>
-                      <div className="h-2 w-24 overflow-hidden rounded-full bg-sage-100">
-                        <div
-                          className={`h-full rounded-full transition-all ${
-                            formProgress.isFormComplete ? 'bg-[#15803d]' : 'bg-emerald-brand'
-                          }`}
-                          style={{ width: `${formProgress.formCompletionPercent}%` }}
-                        />
-                      </div>
-                      <span className="font-bold tabular-nums text-emerald-deep">
-                        {formProgress.formCompletionPercent}%
-                      </span>
-                      <span className="text-[10px] text-slate-500">
-                        ({formProgress.completedPartsCount}/{formProgress.totalAssignedParts} أجزاء)
-                      </span>
-                    </div>
+                <div className="flex flex-wrap items-center justify-between gap-3 border-b border-sage-100 pb-2 text-[11px]">
+                  <div className="flex items-center gap-2">
+                    <span className="font-bold text-emerald-deep">
+                      تقدّم جزئك: {evaluatedCount} / {totalVisibleSkills} ({ownCompletionPercent}%)
+                    </span>
+                    <span
+                      className={`rounded-full border px-2 py-0.5 text-[10px] font-bold ${
+                        ownCompletionPercent === 100
+                          ? 'border-[#86efac] bg-[#dcfce7] text-[#15803d]'
+                          : 'border-[#fdba74] bg-[#ffedd5] text-[#c2410c]'
+                      }`}
+                    >
+                      {ownCompletionPercent === 100 ? 'جزؤك مكتمل' : 'جزؤك قيد الإنجاز'}
+                    </span>
                   </div>
-                )}
+                  <div className="flex min-w-[200px] items-center gap-2">
+                    <span className="font-semibold text-slate-600">
+                      اكتمال استمارة الطفل الإجمالي:
+                    </span>
+                    <div className="h-2 w-24 overflow-hidden rounded-full bg-sage-100">
+                      <div
+                        className={`h-full rounded-full transition-all ${
+                          liveFormCompletion.isComplete ? 'bg-[#15803d]' : 'bg-emerald-brand'
+                        }`}
+                        style={{ width: `${liveFormCompletion.percent}%` }}
+                      />
+                    </div>
+                    <span className="font-bold tabular-nums text-emerald-deep">
+                      {liveFormCompletion.percent}%
+                    </span>
+                    <span className="text-[10px] text-slate-500">
+                      ({liveFormCompletion.completedPartsCount}/{liveFormCompletion.totalAssignedParts} أجزاء)
+                    </span>
+                  </div>
+                </div>
 
                 <div className="flex flex-wrap items-center justify-between gap-3">
                 <div className="flex flex-wrap items-center gap-2 text-xs text-slate-600">

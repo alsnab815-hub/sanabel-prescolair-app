@@ -451,15 +451,39 @@ async function computeSafeTeacherFormProgress(
       : await compute();
 
   const ownSlot = full.slots.find((s) => s.specialty === specialty) || null;
+  const completedParts = full.slots
+    .filter((s) => s.completed)
+    .map((s) => ({
+      specialty: s.specialty,
+      teacherName: s.teacherName,
+      partPercent: 100,
+      evaluatedCount: s.evaluatedCount,
+      requiredCount: s.requiredCount,
+      remainingCount: 0,
+    }));
+  const missingParts = full.slots
+    .filter((s) => !s.completed)
+    .map((s) => ({
+      specialty: s.specialty,
+      teacherName: s.teacherName,
+      partPercent: s.partPercent,
+      evaluatedCount: s.evaluatedCount,
+      requiredCount: s.requiredCount,
+      remainingCount: Math.max(0, s.requiredCount - s.evaluatedCount),
+    }));
   return {
     formCompletionPercent: full.completionPercent,
     isFormComplete: full.isFormComplete,
+    totalRequiredSkills: full.totalRequiredSkills,
+    totalEvaluatedSkills: full.totalEvaluatedSkills,
     completedPartsCount: full.completedCount,
     totalAssignedParts: full.totalAssignedCount,
     ownPartComplete: ownSlot ? ownSlot.completed : false,
     ownPartPercent: ownSlot ? ownSlot.partPercent : 0,
     ownEvaluatedCount: ownSlot ? ownSlot.evaluatedCount : 0,
     ownRequiredCount: ownSlot ? ownSlot.requiredCount : 0,
+    completedParts,
+    missingParts,
   };
 }
 
@@ -4104,7 +4128,8 @@ export function createSanabelRequestHandler(dbOrRaw, options = {}) {
           const supportNeeded = String(b.supportNeeded || '').trim();
           const recommendations = String(b.recommendations || '').trim();
           const shareWithParent = b.shareWithParent !== false;
-          const submitNow = Boolean(b.submitForValidation || b.validationStatus === 'submitted');
+          const isAutoSave = Boolean(b.isAutoSave);
+          const submitNow = !isAutoSave && Boolean(b.submitForValidation || b.validationStatus === 'submitted');
           const expectedVersion =
             b.expectedVersion !== undefined && b.expectedVersion !== null
               ? Number(b.expectedVersion)
@@ -4115,7 +4140,7 @@ export function createSanabelRequestHandler(dbOrRaw, options = {}) {
           let nextVersion = 1;
 
           if (existing) {
-            if (b.createOnly === true) {
+            if (b.createOnly === true && !isAutoSave) {
               throw new HttpError(409, 'هذا التلميذ تم اختياره مسبقاً');
             }
             if (
@@ -4226,7 +4251,7 @@ export function createSanabelRequestHandler(dbOrRaw, options = {}) {
           };
         });
 
-        if (user.role === 'teacher') {
+        if (user.role === 'teacher' && !b.isAutoSave) {
           await logActivity(db, {
             userId: user.id,
             role: 'teacher',
