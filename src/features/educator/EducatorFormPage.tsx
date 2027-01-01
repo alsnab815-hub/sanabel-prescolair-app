@@ -19,6 +19,7 @@ import {
   SPECIALTIES,
   type EvaluationStatus,
   type Specialty,
+  type TeacherFormProgressSummaryDto,
   type TeacherWorkspaceResponse,
   type ValidationStatus,
 } from '../../domain/officialTypes';
@@ -49,6 +50,7 @@ interface LoadedAssessmentResponse {
     updatedAt: string;
   } | null;
   results: Record<string, EvaluationStatus>;
+  formProgress?: TeacherFormProgressSummaryDto;
 }
 
 export function EducatorFormPage() {
@@ -73,6 +75,7 @@ export function EducatorFormPage() {
   const [assessmentId, setAssessmentId] = useState<string | null>(null);
   const [validationStatus, setValidationStatus] = useState<ValidationStatus>('draft');
   const [assessmentVersion, setAssessmentVersion] = useState<number | null>(null);
+  const [formProgress, setFormProgress] = useState<TeacherFormProgressSummaryDto | null>(null);
 
   const [loadingForm, setLoadingForm] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -190,6 +193,7 @@ export function EducatorFormPage() {
         );
         if (!active) return;
 
+        setFormProgress(data.formProgress || null);
         if (data.assessment) {
           setAssessmentId(data.assessment.id);
           setValidationStatus(data.assessment.validationStatus || 'draft');
@@ -304,6 +308,7 @@ export function EducatorFormPage() {
           version?: number;
           evaluatedCount: number;
         };
+        formProgress?: TeacherFormProgressSummaryDto;
       }>('/api/teacher/assessments', {
         method: 'POST',
         body: JSON.stringify({
@@ -328,6 +333,9 @@ export function EducatorFormPage() {
       }
 
       setAssessmentId(res.assessment.id);
+      if (res.formProgress) {
+        setFormProgress(res.formProgress);
+      }
       if (res.assessment.validationStatus) {
         setValidationStatus(res.assessment.validationStatus);
       }
@@ -849,7 +857,54 @@ export function EducatorFormPage() {
                 </div>
               )}
 
-              <div className="sticky bottom-3 z-20 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-sage-200 bg-white/95 px-4 py-3 shadow-md backdrop-blur">
+              <div className="sticky bottom-3 z-20 space-y-2.5 rounded-2xl border border-sage-200 bg-white/95 px-4 py-3 shadow-md backdrop-blur">
+                {formProgress && (
+                  <div className="flex flex-wrap items-center justify-between gap-3 border-b border-sage-100 pb-2 text-[11px]">
+                    <div className="flex items-center gap-2">
+                      <span className="font-bold text-emerald-deep">
+                        تقدّم جزئك: {evaluatedCount} / {totalVisibleSkills} (
+                        {totalVisibleSkills > 0
+                          ? evaluatedCount >= totalVisibleSkills
+                            ? 100
+                            : Math.min(99, Math.round((evaluatedCount / totalVisibleSkills) * 100))
+                          : 0}
+                        %)
+                      </span>
+                      <span
+                        className={`rounded-full border px-2 py-0.5 text-[10px] font-bold ${
+                          totalVisibleSkills > 0 && evaluatedCount >= totalVisibleSkills
+                            ? 'border-[#86efac] bg-[#dcfce7] text-[#15803d]'
+                            : 'border-[#fdba74] bg-[#ffedd5] text-[#c2410c]'
+                        }`}
+                      >
+                        {totalVisibleSkills > 0 && evaluatedCount >= totalVisibleSkills
+                          ? 'جزؤك مكتمل'
+                          : 'جزؤك قيد الإنجاز'}
+                      </span>
+                    </div>
+                    <div className="flex min-w-[200px] items-center gap-2">
+                      <span className="font-semibold text-slate-600">
+                        اكتمال استمارة الطفل الإجمالي:
+                      </span>
+                      <div className="h-2 w-24 overflow-hidden rounded-full bg-sage-100">
+                        <div
+                          className={`h-full rounded-full transition-all ${
+                            formProgress.isFormComplete ? 'bg-[#15803d]' : 'bg-emerald-brand'
+                          }`}
+                          style={{ width: `${formProgress.formCompletionPercent}%` }}
+                        />
+                      </div>
+                      <span className="font-bold tabular-nums text-emerald-deep">
+                        {formProgress.formCompletionPercent}%
+                      </span>
+                      <span className="text-[10px] text-slate-500">
+                        ({formProgress.completedPartsCount}/{formProgress.totalAssignedParts} أجزاء)
+                      </span>
+                    </div>
+                  </div>
+                )}
+
+                <div className="flex flex-wrap items-center justify-between gap-3">
                 <div className="flex flex-wrap items-center gap-2 text-xs text-slate-600">
                   <span className="font-bold text-emerald-deep">
                     {loc.progressCounter(evaluatedCount, totalVisibleSkills)}
@@ -925,6 +980,7 @@ export function EducatorFormPage() {
                       </Button>
                     </>
                   )}
+                </div>
                 </div>
               </div>
             </>

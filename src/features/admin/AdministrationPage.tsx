@@ -205,9 +205,12 @@ export function AdministrationPage() {
     intervalMs: 25_000,
   });
 
+  const isAssessmentFormComplete = (a: AssessmentSummaryDto): boolean =>
+    Boolean(a.isFormComplete && (a.formCompletionPercent ?? 0) === 100);
+
   const isAssessmentEligibleToSend = (a: AssessmentSummaryDto): boolean =>
     a.validationStatus === 'validated' &&
-    a.resultCount > 0 &&
+    isAssessmentFormComplete(a) &&
     a.hasLinkedParent !== false;
 
   const getAssessmentIneligibleReason = (a: AssessmentSummaryDto): string | null => {
@@ -217,8 +220,12 @@ export function AdministrationPage() {
     ) {
       return 'مرسلة مسبقاً إلى ولي الأمر';
     }
-    if (a.resultCount <= 0) {
-      return 'غير مكتملة (0 مهارات مقوّمة)';
+    if (!isAssessmentFormComplete(a)) {
+      const pct = a.formCompletionPercent ?? 0;
+      const pending = (a.pendingTeachers || [])
+        .map((t) => `${t.teacherName} (${t.specialty})`)
+        .join('، ');
+      return `غير مكتملة (${pct}%${pending ? ` — لم يُكمل بعد: ${pending}` : ''})`;
     }
     if (a.validationStatus !== 'validated') {
       return 'غير مصادق عليها بعد من طرف الإدارة';
@@ -243,8 +250,12 @@ export function AdministrationPage() {
   };
 
   const handleValidateAssessment = async (a: AssessmentSummaryDto) => {
-    if (a.resultCount <= 0) {
-      notify('لا يمكن المصادقة على استمارة غير مكتملة (بدون مهارات مقوّمة).', 'warning');
+    if (!isAssessmentFormComplete(a)) {
+      const pct = a.formCompletionPercent ?? 0;
+      notify(
+        `لا يمكن المصادقة النهائية قبل وصول اكتمال استمارة الطفل إلى 100% من طرف جميع المربيات والأساتذة (الحالي: ${pct}%).`,
+        'warning'
+      );
       return;
     }
     if (!window.confirm(`المصادقة على استمارة "${a.childName}" (${a.specialty}) لتصبح جاهزة للإرسال إلى ولي الأمر؟`)) {
@@ -775,8 +786,8 @@ export function AdministrationPage() {
     const isSent =
       a.validationStatus === 'sent_to_parent' ||
       a.validationStatus === 'viewed_by_parent';
-    if (resStatusFilter === 'complete' && a.resultCount <= 0) return false;
-    if (resStatusFilter === 'incomplete' && a.resultCount > 0) return false;
+    if (resStatusFilter === 'complete' && !isAssessmentFormComplete(a)) return false;
+    if (resStatusFilter === 'incomplete' && isAssessmentFormComplete(a)) return false;
     if (
       resStatusFilter === 'pending_validation' &&
       a.validationStatus !== 'submitted' &&
@@ -1655,15 +1666,21 @@ export function AdministrationPage() {
                       .filter((r) => {
                         if (resPeriodFilter !== 'all' && r.periodId !== resPeriodFilter) return false;
                         if (resClassFilter !== 'all' && r.classId !== resClassFilter) return false;
+                        const isComplete = Boolean(r.isFormComplete && (r.completionPercent ?? 0) === 100);
+                        if (resStatusFilter === 'complete' && !isComplete) return false;
+                        if (resStatusFilter === 'incomplete' && isComplete) return false;
                         return true;
                       })
                       .map((r) => {
-                        const badgeCls =
-                          r.status === 'complete'
-                            ? 'bg-[#dcfce7] text-[#15803d] border-[#86efac]'
-                            : r.status === 'partiellement_complete'
-                              ? 'bg-[#ffedd5] text-[#c2410c] border-[#fdba74]'
-                              : 'bg-sage-50 text-sage-700 border-sage-200';
+                        const pct = r.completionPercent ?? 0;
+                        const isComplete = Boolean(r.isFormComplete && pct === 100);
+                        const completedList = r.completedTeachers || r.slots.filter((s) => s.completed);
+                        const pendingList = r.pendingTeachers || r.slots.filter((s) => !s.completed);
+                        const badgeCls = isComplete
+                          ? 'bg-[#dcfce7] text-[#15803d] border-[#86efac]'
+                          : pct > 0
+                            ? 'bg-[#ffedd5] text-[#c2410c] border-[#fdba74]'
+                            : 'bg-sage-50 text-sage-700 border-sage-200';
                         return (
                           <tr key={`${r.childId}_${r.periodId}`} className="hover:bg-ivory/50">
                             <td className="px-4 py-2.5">
@@ -1676,35 +1693,67 @@ export function AdministrationPage() {
                               {r.periodNameFr}
                             </td>
                             <td className="px-4 py-2.5">
-                              <div className="flex flex-wrap gap-1.5">
-                                {r.slots.length === 0 ? (
-                                  <span className="text-[11px] text-slate-400">
-                                    لم يُسند أساتذة لهذا القسم بعد
-                                  </span>
-                                ) : (
-                                  r.slots.map((sl) => (
-                                    <span
-                                      key={sl.specialty}
-                                      className={`inline-flex items-center gap-1 rounded-lg border px-2 py-0.5 text-[11px] font-semibold ${
-                                        sl.completed
-                                          ? 'border-[#86efac] bg-[#dcfce7] text-[#15803d]'
-                                          : 'border-sage-200 bg-white text-slate-500'
-                                      }`}
-                                      title={`${sl.teacherName} (${sl.evaluatedCount} مهارة)`}
-                                    >
-                                      {sl.completed && <CheckCircle2 className="h-3 w-3" />}
-                                      {sl.specialty}: {sl.teacherName}
-                                    </span>
-                                  ))
-                                )}
-                              </div>
+                              {r.slots.length === 0 ? (
+                                <span className="text-[11px] text-slate-400">
+                                  لم يُسند أساتذة لهذا القسم بعد
+                                </span>
+                              ) : (
+                                <div className="space-y-1.5">
+                                  {completedList.length > 0 && (
+                                    <div className="flex flex-wrap items-center gap-1">
+                                      <span className="text-[10px] font-bold text-[#15803d]">
+                                        أكملوا:
+                                      </span>
+                                      {completedList.map((sl) => (
+                                        <span
+                                          key={`done_${sl.specialty}`}
+                                          className="inline-flex items-center gap-1 rounded-lg border border-[#86efac] bg-[#dcfce7] px-2 py-0.5 text-[10px] font-semibold text-[#15803d]"
+                                        >
+                                          <CheckCircle2 className="h-3 w-3" />
+                                          {sl.teacherName} ({sl.specialty})
+                                        </span>
+                                      ))}
+                                    </div>
+                                  )}
+                                  {pendingList.length > 0 && (
+                                    <div className="flex flex-wrap items-center gap-1">
+                                      <span className="text-[10px] font-bold text-[#c2410c]">
+                                        لم يكملوا بعد:
+                                      </span>
+                                      {pendingList.map((sl) => (
+                                        <span
+                                          key={`pend_${sl.specialty}`}
+                                          className="inline-flex items-center gap-1 rounded-lg border border-[#fdba74] bg-[#ffedd5]/70 px-2 py-0.5 text-[10px] font-semibold text-[#c2410c]"
+                                        >
+                                          {sl.teacherName} ({sl.specialty} • {sl.partPercent ?? 0}%)
+                                        </span>
+                                      ))}
+                                    </div>
+                                  )}
+                                </div>
+                              )}
                             </td>
                             <td className="px-4 py-2.5">
-                              <span
-                                className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-bold ${badgeCls}`}
-                              >
-                                {r.labelAr} — <span dir="ltr">{r.labelFr}</span> ({r.completedCount}/{r.totalAssignedCount})
-                              </span>
+                              <div className="w-40 space-y-1">
+                                <div className="flex items-center justify-between text-[11px] font-bold">
+                                  <span
+                                    className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[10px] ${badgeCls}`}
+                                  >
+                                    {isComplete ? 'مكتملة' : 'غير مكتملة'}
+                                  </span>
+                                  <span className="tabular-nums text-emerald-deep">
+                                    {pct}% ({r.completedCount}/{r.totalAssignedCount})
+                                  </span>
+                                </div>
+                                <div className="h-2 w-full overflow-hidden rounded-full bg-sage-100">
+                                  <div
+                                    className={`h-full rounded-full transition-all ${
+                                      isComplete ? 'bg-[#15803d]' : 'bg-[#ea580c]'
+                                    }`}
+                                    style={{ width: `${pct}%` }}
+                                  />
+                                </div>
+                              </div>
                             </td>
                             <td className="px-4 py-2.5">
                               <Button
@@ -1919,7 +1968,7 @@ export function AdministrationPage() {
                       <th className="px-3 py-3 font-semibold">التخصص</th>
                       <th className="px-3 py-3 font-semibold">الفترة</th>
                       <th className="px-3 py-3 font-semibold">المربية / الأستاذ</th>
-                      <th className="px-3 py-3 font-semibold">المكتسبات</th>
+                      <th className="px-3 py-3 font-semibold">نسبة اكتمال الاستمارة</th>
                       <th className="px-3 py-3 font-semibold">حالة الاستمارة</th>
                       <th className="px-3 py-3 font-semibold">إجراءات</th>
                     </tr>
@@ -1968,19 +2017,35 @@ export function AdministrationPage() {
                         <td className="px-3 py-3 text-slate-600">
                           {a.teacherName}
                         </td>
-                        <td className="tabular-nums px-3 py-3">
-                          {a.resultCount > 0 ? (
-                            <>
-                              <span className="font-bold text-[#15803d]">
-                                {a.acquiredCount}
-                              </span>{' '}
-                              / {a.resultCount}
-                            </>
-                          ) : (
-                            <span className="rounded-full border border-red-200 bg-red-50 px-2 py-0.5 text-[10px] font-bold text-red-700">
-                              غير مكتملة (0)
-                            </span>
-                          )}
+                        <td className="px-3 py-3">
+                          {(() => {
+                            const pct = a.formCompletionPercent ?? 0;
+                            const isFull = isAssessmentFormComplete(a);
+                            return (
+                              <div className="w-36 space-y-1">
+                                <div className="flex items-center justify-between text-[11px] font-bold">
+                                  <span className={isFull ? 'text-[#15803d]' : 'text-[#c2410c]'}>
+                                    {isFull ? 'مكتملة' : 'غير مكتملة'}
+                                  </span>
+                                  <span className="tabular-nums text-emerald-deep">
+                                    {pct}%
+                                  </span>
+                                </div>
+                                <div className="h-1.5 w-full overflow-hidden rounded-full bg-sage-100">
+                                  <div
+                                    className={`h-full rounded-full ${
+                                      isFull ? 'bg-[#15803d]' : 'bg-[#ea580c]'
+                                    }`}
+                                    style={{ width: `${pct}%` }}
+                                  />
+                                </div>
+                                <div className="text-[10px] text-slate-500">
+                                  جزؤه: {a.ownPartPercent ?? 0}% • {a.completedPartsCount ?? 0}/
+                                  {a.totalAssignedParts ?? 0} أجزاء
+                                </div>
+                              </div>
+                            );
+                          })()}
                         </td>
                         <td className="px-3 py-3">
                           <span
@@ -2021,11 +2086,11 @@ export function AdministrationPage() {
                               <Button
                                 size="sm"
                                 variant="outline"
-                                disabled={isRowBusy || a.resultCount <= 0}
+                                disabled={isRowBusy || !isAssessmentFormComplete(a)}
                                 onClick={() => void handleValidateAssessment(a)}
                                 title={
-                                  a.resultCount <= 0
-                                    ? 'الاستمارة غير مكتملة'
+                                  !isAssessmentFormComplete(a)
+                                    ? `لا يمكن المصادقة قبل وصول اكتمال الاستمارة إلى 100% (الحالي: ${a.formCompletionPercent ?? 0}%)`
                                     : 'المصادقة على الاستمارة'
                                 }
                               >

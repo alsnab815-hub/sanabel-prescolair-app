@@ -1,0 +1,509 @@
+/**
+ * اختبار شامل لمنطق احتساب نسبة اكتمال استمارة تقييم الطفل حسب جميع المربيات والأساتذة المرتبطين بها:
+ * 1. حالة مربية واحدة (تخصص واحد مسند، مع عدم احتساب التخصصات غير المسندة).
+ * 2. حالة مربيتين بتخصصين مختلفين (الفرنسية + الإنجليزية):
+ *    - حفظ جزئي لمربية واحدة لا يجعل الجزء مكتملاً ولا الاستمارة مكتملة.
+ *    - إكمال المربية الأولى 100% من جزئها يرفع النسبة الفعلية تدريجياً، وتبقى الاستمارة «غير مكتملة».
+ *    - رفض المصادقة النهائية (400) ورفض الإرسال لولي الأمر (400) قبل وصول الاستمارة إلى 100%.
+ *    - إكمال المربية الثانية 100% من جزئها يرفع النسبة إلى 100% وتصبح «مكتملة».
+ * 3. حالة 3 أساتذة بمواد مختلفة (العربية + الفرنسية + الإنجليزية):
+ *    - التحقق من النسب التدريجية الدقيقة من قاعدة البيانات.
+ *    - التحقق من عدم احتساب نفس الجزء مرتين عند إعادة الحفظ.
+ *    - التحقق من قائمة «أكملوا» و«لم يكملوا بعد» في لوحة الإدارة.
+ *    - التحقق من ظهور نسبة التقدم الإجمالية وتقدم الجزء في واجهة الأستاذ.
+ *    - المصادقة النهائية والإرسال إلى ولي الأمر بعد 100% فقط، ووصول الاستمارة لولي الأمر.
+ */
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { openSanabelDatabase } from './db.mjs';
+import { createSanabelServer } from './app.mjs';
+
+const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sanabel-completion-test-'));
+const dbPath = path.join(tempDir, 'test.sqlite');
+const TEST_ADMIN_PASSWORD = process.env.SANABEL_ADMIN_PASSWORD || 'Sanabel@2026';
+process.env.SANABEL_ADMIN_PASSWORD = TEST_ADMIN_PASSWORD;
+
+const db = openSanabelDatabase(dbPath);
+const server = createSanabelServer(db);
+await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+const { port } = server.address();
+const baseUrl = `http://127.0.0.1:${port}`;
+
+async function api(urlPath, { method = 'GET', token, body } = {}) {
+  const headers = { 'Content-Type': 'application/json' };
+  if (token) headers.Authorization = `Bearer ${token}`;
+  const res = await fetch(`${baseUrl}${urlPath}`, {
+    method,
+    headers,
+    body: body !== undefined ? JSON.stringify(body) : undefined,
+  });
+  const text = await res.text();
+  let json = null;
+  try {
+    json = text ? JSON.parse(text) : null;
+  } catch {
+    json = text;
+  }
+  return { status: res.status, json };
+}
+
+function buildAllSkillResults(workspace, specialty, levelCode, status = 'acquired') {
+  const out = {};
+  for (const d of workspace.domains) {
+    if (d.specialty !== specialty) continue;
+    for (const sk of d.skills || []) {
+      if (sk.targetLevels.includes(levelCode)) {
+        out[sk.id] = status;
+      }
+    }
+  }
+  return out;
+}
+
+try {
+  console.log('[COMPLETION-TEST] Starting multi-educator completion tests...');
+
+  const adminLogin = await api('/api/auth/login', {
+    method: 'POST',
+    body: { identifier: 'admin@alsanabel.ma', password: TEST_ADMIN_PASSWORD },
+  });
+  assert.equal(adminLogin.status, 200);
+  const adminToken = adminLogin.json.token;
+
+  const boot0 = await api('/api/admin/bootstrap', { token: adminToken });
+  assert.equal(boot0.status, 200);
+  const clsMS = boot0.json.classes.find((c) => c.code === 'CLM1');
+  const clsGS = boot0.json.classes.find((c) => c.code === 'CLGS1');
+  const clsPS = boot0.json.classes.find((c) => c.code === 'CLP1');
+  const p1 = boot0.json.periods.find((p) => p.code === 'P1');
+  assert.ok(clsMS && clsGS && clsPS && p1);
+
+  // إضافة 4 مهارات فعلية للغة الفرنسية (لجميع المستويات PS/MS/GS) لاختبار التقييم المتعدد التخصصات بدقة
+  const frDom = boot0.json.domains.find((d) => d.specialty === 'Français');
+  assert.ok(frDom);
+  for (const titleFr of [
+    'Comprend les consignes simples en français',
+    'Nomme les couleurs et les formes usuelles',
+    'Participe aux comptines et dialogues de classe',
+    'Identifie son prénom écrit en majuscules',
+  ]) {
+    const addFrSk = await api('/api/admin/skills', {
+      method: 'POST',
+      token: adminToken,
+      body: {
+        domainId: frDom.id,
+        titleAr: titleFr,
+        titleFr,
+        targetLevels: ['PS', 'MS', 'GS'],
+      },
+    });
+    assert.equal(addFrSk.status, 201);
+  }
+
+  // =========================================================================
+  // الحالة 1: مربية واحدة فقط مسندة للقسم CLM1 (تخصص الإنجليزية فقط — التخصصات الأخرى غير مسندة ولا تُحتسب)
+  // =========================================================================
+  const tEng1 = await api('/api/admin/teachers', {
+    method: 'POST',
+    token: adminToken,
+    body: {
+      fullName: 'أ. سارة الإنجليزية',
+      username: 'sara.eng1',
+      password: 'Teacher@2026',
+      specialties: ['Anglais'],
+      levels: ['MS'],
+    },
+  });
+  assert.equal(tEng1.status, 201);
+  assert.equal(
+    (
+      await api('/api/admin/assignments', {
+        method: 'POST',
+        token: adminToken,
+        body: { classId: clsMS.id, specialty: 'Anglais', teacherId: tEng1.json.id },
+      })
+    ).status,
+    200
+  );
+
+  const ch1 = await api('/api/admin/children', {
+    method: 'POST',
+    token: adminToken,
+    body: { fullName: 'آدم التازي', classId: clsMS.id },
+  });
+  assert.equal(ch1.status, 201);
+
+  const eng1Login = await api('/api/auth/login', {
+    method: 'POST',
+    body: { identifier: 'sara.eng1', password: 'Teacher@2026' },
+  });
+  const eng1Token = eng1Login.json.token;
+  const eng1Ws = await api('/api/teacher/workspace', { token: eng1Token });
+  const eng1All = buildAllSkillResults(eng1Ws.json, 'Anglais', 'MS');
+  const eng1Keys = Object.keys(eng1All);
+  assert.ok(eng1Keys.length >= 2);
+
+  // حفظ مهارة واحدة فقط -> غير مكتملة
+  const partial1 = await api('/api/teacher/assessments', {
+    method: 'POST',
+    token: eng1Token,
+    body: {
+      childId: ch1.json.id,
+      periodId: p1.id,
+      specialty: 'Anglais',
+      results: { [eng1Keys[0]]: 'acquired' },
+    },
+  });
+  assert.equal(partial1.status, 200);
+  assert.equal(partial1.json.formProgress.isFormComplete, false);
+  assert.ok(partial1.json.formProgress.formCompletionPercent < 100);
+  assert.equal(partial1.json.formProgress.totalAssignedParts, 1, 'Unassigned specialties must NOT be counted');
+
+  // محاولة المصادقة قبل 100% -> مرفوضة 400
+  const valPartial1 = await api(`/api/admin/assessments/${partial1.json.assessment.id}/validate`, {
+    method: 'POST',
+    token: adminToken,
+  });
+  assert.equal(valPartial1.status, 400, 'Cannot validate before 100% completion');
+
+  // إكمال 100% من مهارات الإنجليزية -> تصبح 100% مكتملة (لأن مربية واحدة فقط مسندة للقسم)
+  const full1 = await api('/api/teacher/assessments', {
+    method: 'POST',
+    token: eng1Token,
+    body: {
+      childId: ch1.json.id,
+      periodId: p1.id,
+      specialty: 'Anglais',
+      results: eng1All,
+      submitForValidation: true,
+    },
+  });
+  assert.equal(full1.status, 200);
+  assert.equal(full1.json.formProgress.isFormComplete, true);
+  assert.equal(full1.json.formProgress.formCompletionPercent, 100);
+  assert.equal(full1.json.formProgress.completedPartsCount, 1);
+  assert.equal(full1.json.formProgress.totalAssignedParts, 1);
+
+  // إعادة حفظ نفس الجزء مرة ثانية -> لا يُحتسب مرتين
+  const reSave1 = await api('/api/teacher/assessments', {
+    method: 'POST',
+    token: eng1Token,
+    body: {
+      childId: ch1.json.id,
+      periodId: p1.id,
+      specialty: 'Anglais',
+      results: eng1All,
+      submitForValidation: true,
+    },
+  });
+  assert.equal(reSave1.status, 200);
+  assert.equal(reSave1.json.formProgress.completedPartsCount, 1);
+  assert.equal(reSave1.json.formProgress.formCompletionPercent, 100);
+
+  // الآن المصادقة والإرسال لولي الأمر ينجحان
+  const valFull1 = await api(`/api/admin/assessments/${full1.json.assessment.id}/validate`, {
+    method: 'POST',
+    token: adminToken,
+  });
+  assert.equal(valFull1.status, 200);
+  const sendFull1 = await api(`/api/admin/assessments/${full1.json.assessment.id}/send-to-parent`, {
+    method: 'POST',
+    token: adminToken,
+  });
+  assert.equal(sendFull1.status, 200);
+  console.log('✓ [1/3] حالة مربية واحدة: استبعاد غير المسند، رفض قبل 100%، منع الاحتساب المزدوج، والمصادقة والإرسال عند 100%');
+
+  // =========================================================================
+  // الحالة 2: مربيتان بتخصصين مختلفين للقسم CLGS1 (الفرنسية + الإنجليزية)
+  // =========================================================================
+  const tFr2 = await api('/api/admin/teachers', {
+    method: 'POST',
+    token: adminToken,
+    body: {
+      fullName: 'أ. نوال الفرنسية',
+      username: 'nawal.fr2',
+      password: 'Teacher@2026',
+      specialties: ['Français'],
+      levels: ['GS'],
+    },
+  });
+  assert.equal(tFr2.status, 201);
+  assert.equal(
+    (
+      await api('/api/admin/assignments', {
+        method: 'POST',
+        token: adminToken,
+        body: { classId: clsGS.id, specialty: 'Français', teacherId: tFr2.json.id },
+      })
+    ).status,
+    200
+  );
+
+  const tEng2 = await api('/api/admin/teachers', {
+    method: 'POST',
+    token: adminToken,
+    body: {
+      fullName: 'أ. ليلى الإنجليزية',
+      username: 'laila.eng2',
+      password: 'Teacher@2026',
+      specialties: ['Anglais'],
+      levels: ['GS'],
+    },
+  });
+  assert.equal(tEng2.status, 201);
+  assert.equal(
+    (
+      await api('/api/admin/assignments', {
+        method: 'POST',
+        token: adminToken,
+        body: { classId: clsGS.id, specialty: 'Anglais', teacherId: tEng2.json.id },
+      })
+    ).status,
+    200
+  );
+
+  const ch2 = await api('/api/admin/children', {
+    method: 'POST',
+    token: adminToken,
+    body: { fullName: 'مريم الفاسي', classId: clsGS.id },
+  });
+  assert.equal(ch2.status, 201);
+
+  const fr2Token = (
+    await api('/api/auth/login', {
+      method: 'POST',
+      body: { identifier: 'nawal.fr2', password: 'Teacher@2026' },
+    })
+  ).json.token;
+  const eng2Token = (
+    await api('/api/auth/login', {
+      method: 'POST',
+      body: { identifier: 'laila.eng2', password: 'Teacher@2026' },
+    })
+  ).json.token;
+
+  const fr2Ws = await api('/api/teacher/workspace', { token: fr2Token });
+  const eng2Ws = await api('/api/teacher/workspace', { token: eng2Token });
+  const fr2All = buildAllSkillResults(fr2Ws.json, 'Français', 'GS');
+  const eng2All = buildAllSkillResults(eng2Ws.json, 'Anglais', 'GS');
+
+  // المربية الأولى (الفرنسية) تنهي 100% من جزئها فقط -> الاستمارة تبقى غير مكتملة (< 100%)
+  const saveFr2 = await api('/api/teacher/assessments', {
+    method: 'POST',
+    token: fr2Token,
+    body: {
+      childId: ch2.json.id,
+      periodId: p1.id,
+      specialty: 'Français',
+      results: fr2All,
+      submitForValidation: true,
+    },
+  });
+  assert.equal(saveFr2.status, 200);
+  assert.equal(saveFr2.json.formProgress.ownPartComplete, true);
+  assert.equal(saveFr2.json.formProgress.ownPartPercent, 100);
+  assert.equal(saveFr2.json.formProgress.isFormComplete, false);
+  assert.equal(saveFr2.json.formProgress.completedPartsCount, 1);
+  assert.equal(saveFr2.json.formProgress.totalAssignedParts, 2);
+  const expectedPctAfterFr = Math.round(
+    (Object.keys(fr2All).length / (Object.keys(fr2All).length + Object.keys(eng2All).length)) * 100
+  );
+  assert.equal(saveFr2.json.formProgress.formCompletionPercent, expectedPctAfterFr);
+
+  // الإدارة ترى بدقة من أكمل ومن لم يكمل بعد، ولا تستطيع المصادقة قبل 100%
+  const bootMid2 = await api('/api/admin/bootstrap', { token: adminToken });
+  const rep2Mid = bootMid2.json.collaborativeReports.find(
+    (r) => r.childId === ch2.json.id && r.periodId === p1.id
+  );
+  assert.equal(rep2Mid.isFormComplete, false);
+  assert.equal(rep2Mid.completionPercent, expectedPctAfterFr);
+  assert.equal(rep2Mid.completedTeachers.length, 1);
+  assert.equal(rep2Mid.completedTeachers[0].teacherName, 'أ. نوال الفرنسية');
+  assert.equal(rep2Mid.pendingTeachers.length, 1);
+  assert.equal(rep2Mid.pendingTeachers[0].teacherName, 'أ. ليلى الإنجليزية');
+
+  const valBeforeEng2 = await api(`/api/admin/assessments/${saveFr2.json.assessment.id}/validate`, {
+    method: 'POST',
+    token: adminToken,
+  });
+  assert.equal(valBeforeEng2.status, 400, 'Cannot validate child form when 2nd educator has not finished');
+
+  // المربية الثانية (الإنجليزية) تنهي 100% من جزئها -> ترتفع الاستمارة تلقائياً إلى 100%
+  const saveEng2 = await api('/api/teacher/assessments', {
+    method: 'POST',
+    token: eng2Token,
+    body: {
+      childId: ch2.json.id,
+      periodId: p1.id,
+      specialty: 'Anglais',
+      results: eng2All,
+      submitForValidation: true,
+    },
+  });
+  assert.equal(saveEng2.status, 200);
+  assert.equal(saveEng2.json.formProgress.isFormComplete, true);
+  assert.equal(saveEng2.json.formProgress.formCompletionPercent, 100);
+  assert.equal(saveEng2.json.formProgress.completedPartsCount, 2);
+
+  // الآن المصادقة والإرسال الجماعي ينجحان، وولي الأمر يرى الاستمارتين
+  assert.equal(
+    (await api(`/api/admin/assessments/${saveFr2.json.assessment.id}/validate`, { method: 'POST', token: adminToken })).status,
+    200
+  );
+  assert.equal(
+    (await api(`/api/admin/assessments/${saveEng2.json.assessment.id}/validate`, { method: 'POST', token: adminToken })).status,
+    200
+  );
+  const send2 = await api('/api/admin/assessments/send-to-parent', {
+    method: 'POST',
+    token: adminToken,
+    body: { assessmentIds: [saveFr2.json.assessment.id, saveEng2.json.assessment.id] },
+  });
+  assert.equal(send2.status, 200);
+  assert.equal(send2.json.sentCount, 2);
+  console.log(`✓ [2/3] حالة مربيتين: تقدم دقيق (${expectedPctAfterFr}% -> 100%)، عرض المكتملات والمتبقيات، وفرض 100% قبل المصادقة والإرسال`);
+
+  // =========================================================================
+  // الحالة 3: عدة أساتذة بمواد مختلفة في CLP1 (العربية + القرآن + الفرنسية + الإنجليزية = 4 أجزاء)
+  // =========================================================================
+  const tAr3 = await api('/api/admin/teachers', {
+    method: 'POST',
+    token: adminToken,
+    body: {
+      fullName: 'أ. خديجة العربية',
+      username: 'khadija.ar3',
+      password: 'Teacher@2026',
+      specialties: ['Arabe'],
+      levels: ['PS'],
+    },
+  });
+  assert.equal(tAr3.status, 201);
+  assert.equal(
+    (
+      await api('/api/admin/assignments', {
+        method: 'POST',
+        token: adminToken,
+        body: { classId: clsPS.id, specialty: 'Arabe', teacherId: tAr3.json.id },
+      })
+    ).status,
+    200
+  );
+  const tFr3 = await api('/api/admin/teachers', {
+    method: 'POST',
+    token: adminToken,
+    body: {
+      fullName: 'أ. سميرة الفرنسية',
+      username: 'samira.fr3',
+      password: 'Teacher@2026',
+      specialties: ['Français'],
+      levels: ['PS'],
+    },
+  });
+  assert.equal(tFr3.status, 201);
+  assert.equal(
+    (
+      await api('/api/admin/assignments', {
+        method: 'POST',
+        token: adminToken,
+        body: { classId: clsPS.id, specialty: 'Français', teacherId: tFr3.json.id },
+      })
+    ).status,
+    200
+  );
+  const tEng3 = await api('/api/admin/teachers', {
+    method: 'POST',
+    token: adminToken,
+    body: {
+      fullName: 'أ. كريم الإنجليزية',
+      username: 'karim.eng3',
+      password: 'Teacher@2026',
+      specialties: ['Anglais'],
+      levels: ['PS'],
+    },
+  });
+  assert.equal(tEng3.status, 201);
+  assert.equal(
+    (
+      await api('/api/admin/assignments', {
+        method: 'POST',
+        token: adminToken,
+        body: { classId: clsPS.id, specialty: 'Anglais', teacherId: tEng3.json.id },
+      })
+    ).status,
+    200
+  );
+
+  const ch3 = await api('/api/admin/children', {
+    method: 'POST',
+    token: adminToken,
+    body: { fullName: 'عمر السعدي', classId: clsPS.id },
+  });
+  assert.equal(ch3.status, 201);
+
+  const ar3Tok = (await api('/api/auth/login', { method: 'POST', body: { identifier: 'khadija.ar3', password: 'Teacher@2026' } })).json.token;
+  const fr3Tok = (await api('/api/auth/login', { method: 'POST', body: { identifier: 'samira.fr3', password: 'Teacher@2026' } })).json.token;
+  const eng3Tok = (await api('/api/auth/login', { method: 'POST', body: { identifier: 'karim.eng3', password: 'Teacher@2026' } })).json.token;
+
+  const ar3Ws = await api('/api/teacher/workspace', { token: ar3Tok });
+  const fr3Ws = await api('/api/teacher/workspace', { token: fr3Tok });
+  const eng3Ws = await api('/api/teacher/workspace', { token: eng3Tok });
+
+  const ar3All = buildAllSkillResults(ar3Ws.json, 'Arabe', 'PS');
+  const cor3All = buildAllSkillResults(ar3Ws.json, 'Coran', 'PS');
+  const fr3All = buildAllSkillResults(fr3Ws.json, 'Français', 'PS');
+  const eng3All = buildAllSkillResults(eng3Ws.json, 'Anglais', 'PS');
+
+  // 1) الفرنسية فقط تنهي جزئها -> نسبة حقيقية (< 50%) و3 أجزاء متبقية
+  const rFr3 = await api('/api/teacher/assessments', {
+    method: 'POST',
+    token: fr3Tok,
+    body: { childId: ch3.json.id, periodId: p1.id, specialty: 'Français', results: fr3All },
+  });
+  assert.equal(rFr3.json.formProgress.totalAssignedParts, 4);
+  assert.equal(rFr3.json.formProgress.completedPartsCount, 1);
+  assert.equal(rFr3.json.formProgress.isFormComplete, false);
+  const pct1 = rFr3.json.formProgress.formCompletionPercent;
+  assert.ok(pct1 > 0 && pct1 < 50);
+
+  // 2) الإنجليزية تنهي جزئها -> النسبة ترتفع تدريجياً
+  const rEng3 = await api('/api/teacher/assessments', {
+    method: 'POST',
+    token: eng3Tok,
+    body: { childId: ch3.json.id, periodId: p1.id, specialty: 'Anglais', results: eng3All },
+  });
+  assert.equal(rEng3.json.formProgress.completedPartsCount, 2);
+  const pct2 = rEng3.json.formProgress.formCompletionPercent;
+  assert.ok(pct2 > pct1 && pct2 < 100);
+
+  // 3) العربية تنهي جزئها (يبقى القرآن الكريم غير مكتمل) -> ما زالت غير مكتملة (< 100%)
+  const rAr3 = await api('/api/teacher/assessments', {
+    method: 'POST',
+    token: ar3Tok,
+    body: { childId: ch3.json.id, periodId: p1.id, specialty: 'Arabe', results: ar3All },
+  });
+  assert.equal(rAr3.json.formProgress.completedPartsCount, 3);
+  assert.equal(rAr3.json.formProgress.isFormComplete, false);
+  const pct3 = rAr3.json.formProgress.formCompletionPercent;
+  assert.ok(pct3 > pct2 && pct3 < 100);
+
+  // 4) القرآن الكريم ينهي جزئه -> تصل إلى 100% مكتملة!
+  const rCor3 = await api('/api/teacher/assessments', {
+    method: 'POST',
+    token: ar3Tok,
+    body: { childId: ch3.json.id, periodId: p1.id, specialty: 'Coran', results: cor3All },
+  });
+  assert.equal(rCor3.json.formProgress.completedPartsCount, 4);
+  assert.equal(rCor3.json.formProgress.isFormComplete, true);
+  assert.equal(rCor3.json.formProgress.formCompletionPercent, 100);
+
+  console.log(`✓ [3/3] حالة عدة أساتذة (4 أجزاء): تدرّج دقيق (${pct1}% -> ${pct2}% -> ${pct3}% -> 100%) واكتمال فعلي عند إنهاء الجميع`);
+  console.log('\n==========================================================');
+  console.log('ALL MULTI-EDUCATOR COMPLETION WORKFLOW TESTS PASSED (3/3)');
+  console.log('==========================================================');
+} finally {
+  await new Promise((resolve) => server.close(resolve));
+  db.close();
+  fs.rmSync(tempDir, { recursive: true, force: true });
+}

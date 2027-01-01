@@ -240,60 +240,221 @@ async function getInstitutionSettings(db) {
   };
 }
 
-async function computeCompletionStatus(db, childId, classId, schoolYearId, periodId) {
-  const slots = await db.all(
-      `SELECT ta.specialty, ta.teacher_id, u.full_name AS teacher_name
-       FROM teacher_assignments ta
-       JOIN users u ON u.id = ta.teacher_id
-       WHERE ta.class_id = ?
-       ORDER BY ta.specialty ASC`
-    , classId);
+async function buildRequiredSkillSetsByLevelAndSpecialty(db) {
+  const { idToCode, allCodes } = await getLevelMaps(db);
+  const rows = await db.all(
+    `SELECT s.id, s.level_id, s.levels_json, d.specialty
+     FROM skills s
+     JOIN assessment_domains d ON d.id = s.domain_id
+     LEFT JOIN assessment_subdomains sd ON sd.id = s.subdomain_id
+     WHERE d.is_active = TRUE AND d.is_archived = FALSE
+       AND s.is_active = TRUE AND s.is_archived = FALSE
+       AND (s.subdomain_id IS NULL OR (sd.is_active = TRUE AND sd.is_archived = FALSE))`
+  );
+  const map = new Map();
+  for (const r of rows) {
+    const targets = parseSkillTargetLevels(r, idToCode, allCodes);
+    for (const lvl of targets) {
+      const key = `${lvl}::${r.specialty}`;
+      if (!map.has(key)) map.set(key, new Set());
+      map.get(key).add(r.id);
+    }
+  }
+  return map;
+}
 
+async function computeCompletionStatus(
+  db,
+  childId,
+  classId,
+  schoolYearId,
+  periodId,
+  { skillSetsByLevelSpec = null, levelCode = null } = {}
+) {
+  let resolvedLevelCode = levelCode;
+  if (!resolvedLevelCode) {
+    const clsRow = await db.get(
+      `SELECT l.code AS level_code
+       FROM classes c
+       JOIN levels l ON l.id = c.level_id
+       WHERE c.id = ?`,
+      classId
+    );
+    resolvedLevelCode = clsRow?.level_code || '';
+  }
+
+  const skillSets =
+    skillSetsByLevelSpec || (await buildRequiredSkillSetsByLevelAndSpecialty(db));
+
+  // المربيات والأساتذة المسندون فعلياً لهذا القسم (مع منع احتساب نفس التخصص مرتين)
+  const rawSlots = await db.all(
+    `SELECT ta.specialty, ta.teacher_id, u.full_name AS teacher_name
+     FROM teacher_assignments ta
+     JOIN users u ON u.id = ta.teacher_id
+     WHERE ta.class_id = ? AND u.is_active = TRUE
+     ORDER BY ta.specialty ASC`,
+    classId
+  );
+  const uniqueSlotsBySpec = new Map();
+  for (const s of rawSlots) {
+    if (!uniqueSlotsBySpec.has(s.specialty)) {
+      uniqueSlotsBySpec.set(s.specialty, s);
+    }
+  }
+  const slots = Array.from(uniqueSlotsBySpec.values());
+
+  // المهارات المقوّمة فعلياً لكل تخصص في هذه الاستمارة (مع إزالة أي تكرار عبر Set)
   const assessRows = await db.all(
-      `SELECT a.specialty, a.updated_at,
-              (SELECT COUNT(*) FROM assessment_results ar WHERE ar.assessment_id = a.id) AS evaluated_count
-       FROM assessments a
-       WHERE a.child_id = ? AND a.school_year_id = ? AND a.period_id = ?`
-    , childId, schoolYearId, periodId);
+    `SELECT a.id, a.specialty, a.updated_at, a.validation_status
+     FROM assessments a
+     WHERE a.child_id = ? AND a.school_year_id = ? AND a.period_id = ?`,
+    childId,
+    schoolYearId,
+    periodId
+  );
+  const assessBySp = new Map(assessRows.map((r) => [r.specialty, r]));
 
-  const bySp = new Map(assessRows.map((r) => [r.specialty, r]));
+  const evaluatedSkillsBySp = new Map();
+  if (assessRows.length > 0) {
+    const resultRows = await db.all(
+      `SELECT a.specialty, ar.skill_id
+       FROM assessment_results ar
+       JOIN assessments a ON a.id = ar.assessment_id
+       WHERE a.child_id = ? AND a.school_year_id = ? AND a.period_id = ?`,
+      childId,
+      schoolYearId,
+      periodId
+    );
+    for (const r of resultRows) {
+      if (!evaluatedSkillsBySp.has(r.specialty)) {
+        evaluatedSkillsBySp.set(r.specialty, new Set());
+      }
+      evaluatedSkillsBySp.get(r.specialty).add(r.skill_id);
+    }
+  }
 
-  const detailedSlots = slots.map((s) => {
-    const found = bySp.get(s.specialty);
-    const evaluatedCount = found ? found.evaluated_count : 0;
-    return {
+  const detailedSlots = [];
+  let totalRequiredSkills = 0;
+  let totalEvaluatedSkills = 0;
+
+  for (const s of slots) {
+    const requiredSet = skillSets.get(`${resolvedLevelCode}::${s.specialty}`) || new Set();
+    const requiredCount = requiredSet.size;
+    // الأجزاء التي لا تحتوي على مهارات نشطة لهذا المستوى لا تُعطّل الاكتمال
+    if (requiredCount === 0) continue;
+
+    const found = assessBySp.get(s.specialty);
+    const evalSet = evaluatedSkillsBySp.get(s.specialty) || new Set();
+    let evaluatedRequiredCount = 0;
+    for (const skId of evalSet) {
+      if (requiredSet.has(skId)) evaluatedRequiredCount++;
+    }
+
+    const partComplete = evaluatedRequiredCount >= requiredCount;
+    const rawPartPercent = Math.round((evaluatedRequiredCount / requiredCount) * 100);
+    const partPercent = partComplete ? 100 : Math.min(99, rawPartPercent);
+
+    totalRequiredSkills += requiredCount;
+    totalEvaluatedSkills += Math.min(evaluatedRequiredCount, requiredCount);
+
+    detailedSlots.push({
       specialty: s.specialty,
       teacherId: s.teacher_id,
       teacherName: s.teacher_name,
-      completed: Boolean(found && evaluatedCount > 0),
-      evaluatedCount,
+      completed: partComplete,
+      evaluatedCount: evaluatedRequiredCount,
+      requiredCount,
+      partPercent,
+      validationStatus: found?.validation_status || null,
       updatedAt: found?.updated_at || null,
-    };
-  });
+    });
+  }
 
   const totalAssignedCount = detailedSlots.length;
   const completedCount = detailedSlots.filter((s) => s.completed).length;
+  const isFormComplete =
+    totalAssignedCount > 0 &&
+    completedCount === totalAssignedCount &&
+    totalRequiredSkills > 0;
+
+  const rawPercent =
+    totalRequiredSkills > 0
+      ? Math.round((totalEvaluatedSkills / totalRequiredSkills) * 100)
+      : 0;
+  const completionPercent = isFormComplete ? 100 : Math.min(99, rawPercent);
 
   let status = 'en_cours';
-  let labelFr = 'En cours';
-  let labelAr = 'قيد الإنجاز';
-  if (totalAssignedCount > 0 && completedCount === totalAssignedCount) {
+  let labelFr = 'Incomplète';
+  let labelAr = 'غير مكتملة';
+  if (isFormComplete) {
     status = 'complete';
-    labelFr = 'Complété';
-    labelAr = 'مكتمل';
-  } else if (completedCount > 0) {
+    labelFr = 'Complète (100%)';
+    labelAr = 'مكتملة (100%)';
+  } else if (totalEvaluatedSkills > 0) {
     status = 'partiellement_complete';
-    labelFr = 'Partiellement complété';
-    labelAr = 'مكتمل جزئياً';
+    labelFr = `Incomplète (${completionPercent}%)`;
+    labelAr = `غير مكتملة (${completionPercent}%)`;
   }
+
+  const completedTeachers = detailedSlots
+    .filter((s) => s.completed)
+    .map((s) => ({
+      teacherId: s.teacherId,
+      teacherName: s.teacherName,
+      specialty: s.specialty,
+      partPercent: 100,
+    }));
+
+  const pendingTeachers = detailedSlots
+    .filter((s) => !s.completed)
+    .map((s) => ({
+      teacherId: s.teacherId,
+      teacherName: s.teacherName,
+      specialty: s.specialty,
+      partPercent: s.partPercent,
+      evaluatedCount: s.evaluatedCount,
+      requiredCount: s.requiredCount,
+    }));
 
   return {
     status,
     labelFr,
     labelAr,
+    isFormComplete,
+    completionPercent,
+    totalRequiredSkills,
+    totalEvaluatedSkills,
     completedCount,
     totalAssignedCount,
+    completedTeachers,
+    pendingTeachers,
     slots: detailedSlots,
+  };
+}
+
+async function computeSafeTeacherFormProgress(
+  db,
+  { childId, classId, levelCode, schoolYearId, periodId, specialty }
+) {
+  const compute = () =>
+    computeCompletionStatus(db, childId, classId, schoolYearId, periodId, {
+      levelCode,
+    });
+  const full =
+    db.driver === 'postgres' && typeof db.withUserContext === 'function'
+      ? await db.withUserContext({ userId: 'sys_completion_summary', role: 'admin' }, compute)
+      : await compute();
+
+  const ownSlot = full.slots.find((s) => s.specialty === specialty) || null;
+  return {
+    formCompletionPercent: full.completionPercent,
+    isFormComplete: full.isFormComplete,
+    completedPartsCount: full.completedCount,
+    totalAssignedParts: full.totalAssignedCount,
+    ownPartComplete: ownSlot ? ownSlot.completed : false,
+    ownPartPercent: ownSlot ? ownSlot.partPercent : 0,
+    ownEvaluatedCount: ownSlot ? ownSlot.evaluatedCount : 0,
+    ownRequiredCount: ownSlot ? ownSlot.requiredCount : 0,
   };
 }
 
@@ -1312,12 +1473,34 @@ export function createSanabelRequestHandler(dbOrRaw, options = {}) {
             updatedAt: a.updated_at,
           }));
 
+        const skillSetsByLevelSpec = await buildRequiredSkillSetsByLevelAndSpecialty(db);
+        const completionCache = new Map();
+        const getCompletionCached = async (cId, clsId, lvlCode, syId, perId) => {
+          const key = `${cId}::${syId}::${perId}`;
+          if (!completionCache.has(key)) {
+            completionCache.set(
+              key,
+              await computeCompletionStatus(db, cId, clsId, syId, perId, {
+                skillSetsByLevelSpec,
+                levelCode: lvlCode,
+              })
+            );
+          }
+          return completionCache.get(key);
+        };
+
         const activeYear = await getActiveSchoolYear();
         const activePeriods = periods.filter((p) => p.schoolYearId === activeYear.id);
         const collaborativeReports = [];
         for (const ch of children) {
           for (const per of activePeriods) {
-            const comp = await computeCompletionStatus(db, ch.id, ch.classId, activeYear.id, per.id);
+            const comp = await getCompletionCached(
+              ch.id,
+              ch.classId,
+              ch.levelCode,
+              activeYear.id,
+              per.id
+            );
             collaborativeReports.push({
               childId: ch.id,
               childName: ch.fullName,
@@ -1332,6 +1515,28 @@ export function createSanabelRequestHandler(dbOrRaw, options = {}) {
               ...comp,
             });
           }
+        }
+
+        // ربط كل استمارة بنسبة اكتمال استمارة الطفل الإجمالية وأسماء المربيات المكتملات والمتبقيات
+        for (const a of assessmentsSummary) {
+          const comp = await getCompletionCached(
+            a.childId,
+            a.classId,
+            a.levelCode,
+            a.schoolYearId,
+            a.periodId
+          );
+          const ownSlot = comp.slots.find((s) => s.specialty === a.specialty) || null;
+          a.formCompletionPercent = comp.completionPercent;
+          a.isFormComplete = comp.isFormComplete;
+          a.isComplete = comp.isFormComplete;
+          a.completedPartsCount = comp.completedCount;
+          a.totalAssignedParts = comp.totalAssignedCount;
+          a.completedTeachers = comp.completedTeachers;
+          a.pendingTeachers = comp.pendingTeachers;
+          a.ownRequiredSkillCount = ownSlot ? ownSlot.requiredCount : 0;
+          a.ownPartPercent = ownSlot ? ownSlot.partPercent : 0;
+          a.ownPartComplete = ownSlot ? ownSlot.completed : false;
         }
 
         sendJson(res, 200, {
@@ -1596,12 +1801,22 @@ export function createSanabelRequestHandler(dbOrRaw, options = {}) {
             });
             continue;
           }
-          if (Number(existing.result_count || 0) <= 0) {
+          const comp = await computeCompletionStatus(
+            db,
+            existing.child_id,
+            existing.class_id,
+            existing.school_year_id,
+            existing.period_id
+          );
+          if (!comp.isFormComplete || comp.completionPercent < 100) {
+            const pendingNames = comp.pendingTeachers
+              .map((t) => `${t.teacherName} (${t.specialty})`)
+              .join('، ');
             rejected.push({
               id: existing.id,
               childName: existing.child_name,
               specialty: existing.specialty,
-              reason: 'الاستمارة غير مكتملة (لا تتضمن أي مهارة مقوّمة).',
+              reason: `استمارة الطفل غير مكتملة (${comp.completionPercent}% — لم يُكمل بعد: ${pendingNames || 'أجزاء مطلوبة'}).`,
             });
             continue;
           }
@@ -1758,8 +1973,21 @@ export function createSanabelRequestHandler(dbOrRaw, options = {}) {
         ) {
           throw new HttpError(409, 'تم إرسال هذه الاستمارة مسبقاً إلى ولي الأمر.');
         }
-        if (Number(existing.result_count || 0) <= 0) {
-          throw new HttpError(400, 'لا يمكن إرسال استمارة غير مكتملة (لا تتضمن أي مهارة مقوّمة).');
+        const singleComp = await computeCompletionStatus(
+          db,
+          existing.child_id,
+          existing.class_id,
+          existing.school_year_id,
+          existing.period_id
+        );
+        if (!singleComp.isFormComplete || singleComp.completionPercent < 100) {
+          const pendingNames = singleComp.pendingTeachers
+            .map((t) => `${t.teacherName} (${t.specialty})`)
+            .join('، ');
+          throw new HttpError(
+            400,
+            `لا يمكن إرسال استمارة الطفل قبل اكتمالها بنسبة 100% من جميع المربيات والأساتذة المكلفين (الحالي: ${singleComp.completionPercent}%${pendingNames ? ` — المتبقي: ${pendingNames}` : ''}).`
+          );
         }
         if (existing.validation_status !== 'validated') {
           throw new HttpError(400, 'لا يمكن إرسال استمارة غير مصادق عليها من طرف الإدارة.');
@@ -1825,8 +2053,21 @@ export function createSanabelRequestHandler(dbOrRaw, options = {}) {
           assessmentId
         );
         if (!existing) throw new HttpError(404, 'الاستمارة غير موجودة.');
-        if (Number(existing.result_count || 0) <= 0) {
-          throw new HttpError(400, 'لا يمكن المصادقة على استمارة غير مكتملة (بدون مهارات مقوّمة).');
+        const valComp = await computeCompletionStatus(
+          db,
+          existing.child_id,
+          existing.class_id,
+          existing.school_year_id,
+          existing.period_id
+        );
+        if (!valComp.isFormComplete || valComp.completionPercent < 100) {
+          const pendingNames = valComp.pendingTeachers
+            .map((t) => `${t.teacherName} (${t.specialty})`)
+            .join('، ');
+          throw new HttpError(
+            400,
+            `لا يمكن المصادقة النهائية قبل اكتمال استمارة الطفل بنسبة 100% من طرف جميع المربيات والأساتذة المكلفين (نسبة الاكتمال الحالية: ${valComp.completionPercent}%${pendingNames ? ` — المتبقي: ${pendingNames}` : ''}).`
+          );
         }
         const now = new Date().toISOString();
         const nextVersion = Number(existing.version || 1) + 1;
@@ -3392,8 +3633,17 @@ export function createSanabelRequestHandler(dbOrRaw, options = {}) {
              WHERE child_id = ? AND school_year_id = ? AND period_id = ? AND specialty = ?`
           , childId, activeYear.id, periodId, specialty);
 
+        const formProgress = await computeSafeTeacherFormProgress(db, {
+          childId,
+          classId: child.class_id,
+          levelCode: child.level_code,
+          schoolYearId: activeYear.id,
+          periodId,
+          specialty,
+        });
+
         if (!assessment) {
-          sendJson(res, 200, { assessment: null, results: {} });
+          sendJson(res, 200, { assessment: null, results: {}, formProgress });
           return;
         }
 
@@ -3421,6 +3671,7 @@ export function createSanabelRequestHandler(dbOrRaw, options = {}) {
             updatedAt: assessment.updated_at,
           },
           results,
+          formProgress,
         });
         return;
       }
@@ -3762,7 +4013,16 @@ export function createSanabelRequestHandler(dbOrRaw, options = {}) {
           });
         }
 
-        sendJson(res, 200, { ok: true, assessment: saved });
+        const formProgress = await computeSafeTeacherFormProgress(db, {
+          childId,
+          classId: child.class_id,
+          levelCode: child.level_code,
+          schoolYearId: activeYear.id,
+          periodId,
+          specialty,
+        });
+
+        sendJson(res, 200, { ok: true, assessment: saved, formProgress });
         return;
       }
 

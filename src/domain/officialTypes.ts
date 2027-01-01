@@ -433,6 +433,26 @@ export interface ReportContributorDto {
   recommendations: string;
 }
 
+export interface FormTeacherProgressDto {
+  teacherId: string;
+  teacherName: string;
+  specialty: Specialty;
+  partPercent: number;
+  evaluatedCount?: number;
+  requiredCount?: number;
+}
+
+export interface TeacherFormProgressSummaryDto {
+  formCompletionPercent: number;
+  isFormComplete: boolean;
+  completedPartsCount: number;
+  totalAssignedParts: number;
+  ownPartComplete: boolean;
+  ownPartPercent: number;
+  ownEvaluatedCount: number;
+  ownRequiredCount: number;
+}
+
 export interface CollaborativeReportStatusDto {
   childId: string;
   childName: string;
@@ -447,14 +467,22 @@ export interface CollaborativeReportStatusDto {
   status: CompletionStatusCode;
   labelFr: string;
   labelAr: string;
+  isFormComplete?: boolean;
+  completionPercent?: number;
+  totalRequiredSkills?: number;
+  totalEvaluatedSkills?: number;
   completedCount: number;
   totalAssignedCount: number;
+  completedTeachers?: FormTeacherProgressDto[];
+  pendingTeachers?: FormTeacherProgressDto[];
   slots: Array<{
     specialty: Specialty;
     teacherId: string;
     teacherName: string;
     completed: boolean;
     evaluatedCount: number;
+    requiredCount?: number;
+    partPercent?: number;
     updatedAt: string | null;
   }>;
 }
@@ -616,6 +644,15 @@ export interface AssessmentSummaryDto {
   version?: number;
   resultCount: number;
   isComplete?: boolean;
+  isFormComplete?: boolean;
+  formCompletionPercent?: number;
+  completedPartsCount?: number;
+  totalAssignedParts?: number;
+  completedTeachers?: FormTeacherProgressDto[];
+  pendingTeachers?: FormTeacherProgressDto[];
+  ownRequiredSkillCount?: number;
+  ownPartPercent?: number;
+  ownPartComplete?: boolean;
   hasLinkedParent?: boolean;
   acquiredCount: number;
   inProgressCount?: number;
