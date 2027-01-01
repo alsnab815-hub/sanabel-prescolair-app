@@ -5,17 +5,24 @@ import {
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
+  Lock,
   Save,
+  Send,
   Sparkles,
+  Trash2,
 } from 'lucide-react';
 import { apiRequest } from '../../data/apiClient';
 import { useAuth } from '../../application/AuthContext';
+import { useSyncStatus } from '../../application/useSyncStatus';
 import {
+  getValidationStatusMeta,
   SPECIALTIES,
   type EvaluationStatus,
   type Specialty,
   type TeacherWorkspaceResponse,
+  type ValidationStatus,
 } from '../../domain/officialTypes';
+import { SyncStatusBadge } from '../../components/ui/SyncStatusBadge';
 import {
   getLocalizedScaleOptions,
   getSpecialtyLocale,
@@ -35,6 +42,10 @@ interface LoadedAssessmentResponse {
     supportNeeded: string;
     recommendations: string;
     shareWithParent: boolean;
+    validationStatus?: ValidationStatus;
+    validatedAt?: string | null;
+    submittedAt?: string | null;
+    version?: number;
     updatedAt: string;
   } | null;
   results: Record<string, EvaluationStatus>;
@@ -59,6 +70,9 @@ export function EducatorFormPage() {
   const [recommendations, setRecommendations] = useState('');
   const [shareWithParent, setShareWithParent] = useState(true);
   const [lastUpdatedAt, setLastUpdatedAt] = useState<string | null>(null);
+  const [assessmentId, setAssessmentId] = useState<string | null>(null);
+  const [validationStatus, setValidationStatus] = useState<ValidationStatus>('draft');
+  const [assessmentVersion, setAssessmentVersion] = useState<number | null>(null);
 
   const [loadingForm, setLoadingForm] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -105,6 +119,13 @@ export function EducatorFormPage() {
   useEffect(() => {
     void loadWorkspace();
   }, [loadWorkspace]);
+
+  const { syncState, lastSyncedAt, syncNow } = useSyncStatus(loadWorkspace, {
+    intervalMs: 25_000,
+  });
+
+  const isLockedValidated = validationStatus === 'validated';
+  const validationMeta = getValidationStatusMeta(validationStatus);
 
   const selectedChild = useMemo(
     () => workspace?.children.find((c) => c.id === selectedChildId) || null,
@@ -167,6 +188,9 @@ export function EducatorFormPage() {
         if (!active) return;
 
         if (data.assessment) {
+          setAssessmentId(data.assessment.id);
+          setValidationStatus(data.assessment.validationStatus || 'draft');
+          setAssessmentVersion(data.assessment.version ?? 1);
           setResults(data.results || {});
           setGeneralNotes(data.assessment.generalNotes || '');
           setDifficulties(data.assessment.difficulties || '');
@@ -175,6 +199,9 @@ export function EducatorFormPage() {
           setShareWithParent(data.assessment.shareWithParent);
           setLastUpdatedAt(data.assessment.updatedAt);
         } else {
+          setAssessmentId(null);
+          setValidationStatus('draft');
+          setAssessmentVersion(null);
           setResults({});
           setGeneralNotes('');
           setDifficulties('');
@@ -229,6 +256,7 @@ export function EducatorFormPage() {
   }, [activeDomains, results]);
 
   const handleSelectStatus = (skillId: string, status: EvaluationStatus) => {
+    if (isLockedValidated) return;
     setSaveBanner(null);
     setResults((prev) => {
       if (prev[skillId] === status) {
@@ -240,23 +268,37 @@ export function EducatorFormPage() {
     });
   };
 
-  const handleSave = async () => {
-    if (!selectedChildId || !selectedPeriodId || !selectedSpecialty) return;
+  const handleSave = async (submitForValidation = false) => {
+    if (!selectedChildId || !selectedPeriodId || !selectedSpecialty || isLockedValidated) return;
+    if (
+      submitForValidation &&
+      !window.confirm('هل تؤكد حفظ الاستمارة وإرسالها إلى الإدارة للمصادقة النهائية؟')
+    ) {
+      return;
+    }
     setSaveBanner(null);
+
+    const validIds = new Set(
+      activeDomains.flatMap((d) => d.visibleSkills.map((s) => s.id))
+    );
+    const cleanResults: Record<string, EvaluationStatus> = {};
+    for (const [k, v] of Object.entries(results)) {
+      if (validIds.has(k)) cleanResults[k] = v;
+    }
+
+    const draftKey = `sanabel_offline_draft_${selectedChildId}_${selectedPeriodId}_${selectedSpecialty}`;
 
     try {
       setSaving(true);
-      const validIds = new Set(
-        activeDomains.flatMap((d) => d.visibleSkills.map((s) => s.id))
-      );
-      const cleanResults: Record<string, EvaluationStatus> = {};
-      for (const [k, v] of Object.entries(results)) {
-        if (validIds.has(k)) cleanResults[k] = v;
-      }
-
       const res = await apiRequest<{
         ok: boolean;
-        assessment: { id: string; updatedAt: string; evaluatedCount: number };
+        assessment: {
+          id: string;
+          updatedAt: string;
+          validationStatus?: ValidationStatus;
+          version?: number;
+          evaluatedCount: number;
+        };
       }>('/api/teacher/assessments', {
         method: 'POST',
         body: JSON.stringify({
@@ -269,9 +311,24 @@ export function EducatorFormPage() {
           supportNeeded,
           recommendations,
           shareWithParent,
+          submitForValidation,
+          expectedVersion: assessmentVersion,
         }),
       });
 
+      try {
+        window.localStorage.removeItem(draftKey);
+      } catch {
+        // ignore
+      }
+
+      setAssessmentId(res.assessment.id);
+      if (res.assessment.validationStatus) {
+        setValidationStatus(res.assessment.validationStatus);
+      }
+      if (res.assessment.version !== undefined) {
+        setAssessmentVersion(res.assessment.version);
+      }
       setLastUpdatedAt(res.assessment.updatedAt);
       setWorkspace((prev) => {
         if (!prev) return prev;
@@ -293,18 +350,65 @@ export function EducatorFormPage() {
               periodId: selectedPeriodId,
               specialty: selectedSpecialty,
               updatedAt: res.assessment.updatedAt,
+              validationStatus: res.assessment.validationStatus || 'draft',
+              version: res.assessment.version ?? 1,
               evaluatedCount: res.assessment.evaluatedCount,
             },
           ],
         };
       });
 
-      setSaveBanner({ tone: 'success', text: loc.savedSuccessBanner });
-      notify(loc.savedSuccessToast);
+      const okMsg = submitForValidation
+        ? 'تم حفظ الاستمارة وإرسالها إلى الإدارة للمصادقة النهائية.'
+        : loc.savedSuccessBanner;
+      setSaveBanner({ tone: 'success', text: okMsg });
+      notify(submitForValidation ? okMsg : loc.savedSuccessToast);
     } catch (err) {
+      // حفظ نسخة احتياطية محلية عند تعذّر الاتصال لمنع ضياع التعديلات
+      try {
+        window.localStorage.setItem(
+          draftKey,
+          JSON.stringify({
+            results: cleanResults,
+            generalNotes,
+            difficulties,
+            supportNeeded,
+            recommendations,
+            savedAt: new Date().toISOString(),
+          })
+        );
+      } catch {
+        // ignore
+      }
       const msg = err instanceof Error ? err.message : loc.saveErrorFallback;
       setSaveBanner({ tone: 'error', text: msg });
       notify(msg, 'error');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleDeleteDraft = async () => {
+    if (!assessmentId || isLockedValidated) return;
+    if (!window.confirm('هل تريد حذف هذه المسودة نهائياً؟ لا يمكن التراجع عن هذا الإجراء.')) {
+      return;
+    }
+    try {
+      setSaving(true);
+      await apiRequest(`/api/teacher/assessments/${assessmentId}`, { method: 'DELETE' });
+      setAssessmentId(null);
+      setValidationStatus('draft');
+      setAssessmentVersion(null);
+      setResults({});
+      setGeneralNotes('');
+      setDifficulties('');
+      setSupportNeeded('');
+      setRecommendations('');
+      setLastUpdatedAt(null);
+      notify('تم حذف المسودة بنجاح.');
+      await loadWorkspace();
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'تعذّر حذف المسودة.', 'error');
     } finally {
       setSaving(false);
     }
@@ -729,13 +833,32 @@ export function EducatorFormPage() {
                 </div>
               )}
 
+              {isLockedValidated && (
+                <div className="flex items-center gap-2.5 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-xs font-semibold text-emerald-800">
+                  <Lock className="h-4 w-4 shrink-0" />
+                  <span>
+                    هذه الاستمارة مصادق عليها نهائياً من طرف الإدارة وهي متاحة الآن لولي الأمر (للتعديل يُرجى طلب إعادة فتحها من الإدارة).
+                  </span>
+                </div>
+              )}
+
               <div className="sticky bottom-3 z-20 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-sage-200 bg-white/95 px-4 py-3 shadow-md backdrop-blur">
-                <div className="text-xs text-slate-600">
+                <div className="flex flex-wrap items-center gap-2 text-xs text-slate-600">
                   <span className="font-bold text-emerald-deep">
                     {loc.progressCounter(evaluatedCount, totalVisibleSkills)}
                   </span>
+                  <span
+                    className={`rounded-full border px-2.5 py-0.5 text-[11px] font-bold ${validationMeta.badgeClass}`}
+                  >
+                    {validationMeta.labelAr}
+                  </span>
+                  <SyncStatusBadge
+                    syncState={syncState}
+                    lastSyncedAt={lastSyncedAt}
+                    onSyncNow={() => void syncNow()}
+                  />
                   {lastUpdatedAt && (
-                    <span className="mx-2 inline-block text-[11px] text-sage-600">
+                    <span className="inline-block text-[11px] text-sage-600">
                       •{' '}
                       {loc.savedAtLabel(
                         new Date(lastUpdatedAt).toLocaleTimeString(timeLocale, {
@@ -747,7 +870,18 @@ export function EducatorFormPage() {
                   )}
                 </div>
 
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  {assessmentId && !isLockedValidated && (
+                    <Button
+                      variant="outline"
+                      size="md"
+                      onClick={() => void handleDeleteDraft()}
+                      disabled={saving}
+                      title="حذف المسودة"
+                    >
+                      <Trash2 className="h-4 w-4 text-red-600" />
+                    </Button>
+                  )}
                   {workspace.children.length > 1 && (
                     <Button
                       variant="outline"
@@ -762,15 +896,28 @@ export function EducatorFormPage() {
                       )}
                     </Button>
                   )}
-                  <Button
-                    variant="primary"
-                    size="md"
-                    onClick={handleSave}
-                    disabled={saving}
-                  >
-                    <Save className="h-4 w-4" />
-                    <span>{saving ? loc.savingLabel : loc.saveButtonLabel}</span>
-                  </Button>
+                  {!isLockedValidated && (
+                    <>
+                      <Button
+                        variant="outline"
+                        size="md"
+                        onClick={() => void handleSave(false)}
+                        disabled={saving}
+                      >
+                        <Save className="h-4 w-4" />
+                        <span>{saving ? loc.savingLabel : loc.saveButtonLabel}</span>
+                      </Button>
+                      <Button
+                        variant="primary"
+                        size="md"
+                        onClick={() => void handleSave(true)}
+                        disabled={saving}
+                      >
+                        <Send className="h-4 w-4" />
+                        <span>إرسال للمصادقة</span>
+                      </Button>
+                    </>
+                  )}
                 </div>
               </div>
             </>

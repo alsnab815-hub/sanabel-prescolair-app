@@ -17,15 +17,19 @@ import {
   LayoutGrid,
   Plus,
   Printer,
+  RotateCcw,
   School,
+  Search,
   Trash2,
   UserCheck,
   Users,
 } from 'lucide-react';
 import { useAuth } from '../../application/AuthContext';
+import { useSyncStatus } from '../../application/useSyncStatus';
 import { apiRequest } from '../../data/apiClient';
 import {
   getStatusMeta,
+  getValidationStatusMeta,
   SPECIALTIES,
   type AdminAnalyticsResponse,
   type AdminBootstrapResponse,
@@ -46,10 +50,14 @@ import { CurriculumManager } from './CurriculumManager';
 import { CredentialsPrintPanel } from './CredentialsPrintPanel';
 import { InstitutionSettingsPanel } from './InstitutionSettingsPanel';
 import {
+  printChildrenListPdf,
+  printClassSummaryReportPdf,
   printCredentialsBatch,
   printOfficialChildReport,
   printTeacherCredentialsBatch,
+  printTeachersListPdf,
 } from '../reports/officialPdfBuilder';
+import { SyncStatusBadge } from '../../components/ui/SyncStatusBadge';
 import {
   Button,
   Card,
@@ -109,6 +117,11 @@ export function AdministrationPage() {
   // نموذج المربية / الأستاذ
   const [teacherModalOpen, setTeacherModalOpen] = useState(false);
   const [editingTeacher, setEditingTeacher] = useState<TeacherDto | null>(null);
+  const [viewingTeacher, setViewingTeacher] = useState<TeacherDto | null>(null);
+  const [teacherSearch, setTeacherSearch] = useState('');
+  const [teacherSpecFilter, setTeacherSpecFilter] = useState<string>('all');
+  const [teacherStatusFilter, setTeacherStatusFilter] = useState<'all' | 'active' | 'inactive'>('all');
+  const [busyActionId, setBusyActionId] = useState<string | null>(null);
   const [tName, setTName] = useState('');
   const [tEmail, setTEmail] = useState('');
   const [tUsername, setTUsername] = useState('');
@@ -166,6 +179,58 @@ export function AdministrationPage() {
   useEffect(() => {
     void reload();
   }, [reload]);
+
+  const { syncState, lastSyncedAt, syncNow } = useSyncStatus(reload, {
+    intervalMs: 25_000,
+  });
+
+  const handleValidateAssessment = async (a: AssessmentSummaryDto) => {
+    if (!window.confirm(`المصادقة النهائية على استمارة "${a.childName}" (${a.specialty}) وإتاحتها لولي الأمر؟`)) {
+      return;
+    }
+    try {
+      setBusyActionId(a.id);
+      await apiRequest(`/api/admin/assessments/${a.id}/validate`, { method: 'POST' });
+      notify('تمت المصادقة النهائية على الاستمارة وأصبحت متاحة لولي الأمر.');
+      await reload();
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'تعذّرت المصادقة على الاستمارة.', 'error');
+    } finally {
+      setBusyActionId(null);
+    }
+  };
+
+  const handleReopenAssessment = async (a: AssessmentSummaryDto) => {
+    if (!window.confirm(`إعادة فتح استمارة "${a.childName}" (${a.specialty}) لتمكين المربية من تعديلها؟`)) {
+      return;
+    }
+    try {
+      setBusyActionId(a.id);
+      await apiRequest(`/api/admin/assessments/${a.id}/reopen`, { method: 'POST' });
+      notify('تمت إعادة فتح الاستمارة للتعديل من طرف المربية.');
+      await reload();
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'تعذّرت إعادة فتح الاستمارة.', 'error');
+    } finally {
+      setBusyActionId(null);
+    }
+  };
+
+  const handleDeleteAssessment = async (a: AssessmentSummaryDto) => {
+    if (!window.confirm(`هل تريد حذف استمارة "${a.childName}" (${a.specialty}) نهائياً؟`)) {
+      return;
+    }
+    try {
+      setBusyActionId(a.id);
+      await apiRequest(`/api/admin/assessments/${a.id}`, { method: 'DELETE' });
+      notify('تم حذف الاستمارة بنجاح.');
+      await reload();
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'تعذّر حذف الاستمارة.', 'error');
+    } finally {
+      setBusyActionId(null);
+    }
+  };
 
   const activeYear = useMemo(
     () => data?.schoolYears.find((y) => y.isActive) ?? data?.schoolYears[0],
@@ -662,6 +727,11 @@ export function AdministrationPage() {
                 </p>
               </div>
             </div>
+            <SyncStatusBadge
+              syncState={syncState}
+              lastSyncedAt={lastSyncedAt}
+              onSyncNow={() => void syncNow()}
+            />
           </div>
 
           {/* شريط التنقل السريع بين الأقسام */}
@@ -979,20 +1049,78 @@ export function AdministrationPage() {
       {/* =================================================================== */}
       {/* 3. تبويب المربيات والأساتذة */}
       {/* =================================================================== */}
-      {tab === 'teachers' && (
+      {tab === 'teachers' && (() => {
+        const q = teacherSearch.trim().toLowerCase();
+        const filteredTeachers = data.teachers.filter((t) => {
+          if (teacherSpecFilter !== 'all' && !t.specialties.includes(teacherSpecFilter as Specialty)) {
+            return false;
+          }
+          if (teacherStatusFilter === 'active' && !t.isActive) return false;
+          if (teacherStatusFilter === 'inactive' && t.isActive) return false;
+          if (q) {
+            const hay = `${t.fullName} ${t.username || ''} ${t.email || ''} ${t.assignments.map((a) => a.classCode).join(' ')}`.toLowerCase();
+            if (!hay.includes(q)) return false;
+          }
+          return true;
+        });
+
+        return (
         <div className="space-y-4">
-          <div className="flex justify-end">
-            <Button onClick={openAddTeacher}>
-              <Plus className="h-4 w-4" />
-              إضافة مربية / أستاذ
-            </Button>
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-sage-200 bg-white p-3">
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="relative">
+                <Search className="pointer-events-none absolute top-1/2 right-2.5 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+                <input
+                  type="text"
+                  value={teacherSearch}
+                  onChange={(e) => setTeacherSearch(e.target.value)}
+                  placeholder="بحث بالاسم أو المستخدم أو القسم..."
+                  className="h-9 w-56 rounded-xl border border-sage-200 pr-8 pl-3 text-xs focus:border-emerald-brand focus:outline-none"
+                />
+              </div>
+              <select
+                value={teacherSpecFilter}
+                onChange={(e) => setTeacherSpecFilter(e.target.value)}
+                className="h-9 rounded-xl border border-sage-200 bg-white px-2.5 text-xs"
+              >
+                <option value="all">كل التخصصات</option>
+                {SPECIALTIES.map((sp) => (
+                  <option key={sp.code} value={sp.code}>{sp.code}</option>
+                ))}
+              </select>
+              <select
+                value={teacherStatusFilter}
+                onChange={(e) => setTeacherStatusFilter(e.target.value as 'all' | 'active' | 'inactive')}
+                className="h-9 rounded-xl border border-sage-200 bg-white px-2.5 text-xs"
+              >
+                <option value="all">كل الحالات</option>
+                <option value="active">مفعّل</option>
+                <option value="inactive">معطّل</option>
+              </select>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <Button
+                variant="outline"
+                onClick={() => {
+                  const ok = printTeachersListPdf(data.institution, filteredTeachers);
+                  if (!ok) notify('يرجى السماح بالنوافذ المنبثقة للطباعة PDF.', 'warning');
+                }}
+              >
+                <Printer className="h-4 w-4" />
+                طباعة اللائحة PDF
+              </Button>
+              <Button onClick={openAddTeacher}>
+                <Plus className="h-4 w-4" />
+                إضافة مربية / أستاذ
+              </Button>
+            </div>
           </div>
 
-          {data.teachers.length === 0 ? (
+          {filteredTeachers.length === 0 ? (
             <EmptyState
               icon={<GraduationCap className="h-6 w-6" />}
-              title="لم تتم إضافة مربيات أو أساتذة بعد"
-              description="أنشئ حسابات المربيات والأساتذة وحدد تخصصاتهم (Arabe, Français, Anglais, Coran) والأقسام المسندة إليهم."
+              title="لا توجد حسابات مطابقة"
+              description="عدّل معايير البحث أو أنشئ حساباً جديداً للمربية أو الأستاذ."
               action={
                 <Button onClick={openAddTeacher}>إضافة مربية / أستاذ</Button>
               }
@@ -1000,18 +1128,19 @@ export function AdministrationPage() {
           ) : (
             <Card>
               <div className="overflow-x-auto">
-                <table className="w-full min-w-[720px] text-right text-xs">
+                <table className="w-full min-w-[780px] text-right text-xs">
                   <thead className="border-b border-sage-200 bg-sage-50 text-emerald-deep">
                     <tr>
                       <th className="px-4 py-3 font-semibold">الاسم الكامل</th>
                       <th className="px-4 py-3 font-semibold">بيانات الدخول</th>
                       <th className="px-4 py-3 font-semibold">التخصص</th>
                       <th className="px-4 py-3 font-semibold">الأقسام المسندة</th>
+                      <th className="px-4 py-3 font-semibold">آخر دخول</th>
                       <th className="px-4 py-3 font-semibold">إجراء</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-sage-100">
-                    {data.teachers.map((t) => (
+                    {filteredTeachers.map((t) => (
                       <tr key={t.id} className="hover:bg-ivory/50">
                         <td className="px-4 py-3 font-semibold text-emerald-deep">
                           <div className="flex items-center gap-2">
@@ -1054,15 +1183,28 @@ export function AdministrationPage() {
                             </div>
                           )}
                         </td>
+                        <td className="px-4 py-3 text-[11px] text-slate-500">
+                          {t.lastLogin
+                            ? new Date(t.lastLogin).toLocaleDateString('ar-MA')
+                            : 'لم يدخل بعد'}
+                        </td>
                         <td className="px-4 py-3">
                           <div className="flex flex-wrap items-center gap-1.5">
                             <Button
                               size="sm"
                               variant="outline"
+                              onClick={() => setViewingTeacher(t)}
+                              title="عرض التفاصيل"
+                            >
+                              <Eye className="h-3.5 w-3.5" />
+                            </Button>
+                            <Button
+                              size="sm"
+                              variant="outline"
                               onClick={() => openEditTeacher(t)}
+                              title="تعديل"
                             >
                               <Edit3 className="h-3.5 w-3.5" />
-                              تعديل
                             </Button>
                             <Button
                               size="sm"
@@ -1097,7 +1239,8 @@ export function AdministrationPage() {
             </Card>
           )}
         </div>
-      )}
+        );
+      })()}
 
       {/* =================================================================== */}
       {/* 4. تبويب حسابات أولياء الأمور */}
@@ -1410,6 +1553,33 @@ export function AdministrationPage() {
                       </option>
                     ))}
                   </select>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() => {
+                      const ok = printClassSummaryReportPdf(
+                        data.institution,
+                        `تقرير الاستمارات والتقويمات (${filteredAssessments.length})`,
+                        activeYear?.label || '',
+                        filteredAssessments
+                      );
+                      if (!ok) notify('يرجى السماح بالنوافذ المنبثقة للطباعة PDF.', 'warning');
+                    }}
+                  >
+                    <Printer className="h-3.5 w-3.5" />
+                    تقرير PDF
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() => {
+                      const ok = printChildrenListPdf(data.institution, data.children);
+                      if (!ok) notify('يرجى السماح بالنوافذ المنبثقة للطباعة PDF.', 'warning');
+                    }}
+                  >
+                    <Printer className="h-3.5 w-3.5" />
+                    لائحة الأطفال PDF
+                  </Button>
                 </div>
               }
             />
@@ -1419,7 +1589,7 @@ export function AdministrationPage() {
               </div>
             ) : (
               <div className="overflow-x-auto">
-                <table className="w-full min-w-[720px] text-right text-xs">
+                <table className="w-full min-w-[860px] text-right text-xs">
                   <thead className="border-b border-sage-200 bg-sage-50 text-emerald-deep">
                     <tr>
                       <th className="px-4 py-3 font-semibold">الطفل</th>
@@ -1428,11 +1598,15 @@ export function AdministrationPage() {
                       <th className="px-4 py-3 font-semibold">الفترة</th>
                       <th className="px-4 py-3 font-semibold">المربية / الأستاذ</th>
                       <th className="px-4 py-3 font-semibold">المكتسبات</th>
-                      <th className="px-4 py-3 font-semibold">التفاصيل</th>
+                      <th className="px-4 py-3 font-semibold">حالة المصادقة</th>
+                      <th className="px-4 py-3 font-semibold">إجراءات</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-sage-100">
-                    {filteredAssessments.map((a) => (
+                    {filteredAssessments.map((a) => {
+                      const vMeta = getValidationStatusMeta(a.validationStatus);
+                      const isRowBusy = busyActionId === a.id;
+                      return (
                       <tr key={a.id} className="hover:bg-ivory/60">
                         <td className="px-4 py-3 font-semibold text-emerald-deep">
                           {a.childName}
@@ -1454,17 +1628,59 @@ export function AdministrationPage() {
                           / {a.resultCount}
                         </td>
                         <td className="px-4 py-3">
-                          <Button
-                            size="sm"
-                            variant="outline"
-                            onClick={() => openAssessmentDetails(a)}
+                          <span
+                            className={`inline-flex rounded-full border px-2 py-0.5 text-[10px] font-bold ${vMeta.badgeClass}`}
                           >
-                            <Eye className="h-3.5 w-3.5" />
-                            عرض
-                          </Button>
+                            {vMeta.labelAr}
+                          </span>
+                        </td>
+                        <td className="px-4 py-3">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              onClick={() => openAssessmentDetails(a)}
+                              title="عرض التفاصيل"
+                            >
+                              <Eye className="h-3.5 w-3.5" />
+                            </Button>
+                            {a.validationStatus !== 'validated' ? (
+                              <Button
+                                size="sm"
+                                variant="primary"
+                                disabled={isRowBusy}
+                                onClick={() => void handleValidateAssessment(a)}
+                                title="مصادقة نهائية وإتاحة لولي الأمر"
+                              >
+                                <CheckCircle2 className="h-3.5 w-3.5" />
+                                مصادقة
+                              </Button>
+                            ) : (
+                              <Button
+                                size="sm"
+                                variant="outline"
+                                disabled={isRowBusy}
+                                onClick={() => void handleReopenAssessment(a)}
+                                title="إعادة فتح الاستمارة للتعديل"
+                              >
+                                <RotateCcw className="h-3.5 w-3.5" />
+                                إعادة فتح
+                              </Button>
+                            )}
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              disabled={isRowBusy}
+                              onClick={() => void handleDeleteAssessment(a)}
+                              title="حذف الاستمارة"
+                            >
+                              <Trash2 className="h-3.5 w-3.5 text-red-600" />
+                            </Button>
+                          </div>
                         </td>
                       </tr>
-                    ))}
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>
@@ -1472,6 +1688,64 @@ export function AdministrationPage() {
           </Card>
         </div>
       )}
+
+      {/* نافذة عرض تفاصيل حساب المربية / الأستاذ */}
+      <Modal
+        open={Boolean(viewingTeacher)}
+        onClose={() => setViewingTeacher(null)}
+        title="تفاصيل حساب المربية / الأستاذ"
+        size="md"
+      >
+        {viewingTeacher && (
+          <div className="space-y-3 text-xs">
+            <div className="grid grid-cols-2 gap-3 rounded-xl border border-sage-200 bg-sage-50/50 p-3.5">
+              <div>
+                <div className="text-[10px] text-slate-500">الاسم الكامل</div>
+                <div className="font-bold text-emerald-deep">{viewingTeacher.fullName}</div>
+              </div>
+              <div>
+                <div className="text-[10px] text-slate-500">اسم المستخدم</div>
+                <div className="font-mono font-bold text-slate-800" dir="ltr">
+                  {viewingTeacher.username || '—'}
+                </div>
+              </div>
+              <div>
+                <div className="text-[10px] text-slate-500">البريد الإلكتروني</div>
+                <div className="font-mono text-slate-700" dir="ltr">
+                  {viewingTeacher.email || '—'}
+                </div>
+              </div>
+              <div>
+                <div className="text-[10px] text-slate-500">الحالة</div>
+                <div className="font-bold">
+                  {viewingTeacher.isActive ? 'مفعّل' : 'معطّل'}
+                </div>
+              </div>
+              <div>
+                <div className="text-[10px] text-slate-500">تاريخ الإنشاء</div>
+                <div>
+                  {viewingTeacher.createdAt
+                    ? new Date(viewingTeacher.createdAt).toLocaleDateString('ar-MA')
+                    : '—'}
+                </div>
+              </div>
+              <div>
+                <div className="text-[10px] text-slate-500">آخر تسجيل دخول</div>
+                <div>
+                  {viewingTeacher.lastLogin
+                    ? new Date(viewingTeacher.lastLogin).toLocaleString('ar-MA')
+                    : 'لم يسجل الدخول بعد'}
+                </div>
+              </div>
+            </div>
+            <div className="flex justify-end gap-2 pt-2">
+              <Button variant="outline" onClick={() => setViewingTeacher(null)}>
+                إغلاق
+              </Button>
+            </div>
+          </div>
+        )}
+      </Modal>
 
       {/* ==================== النوافذ المنبثقة (Modals) ==================== */}
 

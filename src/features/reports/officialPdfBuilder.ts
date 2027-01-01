@@ -610,3 +610,333 @@ export function printFollowUpListPdf(
 
   return openPrintHtml(html);
 }
+
+
+/**
+ * قالب A4 مشترك للوائح المؤسسة وتقارير الأقسام (يدعم العربية RTL والفرنسية LTR والشعار الرسمي).
+ */
+function buildInstitutionalA4Document(
+  inst: InstitutionSettingsDto,
+  {
+    docTitleAr,
+    docTitleFr,
+    subtitle,
+    bodyHtml,
+  }: {
+    docTitleAr: string;
+    docTitleFr: string;
+    subtitle: string;
+    bodyHtml: string;
+  }
+): string {
+  const printedAt = new Date().toLocaleDateString('ar-MA', {
+    year: 'numeric',
+    month: 'long',
+    day: 'numeric',
+  });
+  return `<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <title>${esc(docTitleAr)} — ${esc(inst.nameFr)}</title>
+  <style>
+    @page { size: A4; margin: 12mm; }
+    * { box-sizing: border-box; }
+    body {
+      font-family: 'Noto Sans Arabic', 'Cairo', 'Segoe UI', Tahoma, sans-serif;
+      color: #1e293b;
+      margin: 0;
+      padding: 0;
+      background: #fff;
+      font-size: 11.5px;
+      line-height: 1.5;
+    }
+    .header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 14px;
+      border-bottom: 3px solid #7A1C32;
+      padding-bottom: 10px;
+      margin-bottom: 14px;
+    }
+    .brand { display: flex; align-items: center; gap: 12px; }
+    .brand h1 { margin: 0; font-size: 15px; color: #7A1C32; font-weight: 800; }
+    .brand .fr { font-size: 11px; color: #0369A1; font-weight: 700; direction: ltr; text-align: right; }
+    .brand .addr { font-size: 10px; color: #64748b; }
+    .doc-meta { text-align: left; font-size: 10px; color: #475569; }
+    .title-box {
+      background: #F0F9FF;
+      border: 1px solid #BAE6FD;
+      border-right: 4px solid #7A1C32;
+      border-radius: 10px;
+      padding: 10px 14px;
+      margin-bottom: 14px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
+    }
+    .title-box h2 { margin: 0; font-size: 14px; color: #7A1C32; }
+    .title-box .fr-title { font-size: 11px; color: #0369A1; font-weight: 700; direction: ltr; }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      margin-top: 8px;
+      font-size: 11px;
+    }
+    thead { display: table-header-group; }
+    tr { break-inside: avoid; page-break-inside: avoid; }
+    th {
+      background: #7A1C32;
+      color: #fff;
+      padding: 7px 8px;
+      text-align: right;
+      font-weight: 700;
+      border: 1px solid #68162A;
+    }
+    td {
+      padding: 6px 8px;
+      border: 1px solid #cbd5e1;
+      vertical-align: middle;
+    }
+    tbody tr:nth-child(even) { background: #f8fafc; }
+    .badge {
+      display: inline-block;
+      padding: 2px 7px;
+      border-radius: 999px;
+      font-size: 10px;
+      font-weight: 700;
+      border: 1px solid #cbd5e1;
+      background: #f1f5f9;
+      color: #334155;
+    }
+    .badge-ok { background: #ecfdf5; border-color: #a7f3d0; color: #065f46; }
+    .badge-sub { background: #f0f9ff; border-color: #bae6fd; color: #075985; }
+    .badge-warn { background: #fffbeb; border-color: #fde68a; color: #92400e; }
+    .mono { font-family: ui-monospace, Consolas, monospace; direction: ltr; display: inline-block; }
+    .footer {
+      margin-top: 18px;
+      padding-top: 8px;
+      border-top: 1px solid #e2e8f0;
+      display: flex;
+      justify-content: space-between;
+      font-size: 10px;
+      color: #64748b;
+    }
+  </style>
+</head>
+<body>
+  <div class="header">
+    <div class="brand">
+      ${renderLogoHtml(inst, 56)}
+      <div>
+        <h1>${esc(inst.nameAr)}</h1>
+        <div class="fr">${esc(inst.nameFr)}</div>
+        <div class="addr">${esc(inst.address)}</div>
+      </div>
+    </div>
+    <div class="doc-meta">
+      <div>تاريخ الاستخراج: ${esc(printedAt)}</div>
+      <div>${esc(subtitle)}</div>
+    </div>
+  </div>
+  <div class="title-box">
+    <div>
+      <h2>${esc(docTitleAr)}</h2>
+      <div class="fr-title">${esc(docTitleFr)}</div>
+    </div>
+  </div>
+  ${bodyHtml}
+  <div class="footer">
+    <span>${esc(inst.nameAr)} — ${esc(inst.nameFr)}</span>
+    <span>وثيقة تربوية رسمية قابلة للطباعة A4</span>
+  </div>
+</body>
+</html>`;
+}
+
+/**
+ * طباعة وتصدير لائحة الأطفال (PDF A4).
+ */
+export function printChildrenListPdf(
+  inst: InstitutionSettingsDto,
+  children: Array<{
+    fullName: string;
+    levelCode: string;
+    levelNameFr: string;
+    classCode: string;
+    parents?: Array<{ fullName: string; username: string | null; email: string | null }>;
+  }>,
+  filterLabel = 'جميع الأقسام والمستويات'
+): boolean {
+  const rowsHtml = children
+    .map((ch, idx) => {
+      const parent = ch.parents?.[0];
+      return `<tr>
+        <td>${idx + 1}</td>
+        <td><strong>${esc(ch.fullName)}</strong></td>
+        <td><span class="mono">${esc(ch.levelCode)}</span> — ${esc(ch.levelNameFr)}</td>
+        <td><span class="mono"><strong>${esc(ch.classCode)}</strong></span></td>
+        <td>${esc(parent?.fullName || '—')}</td>
+        <td><span class="mono">${esc(parent?.username || parent?.email || '—')}</span></td>
+      </tr>`;
+    })
+    .join('');
+
+  const bodyHtml = `<table>
+    <thead>
+      <tr>
+        <th style="width:36px;">#</th>
+        <th>الاسم الكامل للطفل</th>
+        <th>المستوى الدراسي</th>
+        <th>القسم</th>
+        <th>ولي الأمر</th>
+        <th>معرّف الدخول</th>
+      </tr>
+    </thead>
+    <tbody>${rowsHtml || '<tr><td colspan="6" style="text-align:center;">لا يوجد أطفال مسجلون.</td></tr>'}</tbody>
+  </table>`;
+
+  return openPrintHtml(
+    buildInstitutionalA4Document(inst, {
+      docTitleAr: `لائحة الأطفال المسجلين (${children.length})`,
+      docTitleFr: `Liste officielle des enfants — ${filterLabel}`,
+      subtitle: filterLabel,
+      bodyHtml,
+    })
+  );
+}
+
+/**
+ * طباعة وتصدير لائحة المربيات والأساتذة (PDF A4).
+ */
+export function printTeachersListPdf(
+  inst: InstitutionSettingsDto,
+  teachers: Array<{
+    fullName: string;
+    username: string | null;
+    email: string | null;
+    specialties: string[];
+    isActive: boolean;
+    lastLogin?: string | null;
+    assignments: Array<{ classCode: string; specialty: string }>;
+  }>
+): boolean {
+  const rowsHtml = teachers
+    .map((t, idx) => {
+      const classesText =
+        t.assignments.length > 0
+          ? t.assignments.map((a) => `${a.classCode} (${a.specialty})`).join(' • ')
+          : 'غير مسند';
+      const lastLoginText = t.lastLogin
+        ? new Date(t.lastLogin).toLocaleDateString('ar-MA')
+        : 'لم يسجل الدخول بعد';
+      return `<tr>
+        <td>${idx + 1}</td>
+        <td><strong>${esc(t.fullName)}</strong></td>
+        <td><span class="mono">${esc(t.username || t.email || '—')}</span></td>
+        <td>${esc(t.specialties.join(' / '))}</td>
+        <td>${esc(classesText)}</td>
+        <td><span class="badge ${t.isActive ? 'badge-ok' : 'badge-warn'}">${t.isActive ? 'مفعّل' : 'معطّل'}</span></td>
+        <td>${esc(lastLoginText)}</td>
+      </tr>`;
+    })
+    .join('');
+
+  const bodyHtml = `<table>
+    <thead>
+      <tr>
+        <th style="width:36px;">#</th>
+        <th>الاسم الكامل</th>
+        <th>اسم المستخدم</th>
+        <th>التخصص</th>
+        <th>الأقسام المسندة</th>
+        <th>الحالة</th>
+        <th>آخر دخول</th>
+      </tr>
+    </thead>
+    <tbody>${rowsHtml || '<tr><td colspan="7" style="text-align:center;">لا توجد حسابات مربيات أو أساتذة.</td></tr>'}</tbody>
+  </table>`;
+
+  return openPrintHtml(
+    buildInstitutionalA4Document(inst, {
+      docTitleAr: `لائحة المربيات والأساتذة (${teachers.length})`,
+      docTitleFr: 'Liste des éducatrices et enseignants',
+      subtitle: `إجمالي الطاقم التربوي: ${teachers.length}`,
+      bodyHtml,
+    })
+  );
+}
+
+/**
+ * طباعة وتصدير تقرير القسم والاستمارات المصادق عليها (PDF A4).
+ */
+export function printClassSummaryReportPdf(
+  inst: InstitutionSettingsDto,
+  title: string,
+  periodLabel: string,
+  assessments: Array<{
+    childName: string;
+    classCode: string;
+    levelCode: string;
+    specialty: string;
+    teacherName: string;
+    periodNameFr: string;
+    resultCount: number;
+    acquiredCount: number;
+    validationStatus?: string;
+    updatedAt: string;
+  }>
+): boolean {
+  const statusLabel = (st?: string) => {
+    if (st === 'validated') return '<span class="badge badge-ok">مصادق عليها</span>';
+    if (st === 'submitted') return '<span class="badge badge-sub">بانتظار الإدارة</span>';
+    if (st === 'reopened') return '<span class="badge badge-warn">مُعاد فتحها</span>';
+    return '<span class="badge">مسودة</span>';
+  };
+
+  const rowsHtml = assessments
+    .map((a, idx) => {
+      const pct = a.resultCount > 0 ? Math.round((a.acquiredCount / a.resultCount) * 100) : 0;
+      const dateStr = a.updatedAt ? new Date(a.updatedAt).toLocaleDateString('ar-MA') : '—';
+      return `<tr>
+        <td>${idx + 1}</td>
+        <td><strong>${esc(a.childName)}</strong></td>
+        <td><span class="mono">${esc(a.classCode)}</span> (${esc(a.levelCode)})</td>
+        <td>${esc(a.specialty)}</td>
+        <td>${esc(a.teacherName)}</td>
+        <td>${esc(a.periodNameFr)}</td>
+        <td><strong>${a.acquiredCount}/${a.resultCount}</strong> (${pct}%)</td>
+        <td>${statusLabel(a.validationStatus)}</td>
+        <td>${esc(dateStr)}</td>
+      </tr>`;
+    })
+    .join('');
+
+  const bodyHtml = `<table>
+    <thead>
+      <tr>
+        <th style="width:32px;">#</th>
+        <th>الطفل</th>
+        <th>القسم</th>
+        <th>التخصص</th>
+        <th>المربية / الأستاذ</th>
+        <th>الفترة</th>
+        <th>المكتسبات</th>
+        <th>حالة المصادقة</th>
+        <th>آخر تحديث</th>
+      </tr>
+    </thead>
+    <tbody>${rowsHtml || '<tr><td colspan="9" style="text-align:center;">لا توجد استمارات مطابقة للفلتر المحدد.</td></tr>'}</tbody>
+  </table>`;
+
+  return openPrintHtml(
+    buildInstitutionalA4Document(inst, {
+      docTitleAr: title,
+      docTitleFr: `Rapport de classe et fiches validées — ${periodLabel}`,
+      subtitle: periodLabel,
+      bodyHtml,
+    })
+  );
+}

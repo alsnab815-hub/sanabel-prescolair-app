@@ -1,5 +1,40 @@
 export type UserRole = 'admin' | 'teacher' | 'parent';
 
+export type ValidationStatus = 'draft' | 'submitted' | 'validated' | 'reopened';
+
+export function getValidationStatusMeta(status?: ValidationStatus | null): {
+  labelAr: string;
+  labelFr: string;
+  badgeClass: string;
+} {
+  switch (status) {
+    case 'validated':
+      return {
+        labelAr: 'مصادق عليها نهائياً',
+        labelFr: 'Validée',
+        badgeClass: 'bg-emerald-50 text-emerald-800 border-emerald-200',
+      };
+    case 'submitted':
+      return {
+        labelAr: 'بانتظار مصادقة الإدارة',
+        labelFr: 'Soumise',
+        badgeClass: 'bg-sky-50 text-sky-800 border-sky-200',
+      };
+    case 'reopened':
+      return {
+        labelAr: 'مُعاد فتحها للتعديل',
+        labelFr: 'Réouverte',
+        badgeClass: 'bg-amber-50 text-amber-800 border-amber-200',
+      };
+    default:
+      return {
+        labelAr: 'مسودة قيد الإنجاز',
+        labelFr: 'Brouillon',
+        badgeClass: 'bg-slate-100 text-slate-700 border-slate-200',
+      };
+  }
+}
+
 export type Specialty = 'Arabe' | 'Français' | 'Anglais' | 'Coran';
 
 export type ScaleType = 'skill_3' | 'value_2' | 'quran_3';
@@ -477,6 +512,7 @@ export interface ChildDto {
 }
 
 export interface TeacherDto extends AuthUser {
+  lastLogin?: string | null;
   assignments: AssignmentDto[];
 }
 
@@ -543,6 +579,11 @@ export interface AssessmentSummaryDto {
   supportNeeded: string;
   recommendations: string;
   shareWithParent: boolean;
+  validationStatus?: ValidationStatus;
+  validatedBy?: string | null;
+  validatedAt?: string | null;
+  submittedAt?: string | null;
+  version?: number;
   resultCount: number;
   acquiredCount: number;
   inProgressCount?: number;
@@ -594,6 +635,10 @@ export interface TeacherWorkspaceResponse {
     periodId: string;
     specialty: Specialty;
     updatedAt: string;
+    validationStatus?: ValidationStatus;
+    validatedAt?: string | null;
+    submittedAt?: string | null;
+    version?: number;
     evaluatedCount: number;
   }>;
 }
@@ -731,8 +776,13 @@ export interface ParentPortalResponse {
   sections: Array<{
     specialty: Specialty;
     evaluated: boolean;
+    assessmentId?: string | null;
     teacherName: string | null;
     updatedAt: string | null;
+    validationStatus?: ValidationStatus | null;
+    validatedAt?: string | null;
+    submittedAt?: string | null;
+    version?: number | null;
     domains: ParentDomainReportDto[];
     notes: {
       generalNotes: string;

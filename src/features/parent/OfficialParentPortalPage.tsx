@@ -16,6 +16,8 @@ import {
 } from 'lucide-react';
 import { apiRequest } from '../../data/apiClient';
 import { useAuth } from '../../application/AuthContext';
+import { useSyncStatus } from '../../application/useSyncStatus';
+import { SyncStatusBadge } from '../../components/ui/SyncStatusBadge';
 import {
   SPECIALTIES,
   type ParentPortalResponse,
@@ -115,6 +117,11 @@ export function OfficialParentPortalPage() {
   useEffect(() => {
     void fetchPortal();
   }, [fetchPortal]);
+
+  const { syncState, lastSyncedAt, syncNow } = useSyncStatus(
+    () => fetchPortal(childId || undefined, schoolYearId || undefined, periodId || undefined),
+    { intervalMs: 25_000 }
+  );
 
   const handleDownloadPdf = () => {
     if (!data) return;
@@ -273,6 +280,11 @@ export function OfficialParentPortalPage() {
                 >
                   Classe : {child.classCode}
                 </span>
+                <SyncStatusBadge
+                  syncState={syncState}
+                  lastSyncedAt={lastSyncedAt}
+                  onSyncNow={() => void syncNow()}
+                />
                 <span
                   className="inline-flex items-center gap-1 rounded-lg border border-emerald-brand/20 bg-emerald-soft px-2.5 py-1 font-semibold text-emerald-deep"
                   dir="ltr"

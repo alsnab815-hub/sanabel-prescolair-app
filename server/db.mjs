@@ -297,6 +297,23 @@ function ensureColumnUpgrades(db) {
   if (!hasColumn(db, 'assessment_results', 'domain_title_snapshot')) {
     db.exec("ALTER TABLE assessment_results ADD COLUMN domain_title_snapshot TEXT NOT NULL DEFAULT '';");
   }
+
+  // دورة المصادقة على الاستمارات والتحكم بالتزامن (ترقية غير مدمرة)
+  if (!hasColumn(db, 'assessments', 'validation_status')) {
+    db.exec("ALTER TABLE assessments ADD COLUMN validation_status TEXT NOT NULL DEFAULT 'validated';");
+  }
+  if (!hasColumn(db, 'assessments', 'validated_by')) {
+    db.exec('ALTER TABLE assessments ADD COLUMN validated_by TEXT REFERENCES users(id) ON DELETE SET NULL;');
+  }
+  if (!hasColumn(db, 'assessments', 'validated_at')) {
+    db.exec('ALTER TABLE assessments ADD COLUMN validated_at TEXT;');
+  }
+  if (!hasColumn(db, 'assessments', 'submitted_at')) {
+    db.exec('ALTER TABLE assessments ADD COLUMN submitted_at TEXT;');
+  }
+  if (!hasColumn(db, 'assessments', 'version')) {
+    db.exec('ALTER TABLE assessments ADD COLUMN version INTEGER NOT NULL DEFAULT 1;');
+  }
 }
 
 // uid مُستورد ومُعاد تصديره من ./ids.mjs للحفاظ على التوافق الكامل

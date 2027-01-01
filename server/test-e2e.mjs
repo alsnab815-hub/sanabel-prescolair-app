@@ -436,6 +436,78 @@ try {
   assert.equal(parentLogin.json.user.role, 'parent');
   const parentToken = parentLogin.json.token;
 
+  // التحقق من دورة المصادقة: ولي الأمر لا يرى المسودات قبل مصادقة الإدارة النهائية
+  const portalBeforeValidate = await api('/api/parent/portal', { token: parentToken });
+  assert.equal(portalBeforeValidate.status, 200);
+  assert.equal(
+    portalBeforeValidate.json.generalSummary.hasAnyEvaluation,
+    false,
+    'Parent must NOT see unvalidated draft assessments'
+  );
+
+  // إرسال المربية للمصادقة -> مصادقة الإدارة -> منع تعديل المصادق -> إعادة الفتح -> كشف تعارض التزامن 409 -> المصادقة النهائية
+  const allSavedForChild1 = db
+    .prepare('SELECT id, specialty, version FROM assessments WHERE child_id = ?')
+    .all(ch1Res.json.id);
+  assert.ok(allSavedForChild1.length >= 2);
+
+  for (const aRow of allSavedForChild1) {
+    const subRes = await api(`/api/teacher/assessments/${aRow.id}/submit`, {
+      method: 'POST',
+      token: teacherToken,
+    });
+    assert.equal(subRes.status, 200);
+    assert.equal(subRes.json.validationStatus, 'submitted');
+
+    const valRes = await api(`/api/admin/assessments/${aRow.id}/validate`, {
+      method: 'POST',
+      token: adminToken,
+    });
+    assert.equal(valRes.status, 200);
+    assert.equal(valRes.json.validationStatus, 'validated');
+  }
+
+  // منع المربية من تعديل أو حذف استمارة مصادق عليها نهائياً (403)
+  const firstAsm = allSavedForChild1[0];
+  const editLocked = await api('/api/teacher/assessments', {
+    method: 'POST',
+    token: teacherToken,
+    body: { childId: ch1Res.json.id, periodId: p1.id, specialty: firstAsm.specialty, results: {} },
+  });
+  assert.equal(editLocked.status, 403, 'Teacher cannot edit a validated assessment');
+  const delLocked = await api(`/api/teacher/assessments/${firstAsm.id}`, {
+    method: 'DELETE',
+    token: teacherToken,
+  });
+  assert.equal(delLocked.status, 403, 'Teacher cannot delete a validated assessment');
+
+  // إعادة الفتح من الإدارة + اختبار تعارض التزامن (409 Conflict) + إعادة المصادقة
+  const reopenRes = await api(`/api/admin/assessments/${firstAsm.id}/reopen`, {
+    method: 'POST',
+    token: adminToken,
+  });
+  assert.equal(reopenRes.status, 200);
+  assert.equal(reopenRes.json.validationStatus, 'reopened');
+
+  const conflictSave = await api('/api/teacher/assessments', {
+    method: 'POST',
+    token: teacherToken,
+    body: {
+      childId: ch1Res.json.id,
+      periodId: p1.id,
+      specialty: firstAsm.specialty,
+      expectedVersion: 1,
+      results: {},
+    },
+  });
+  assert.equal(conflictSave.status, 409, 'Stale expectedVersion must return 409 Conflict');
+
+  const reValRes = await api(`/api/admin/assessments/${firstAsm.id}/validate`, {
+    method: 'POST',
+    token: adminToken,
+  });
+  assert.equal(reValRes.status, 200);
+
   const portal = await api('/api/parent/portal', { token: parentToken });
   assert.equal(portal.status, 200);
   assert.equal(portal.json.children.length, 1);
@@ -815,6 +887,18 @@ try {
   });
   assert.equal(updInst.status, 200);
 
+  // مصادقة الإدارة على الاستمارات الثلاث المشتركة لإتاحتها لولي الأمر
+  const collabAsms = db
+    .prepare('SELECT id FROM assessments WHERE child_id = ?')
+    .all(freshCred.childId);
+  for (const ca of collabAsms) {
+    const vRes = await api(`/api/admin/assessments/${ca.id}/validate`, {
+      method: 'POST',
+      token: adminToken,
+    });
+    assert.equal(vRes.status, 200);
+  }
+
   // تسجيل دخول ولي الأمر المولّد تلقائياً وقراءة التقرير الموحد (3 مساهمين + بيانات المؤسسة + الشعار)
   const autoParentLogin = await api('/api/auth/login', {
     method: 'POST',
@@ -932,6 +1016,18 @@ try {
 
   const wsArLinked = await api('/api/teacher/workspace', { token: l1.json.token });
   assert.ok(wsArLinked.json.domains.some((d) => d.id === newDom.json.id));
+
+  // إعادة فتح استمارة P1 العربية للطفل من طرف الإدارة قبل تعديلها مجدداً من الأستاذة
+  const arP1Row = db
+    .prepare("SELECT id FROM assessments WHERE child_id = ? AND period_id = ? AND specialty = 'Arabe'")
+    .get(autoChildRes.json.id, p1.id);
+  if (arP1Row) {
+    const reopenP1 = await api(`/api/admin/assessments/${arP1Row.id}/reopen`, {
+      method: 'POST',
+      token: adminToken,
+    });
+    assert.equal(reopenP1.status, 200);
+  }
 
   // تسجيل تقييمين في فترتين (P1 غير مكتسب -> P2 مكتسب) للتحقق من قائمة المتابعة والمقارنة عبر الفترات
   const p2 = ws.json.periods.find((p) => p.code === 'P2');
