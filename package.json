@@ -16,6 +16,7 @@
     "test:e2e": "node server/test-e2e.mjs",
     "test:stage2": "node server/test-stage2-pg.mjs",
     "test:stage4": "node server/test-stage4-security.mjs",
+    "test:vercel": "node server/test-vercel-adapter.mjs",
     "db:backup": "node server/backup.mjs",
     "db:migrate:pg": "node server/migrate-sqlite-to-pg.mjs",
     "test:e2e:pg": "node server/test-e2e-pg.mjs"

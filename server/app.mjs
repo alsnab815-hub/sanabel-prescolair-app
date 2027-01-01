@@ -57,6 +57,20 @@ function parseCookies(cookieHeader) {
 }
 
 async function readJsonBody(req) {
+  if (req && req.body !== undefined) {
+    if (typeof req.body === 'object' && req.body !== null && !Buffer.isBuffer(req.body)) {
+      return req.body;
+    }
+    const rawPre = Buffer.isBuffer(req.body)
+      ? req.body.toString('utf8').trim()
+      : String(req.body || '').trim();
+    if (!rawPre) return {};
+    try {
+      return JSON.parse(rawPre);
+    } catch {
+      throw new HttpError(400, 'صيغة البيانات المرسلة (JSON) غير صالحة.');
+    }
+  }
   const chunks = [];
   let total = 0;
   for await (const chunk of req) {
@@ -640,7 +654,7 @@ async function assignTeacherWithPsRule(db, { classId, specialty, teacherId }) {
   }
 }
 
-export function createSanabelServer(dbOrRaw, options = {}) {
+export function createSanabelRequestHandler(dbOrRaw, options = {}) {
   const db = ensureDbClient(dbOrRaw);
   const distDir = options.distDir || path.resolve(process.cwd(), 'dist');
   const allowedOrigins = Array.isArray(options.corsAllowedOrigins)
@@ -700,7 +714,7 @@ export function createSanabelServer(dbOrRaw, options = {}) {
     return yr;
   }
 
-  const server = http.createServer(async (req, res) => {
+  return async function sanabelRequestHandler(req, res) {
     const isHttps = isHttpsRequest(req);
     const baseHeaders = {
       ...buildSecurityHeaders({ isHttps }),
@@ -3357,7 +3371,9 @@ export function createSanabelServer(dbOrRaw, options = {}) {
         error: 'حدث خطأ غير متوقع في الخادم. يرجى المحاولة مرة أخرى.',
       });
     }
-  });
+  };
+}
 
-  return server;
+export function createSanabelServer(dbOrRaw, options = {}) {
+  return http.createServer(createSanabelRequestHandler(dbOrRaw, options));
 }

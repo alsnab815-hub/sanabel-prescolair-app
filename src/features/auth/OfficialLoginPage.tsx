@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Eye, EyeOff, Lock, LogIn, Mail, MapPin, ShieldCheck } from 'lucide-react';
+import { Eye, EyeOff, Lock, LogIn, Mail, MapPin, MessageCircle, ShieldCheck } from 'lucide-react';
 import { useAuth } from '../../application/AuthContext';
 import { SanabelLogo } from '../../components/brand/SanabelLogo';
 import { Button, Card } from '../../components/ui/Primitives';
@@ -145,9 +145,26 @@ export function OfficialLoginPage() {
               </Button>
             </form>
 
-            <div className="mt-5 flex items-center justify-center gap-1.5 border-t border-sage-100 pt-4 text-[11px] text-slate-400">
-              <ShieldCheck className="h-3.5 w-3.5 text-emerald-brand" />
-              <span>بوابة تربوية مؤمّنة — Institution Al-Sanabel</span>
+            <div className="mt-5 space-y-3 border-t border-sage-100 pt-4">
+              <div className="rounded-xl border border-emerald-200/80 bg-emerald-50/60 px-3.5 py-2.5 text-center">
+                <p className="text-[11px] font-medium text-slate-600">
+                  في حالة تعذّر تسجيل الدخول، يرجى التواصل عبر الواتساب:
+                </p>
+                <a
+                  href="https://wa.me/212630480344"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="mt-1.5 inline-flex items-center justify-center gap-1.5 rounded-lg bg-[#16A34A] px-3.5 py-1.5 text-xs font-bold text-white shadow-xs transition hover:bg-[#15803D]"
+                >
+                  <MessageCircle className="h-3.5 w-3.5" />
+                  <span dir="ltr">0630480344</span>
+                </a>
+              </div>
+
+              <div className="flex items-center justify-center gap-1.5 text-[11px] text-slate-400">
+                <ShieldCheck className="h-3.5 w-3.5 text-emerald-brand" />
+                <span>بوابة تربوية مؤمّنة — Institution Al-Sanabel</span>
+              </div>
             </div>
           </div>
         </Card>
