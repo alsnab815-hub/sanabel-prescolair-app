@@ -2358,7 +2358,7 @@ export const FRENCH_REFERENTIAL = [
   {
     id: 'dom_fr_1',
     specialty: 'Français',
-    scaleType: 'skill_3',
+    scaleType: 'domain_4',
     titleAr: 'السلوك المدرسي والاستقلالية',
     titleFr: '1. Comportement scolaire et autonomie',
     descriptionAr:
@@ -2370,14 +2370,20 @@ export const FRENCH_REFERENTIAL = [
         titleFr: 'Autonomie, règles de classe et participation',
         descriptionAr:
           'Capacité de l’enfant à s’organiser, respecter les consignes et participer activement en français.',
-        skills: [],
+        skills: [
+          {
+            titleAr: 'السلوك المدرسي والاستقلالية',
+            titleFr: '1. Comportement scolaire et autonomie',
+            levels: ['PS', 'MS', 'GS'],
+          },
+        ],
       },
     ],
   },
   {
     id: 'dom_fr_2',
     specialty: 'Français',
-    scaleType: 'skill_3',
+    scaleType: 'domain_4',
     titleAr: 'استكشاف الذات والمحيط',
     titleFr: '2. Découverte de soi et de son environnement',
     descriptionAr:
@@ -2389,14 +2395,20 @@ export const FRENCH_REFERENTIAL = [
         titleFr: 'Connaissance de soi, famille et environnement',
         descriptionAr:
           'Découverte progressive du corps, de l’entourage proche, de la nature et du temps.',
-        skills: [],
+        skills: [
+          {
+            titleAr: 'استكشاف الذات والمحيط',
+            titleFr: '2. Découverte de soi et de son environnement',
+            levels: ['PS', 'MS', 'GS'],
+          },
+        ],
       },
     ],
   },
   {
     id: 'dom_fr_3',
     specialty: 'Français',
-    scaleType: 'skill_3',
+    scaleType: 'domain_4',
     titleAr: 'بناء أدوات التفكير الرياضي والمنطق',
     titleFr: '3. Construction des outils de raisonnement mathématique et logique',
     descriptionAr:
@@ -2408,14 +2420,20 @@ export const FRENCH_REFERENTIAL = [
         titleFr: 'Nombres, formes, logique et mesures',
         descriptionAr:
           'Développement progressif du dénombrement, des formes et des relations logiques.',
-        skills: [],
+        skills: [
+          {
+            titleAr: 'بناء أدوات التفكير الرياضي والمنطق',
+            titleFr: '3. Construction des outils de raisonnement mathématique et logique',
+            levels: ['PS', 'MS', 'GS'],
+          },
+        ],
       },
     ],
   },
   {
     id: 'dom_fr_4',
     specialty: 'Français',
-    scaleType: 'skill_3',
+    scaleType: 'domain_4',
     titleAr: 'أدوات التعبير اللغوي والتواصل',
     titleFr: "4. Outils d'expression linguistique et de communication",
     descriptionAr:
@@ -2427,14 +2445,20 @@ export const FRENCH_REFERENTIAL = [
         titleFr: 'Oral, compréhension, lecture et écriture',
         descriptionAr:
           'Maîtrise progressive de l’expression orale, de l’écoute, des lettres et du graphisme en français.',
-        skills: [],
+        skills: [
+          {
+            titleAr: 'أدوات التعبير اللغوي والتواصل',
+            titleFr: "4. Outils d'expression linguistique et de communication",
+            levels: ['PS', 'MS', 'GS'],
+          },
+        ],
       },
     ],
   },
   {
     id: 'dom_fr_5',
     specialty: 'Français',
-    scaleType: 'skill_3',
+    scaleType: 'domain_4',
     titleAr: 'تنمية السلوك الحسي الحركي',
     titleFr: '5. Développement du comportement sensorimoteur',
     descriptionAr:
@@ -2446,14 +2470,20 @@ export const FRENCH_REFERENTIAL = [
         titleFr: 'Motricité globale, fine et perception sensorielle',
         descriptionAr:
           'Coordination des mouvements, précision manuelle et repérage corporel et spatial.',
-        skills: [],
+        skills: [
+          {
+            titleAr: 'تنمية السلوك الحسي الحركي',
+            titleFr: '5. Développement du comportement sensorimoteur',
+            levels: ['PS', 'MS', 'GS'],
+          },
+        ],
       },
     ],
   },
   {
     id: 'dom_fr_6',
     specialty: 'Français',
-    scaleType: 'skill_3',
+    scaleType: 'domain_4',
     titleAr: 'تنمية الذوق الفني والجمالي',
     titleFr: '6. Développement du goût artistique et esthétique',
     descriptionAr:
@@ -2465,14 +2495,20 @@ export const FRENCH_REFERENTIAL = [
         titleFr: 'Arts plastiques, chant et créativité',
         descriptionAr:
           'Développement de la sensibilité artistique à travers le dessin, le modelage et les comptines.',
-        skills: [],
+        skills: [
+          {
+            titleAr: 'تنمية الذوق الفني والجمالي',
+            titleFr: '6. Développement du goût artistique et esthétique',
+            levels: ['PS', 'MS', 'GS'],
+          },
+        ],
       },
     ],
   },
   {
     id: 'dom_fr_7',
     specialty: 'Français',
-    scaleType: 'skill_3',
+    scaleType: 'domain_4',
     titleAr: 'القيم وقواعد العيش المشترك',
     titleFr: '7. Valeurs et règles du vivre-ensemble',
     descriptionAr:
@@ -2484,14 +2520,20 @@ export const FRENCH_REFERENTIAL = [
         titleFr: 'Respect, coopération et gestion des émotions',
         descriptionAr:
           'Apprentissage du vivre-ensemble, de l’entraide et de l’expression sereine des émotions.',
-        skills: [],
+        skills: [
+          {
+            titleAr: 'القيم وقواعد العيش المشترك',
+            titleFr: '7. Valeurs et règles du vivre-ensemble',
+            levels: ['PS', 'MS', 'GS'],
+          },
+        ],
       },
     ],
   },
   {
     id: 'dom_fr_8',
     specialty: 'Français',
-    scaleType: 'skill_3',
+    scaleType: 'domain_4',
     titleAr: 'التخطيط والتنظيم والوظائف التنفيذية',
     titleFr: '8. Planification, organisation et fonctions exécutives',
     descriptionAr:
@@ -2503,7 +2545,13 @@ export const FRENCH_REFERENTIAL = [
         titleFr: 'Planification, organisation et résolution de problèmes',
         descriptionAr:
           'Capacité de l’enfant à anticiper les étapes d’une tâche, s’organiser et s’adapter.',
-        skills: [],
+        skills: [
+          {
+            titleAr: 'التخطيط والتنظيم والوظائف التنفيذية',
+            titleFr: '8. Planification, organisation et fonctions exécutives',
+            levels: ['PS', 'MS', 'GS'],
+          },
+        ],
       },
     ],
   },

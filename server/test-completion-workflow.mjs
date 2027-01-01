@@ -80,27 +80,13 @@ try {
   const p1 = boot0.json.periods.find((p) => p.code === 'P1');
   assert.ok(clsMS && clsGS && clsPS && p1);
 
-  // إضافة 4 مهارات فعلية للغة الفرنسية (لجميع المستويات PS/MS/GS) لاختبار التقييم المتعدد التخصصات بدقة
-  const frDom = boot0.json.domains.find((d) => d.specialty === 'Français');
-  assert.ok(frDom);
-  for (const titleFr of [
-    'Comprend les consignes simples en français',
-    'Nomme les couleurs et les formes usuelles',
-    'Participe aux comptines et dialogues de classe',
-    'Identifie son prénom écrit en majuscules',
-  ]) {
-    const addFrSk = await api('/api/admin/skills', {
-      method: 'POST',
-      token: adminToken,
-      body: {
-        domainId: frDom.id,
-        titleAr: titleFr,
-        titleFr,
-        targetLevels: ['PS', 'MS', 'GS'],
-      },
-    });
-    assert.equal(addFrSk.status, 201);
-  }
+  // التحقق من وجود المجالات التربوية الثمانية للفرنسية بمقياس domain_4 (4 مستويات)
+  const frDomains = boot0.json.domains.filter((d) => d.specialty === 'Français');
+  assert.equal(frDomains.length, 8, 'Must preserve exactly the 8 French pedagogical domains');
+  assert.ok(
+    frDomains.every((d) => d.scaleType === 'domain_4'),
+    'All 8 French domains must use domain_4 scale'
+  );
 
   // =========================================================================
   // الحالة 1: مربية واحدة فقط مسندة للقسم CLM1 (تخصص الإنجليزية فقط — التخصصات الأخرى غير مسندة ولا تُحتسب)
@@ -303,6 +289,27 @@ try {
   const eng2Ws = await api('/api/teacher/workspace', { token: eng2Token });
   const fr2All = buildAllSkillResults(fr2Ws.json, 'Français', 'GS');
   const eng2All = buildAllSkillResults(eng2Ws.json, 'Anglais', 'GS');
+
+  // اختبار المستويات الأربعة على المجالات الثمانية للفرنسية: Acquis / Non acquis / En cours / Non évalué
+  const fr2Keys = Object.keys(fr2All);
+  assert.equal(fr2Keys.length, 8, 'French teacher must have exactly 8 pedagogical domains to evaluate');
+  fr2All[fr2Keys[0]] = 'acquired';
+  fr2All[fr2Keys[1]] = 'not_acquired';
+  fr2All[fr2Keys[2]] = 'in_progress';
+  fr2All[fr2Keys[3]] = 'not_evaluated';
+
+  // التأكد أن not_evaluated مرفوض في الإنجليزية (400) ومقبول فقط في المجالات الثمانية للفرنسية
+  const engNotEvalTry = await api('/api/teacher/assessments', {
+    method: 'POST',
+    token: eng2Token,
+    body: {
+      childId: ch2.json.id,
+      periodId: p1.id,
+      specialty: 'Anglais',
+      results: { [Object.keys(eng2All)[0]]: 'not_evaluated' },
+    },
+  });
+  assert.equal(engNotEvalTry.status, 400, 'not_evaluated must only be allowed on domain_4');
 
   // المربية الأولى (الفرنسية) تنهي 100% من جزئها فقط -> الاستمارة تبقى غير مكتملة (< 100%)
   const saveFr2 = await api('/api/teacher/assessments', {

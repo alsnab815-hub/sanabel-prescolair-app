@@ -294,6 +294,27 @@ export function getLocalizedScaleOptions(
     },
   ];
 
+  if (scaleType === 'domain_4') {
+    const notEvalLabel =
+      specialty === 'Anglais'
+        ? 'Not evaluated'
+        : specialty === 'Français'
+          ? 'Non évalué'
+          : 'غير مقوّم';
+    return [
+      all[0], // Acquis
+      all[2], // Non acquis
+      all[1], // En cours d'acquisition
+      {
+        value: 'not_evaluated',
+        label: notEvalLabel,
+        activeClass: 'bg-[#475569] text-white border-[#475569] shadow-xs',
+        badgeClass: 'bg-slate-100 text-slate-700 border-slate-300',
+        dotColor: '#64748b',
+      },
+    ];
+  }
+
   return scaleType === 'value_2' ? all.filter((o) => o.value !== 'in_progress') : all;
 }
 

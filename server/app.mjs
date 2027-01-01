@@ -37,7 +37,7 @@ import {
 } from './analytics.mjs';
 
 const VALID_SPECIALTIES = ['Arabe', 'Français', 'Anglais', 'Coran'];
-const VALID_STATUSES = ['acquired', 'in_progress', 'not_acquired'];
+const VALID_STATUSES = ['acquired', 'in_progress', 'not_acquired', 'not_evaluated'];
 const DEFAULT_LEVEL_CODES = ['PS', 'MS', 'GS'];
 
 class HttpError extends Error {
@@ -174,17 +174,20 @@ function normalizeIncomingTargetLevels(body, idToCode, allCodes) {
  * - غير مكتسب = 0% (0 نقطة)
  */
 function computeDomainProgressStats(evaluatedSkills, scaleType) {
-  const evaluatedCount = evaluatedSkills.length;
   let acquiredCount = 0;
   let inProgressCount = 0;
   let notAcquiredCount = 0;
+  let notEvaluatedCount = 0;
 
   for (const sk of evaluatedSkills) {
     if (sk.status === 'acquired') acquiredCount++;
     else if (sk.status === 'in_progress') inProgressCount++;
     else if (sk.status === 'not_acquired') notAcquiredCount++;
+    else if (sk.status === 'not_evaluated') notEvaluatedCount++;
   }
 
+  // استثناء "غير مقوّم / Non évalué" من مقام نسبة التقدم حتى لا يخفض النتيجة
+  const evaluatedCount = acquiredCount + inProgressCount + notAcquiredCount;
   const weightedPoints = acquiredCount * 1 + inProgressCount * 0.5;
   const progressPercent =
     evaluatedCount > 0 ? Math.round((weightedPoints / evaluatedCount) * 100) : 0;
@@ -4044,6 +4047,12 @@ export function createSanabelRequestHandler(dbOrRaw, options = {}) {
           }
           if (!VALID_STATUSES.includes(status)) {
             throw new HttpError(400, 'قيمة التقويم المختارة غير معتمدة.');
+          }
+          if (status === 'not_evaluated' && meta.scale_type !== 'domain_4') {
+            throw new HttpError(
+              400,
+              'خيار «غير مقوّم / Non évalué» مخصص للمجالات التربوية الثمانية فقط.'
+            );
           }
           if (meta.scale_type === 'value_2' && status === 'in_progress') {
             throw new HttpError(

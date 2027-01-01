@@ -62,12 +62,16 @@ export function getValidationStatusMeta(status?: ValidationStatus | null): {
 
 export type Specialty = 'Arabe' | 'Français' | 'Anglais' | 'Coran';
 
-export type ScaleType = 'skill_3' | 'value_2' | 'quran_3';
+export type ScaleType = 'skill_3' | 'value_2' | 'quran_3' | 'domain_4';
 
 /**
- * حالات التقويم المعتمدة حصرياً (3 مستويات فقط للمهارات العادية، و3 مستويات لسور القرآن).
+ * حالات التقويم المعتمدة (3 مستويات للمهارات العادية وسور القرآن، و4 مستويات للمجالات التربوية الثمانية للفرنسية).
  */
-export type EvaluationStatus = 'acquired' | 'in_progress' | 'not_acquired';
+export type EvaluationStatus =
+  | 'acquired'
+  | 'in_progress'
+  | 'not_acquired'
+  | 'not_evaluated';
 
 export const SPECIALTIES: ReadonlyArray<{
   code: Specialty;
@@ -151,6 +155,22 @@ export function getScaleOptions(scaleType: ScaleType): ScaleOptionMeta[] {
       dotColor: '#dc2626',
     },
   ];
+
+  if (scaleType === 'domain_4') {
+    return [
+      threeOptions[0],
+      threeOptions[2],
+      threeOptions[1],
+      {
+        value: 'not_evaluated',
+        labelAr: 'غير مقوّم',
+        labelFr: 'Non évalué',
+        activeClass: 'bg-[#475569] text-white border-[#475569] shadow-xs',
+        badgeClass: 'bg-slate-100 text-slate-700 border-slate-300',
+        dotColor: '#64748b',
+      },
+    ];
+  }
 
   if (scaleType === 'value_2') {
     return threeOptions.filter((o) => o.value !== 'in_progress');

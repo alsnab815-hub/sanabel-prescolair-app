@@ -75,8 +75,8 @@ export function printOfficialChildReport(report: ParentPortalResponse): boolean 
 
   const statusPill = (
     specialty: 'Arabe' | 'Français' | 'Anglais' | 'Coran',
-    scaleType: 'skill_3' | 'value_2' | 'quran_3',
-    status: 'acquired' | 'in_progress' | 'not_acquired'
+    scaleType: 'skill_3' | 'value_2' | 'quran_3' | 'domain_4',
+    status: 'acquired' | 'in_progress' | 'not_acquired' | 'not_evaluated'
   ) => {
     const meta = getLocalizedStatusMeta(specialty, scaleType, status);
     const colors =
@@ -84,7 +84,9 @@ export function printOfficialChildReport(report: ParentPortalResponse): boolean 
         ? { bg: '#dcfce7', fg: '#15803d', bd: '#86efac' }
         : status === 'in_progress'
           ? { bg: '#ffedd5', fg: '#c2410c', bd: '#fdba74' }
-          : { bg: '#fee2e2', fg: '#b91c1c', bd: '#fca5a5' };
+          : status === 'not_evaluated'
+            ? { bg: '#f1f5f9', fg: '#475569', bd: '#cbd5e1' }
+            : { bg: '#fee2e2', fg: '#b91c1c', bd: '#fca5a5' };
     return `<span style="display:inline-flex;align-items:center;gap:5px;padding:3px 9px;border-radius:999px;font-weight:700;font-size:8.8pt;background:${colors.bg};color:${colors.fg};border:1px solid ${colors.bd};white-space:nowrap;">
       <span style="width:7px;height:7px;border-radius:50%;background:${meta.dotColor};display:inline-block;"></span>
       ${esc(meta.label)}

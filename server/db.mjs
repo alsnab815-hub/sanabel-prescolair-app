@@ -151,7 +151,7 @@ function initSchema(db) {
       title_ar TEXT NOT NULL,
       title_fr TEXT NOT NULL,
       description_ar TEXT NOT NULL DEFAULT '',
-      scale_type TEXT NOT NULL DEFAULT 'skill_3' CHECK (scale_type IN ('skill_3', 'value_2', 'quran_3')),
+      scale_type TEXT NOT NULL DEFAULT 'skill_3' CHECK (scale_type IN ('skill_3', 'value_2', 'quran_3', 'domain_4')),
       sort_order INTEGER NOT NULL DEFAULT 1,
       is_active INTEGER NOT NULL DEFAULT 1,
       is_archived INTEGER NOT NULL DEFAULT 0
@@ -210,7 +210,7 @@ function initSchema(db) {
       id TEXT PRIMARY KEY,
       assessment_id TEXT NOT NULL REFERENCES assessments(id) ON DELETE CASCADE,
       skill_id TEXT NOT NULL REFERENCES skills(id) ON DELETE RESTRICT,
-      status TEXT NOT NULL CHECK (status IN ('acquired', 'in_progress', 'not_acquired')),
+      status TEXT NOT NULL CHECK (status IN ('acquired', 'in_progress', 'not_acquired', 'not_evaluated')),
       skill_title_snapshot TEXT NOT NULL DEFAULT '',
       skill_desc_snapshot TEXT NOT NULL DEFAULT '',
       subdomain_title_snapshot TEXT NOT NULL DEFAULT '',
