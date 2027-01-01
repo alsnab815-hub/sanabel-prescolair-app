@@ -252,8 +252,17 @@ export function AdministrationPage() {
   const handleValidateAssessment = async (a: AssessmentSummaryDto) => {
     if (!isAssessmentFormComplete(a)) {
       const pct = a.formCompletionPercent ?? 0;
+      const pendingDetails = (a.pendingTeachers || [])
+        .map((t) => {
+          const remaining =
+            t.requiredCount !== undefined && t.evaluatedCount !== undefined
+              ? Math.max(0, t.requiredCount - t.evaluatedCount)
+              : null;
+          return `${t.teacherName} (${t.specialty}${remaining !== null ? ` — متبقي ${remaining} مهارة` : ` — ${t.partPercent}%`})`;
+        })
+        .join('، ');
       notify(
-        `لا يمكن المصادقة النهائية قبل وصول اكتمال استمارة الطفل إلى 100% من طرف جميع المربيات والأساتذة (الحالي: ${pct}%).`,
+        `لا يمكن المصادقة النهائية قبل وصول اكتمال استمارة الطفل إلى 100% (الحالي: ${pct}%${pendingDetails ? ` • ${pendingDetails}` : ''}).`,
         'warning'
       );
       return;
@@ -292,6 +301,44 @@ export function AdministrationPage() {
       notify(err instanceof Error ? err.message : 'تعذّر إرسال الاستمارة إلى ولي الأمر.', 'error');
     } finally {
       setBusyActionId(null);
+    }
+  };
+
+  const handleBatchValidateSelected = async () => {
+    const candidates = selectedAssessmentsList.filter(
+      (a) =>
+        isAssessmentFormComplete(a) &&
+        a.validationStatus !== 'validated' &&
+        a.validationStatus !== 'sent_to_parent' &&
+        a.validationStatus !== 'viewed_by_parent'
+    );
+    if (candidates.length === 0) {
+      notify(
+        'لا توجد استمارات مكتملة (100%) وبانتظار المصادقة ضمن التحديد الحالي.',
+        'warning'
+      );
+      return;
+    }
+    if (
+      !window.confirm(
+        `المصادقة النهائية على ${candidates.length} استمارة مكتملة (100%) لتصبح جاهزة للإرسال إلى أولياء الأمور؟`
+      )
+    ) {
+      return;
+    }
+    try {
+      setSendingBatch(true);
+      let okCount = 0;
+      for (const a of candidates) {
+        await apiRequest(`/api/admin/assessments/${a.id}/validate`, { method: 'POST' });
+        okCount++;
+      }
+      notify(`تمت المصادقة على ${okCount} استمارة بنجاح. يمكنك الآن إرسالها إلى أولياء الأمور.`);
+      await reload();
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'تعذّرت المصادقة على بعض الاستمارات.', 'error');
+    } finally {
+      setSendingBatch(false);
     }
   };
 
@@ -1917,12 +1964,24 @@ export function AdministrationPage() {
               <div className="flex flex-wrap items-center gap-2">
                 <Button
                   size="sm"
+                  variant="outline"
+                  disabled={selectedAssessmentIds.length === 0 || sendingBatch}
+                  onClick={() => void handleBatchValidateSelected()}
+                >
+                  <CheckCircle2 className="h-3.5 w-3.5 text-emerald-700" />
+                  <span>مصادقة على المحددة</span>
+                </Button>
+                <Button
+                  size="sm"
                   variant="primary"
                   disabled={selectedAssessmentIds.length === 0 || sendingBatch}
                   onClick={() => {
                     if (selectedEligibleAssessments.length === 0) {
+                      const firstReason = selectedIneligibleAssessments[0]
+                        ? getAssessmentIneligibleReason(selectedIneligibleAssessments[0])
+                        : null;
                       notify(
-                        'لا يمكن الإرسال: جميع الاستمارات المحددة غير مكتملة أو غير مصادق عليها أو مرسلة مسبقاً.',
+                        `لا يمكن الإرسال: ${firstReason || 'جميع الاستمارات المحددة غير مكتملة أو غير مصادق عليها أو مرسلة مسبقاً.'}`,
                         'warning'
                       );
                       return;
@@ -2043,6 +2102,21 @@ export function AdministrationPage() {
                                   جزؤه: {a.ownPartPercent ?? 0}% • {a.completedPartsCount ?? 0}/
                                   {a.totalAssignedParts ?? 0} أجزاء
                                 </div>
+                                {!isFull && a.pendingTeachers && a.pendingTeachers.length > 0 && (
+                                  <div className="text-[10px] font-medium text-[#c2410c]">
+                                    متبقي:{' '}
+                                    {a.pendingTeachers
+                                      .map((t) => {
+                                        const rem =
+                                          t.requiredCount !== undefined &&
+                                          t.evaluatedCount !== undefined
+                                            ? Math.max(0, t.requiredCount - t.evaluatedCount)
+                                            : null;
+                                        return `${t.teacherName}${rem !== null ? ` (${rem})` : ` (${t.partPercent}%)`}`;
+                                      })
+                                      .join('، ')}
+                                  </div>
+                                )}
                               </div>
                             );
                           })()}
@@ -2086,7 +2160,8 @@ export function AdministrationPage() {
                               <Button
                                 size="sm"
                                 variant="outline"
-                                disabled={isRowBusy || !isAssessmentFormComplete(a)}
+                                disabled={isRowBusy}
+                                className={!isAssessmentFormComplete(a) ? 'opacity-65' : ''}
                                 onClick={() => void handleValidateAssessment(a)}
                                 title={
                                   !isAssessmentFormComplete(a)
@@ -2102,7 +2177,8 @@ export function AdministrationPage() {
                               <Button
                                 size="sm"
                                 variant="primary"
-                                disabled={isRowBusy || !eligibleToSend}
+                                disabled={isRowBusy}
+                                className={!eligibleToSend ? 'opacity-65' : ''}
                                 onClick={() => void handleSendSingleAssessment(a)}
                                 title={ineligibleReason || 'إرسال الاستمارة إلى ولي الأمر'}
                               >

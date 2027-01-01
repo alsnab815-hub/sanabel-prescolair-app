@@ -283,6 +283,13 @@ export async function verifyPostgresConnectionAndSchema(pool, { requireTables = 
  */
 export async function withPgUserContext(pool, { userId, role }, fn) {
   const client = await pool.connect();
+  let clientErrored = false;
+  const onClientError = (err) => {
+    clientErrored = true;
+    const info = classifyPostgresError(err);
+    console.error(`[SANABEL PG CLIENT ERROR] ${info.diagnosticCode} (${info.pgCode || 'no-code'})`);
+  };
+  client.on('error', onClientError);
   try {
     await client.query('BEGIN');
     await client.query(`
@@ -300,6 +307,7 @@ export async function withPgUserContext(pool, { userId, role }, fn) {
     await client.query('COMMIT');
     return result;
   } catch (err) {
+    clientErrored = true;
     try {
       await client.query('ROLLBACK');
     } catch {
@@ -307,6 +315,7 @@ export async function withPgUserContext(pool, { userId, role }, fn) {
     }
     throw err;
   } finally {
-    client.release();
+    client.off('error', onClientError);
+    client.release(clientErrored);
   }
 }
