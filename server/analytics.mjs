@@ -1,4 +1,4 @@
-import { uid } from './db.mjs';
+import { uid } from './ids.mjs';
 import { ensureDbClient, parseJsonArray } from './dbClient.mjs';
 
 export async function logActivity(

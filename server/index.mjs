@@ -3,7 +3,9 @@ import { createSanabelServer } from './app.mjs';
 import { sanitizeErrorForLog } from './security.mjs';
 
 const port = Number(process.env.PORT || process.env.SANABEL_API_PORT || 3001);
-const host = process.env.HOST || '127.0.0.1';
+const host =
+  process.env.HOST ||
+  (process.env.NODE_ENV === 'production' ? '0.0.0.0' : '127.0.0.1');
 
 async function main() {
   const configured = await openConfiguredDatabase();

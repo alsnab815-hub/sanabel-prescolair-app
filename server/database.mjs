@@ -1,4 +1,3 @@
-import { openSanabelDatabase } from './db.mjs';
 import { createPostgresClient, createSqliteClient } from './dbClient.mjs';
 import {
   createPostgresPool,
@@ -20,6 +19,7 @@ export async function openConfiguredDatabase(options = {}) {
     .toLowerCase();
 
   if (driver === 'sqlite') {
+    const { openSanabelDatabase } = await import('./db.mjs');
     const sqlite = openSanabelDatabase(options.sqlitePath);
     const db = createSqliteClient(sqlite);
     return {

@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import crypto from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
+import { uid } from './ids.mjs';
 import { generateStrongTempPassword, hashPassword } from './security.mjs';
 import {
   ENGLISH_REFERENTIAL,
@@ -299,9 +299,7 @@ function ensureColumnUpgrades(db) {
   }
 }
 
-function uid(prefix) {
-  return `${prefix}_${crypto.randomUUID().replace(/-/g, '').slice(0, 12)}`;
-}
+// uid مُستورد ومُعاد تصديره من ./ids.mjs للحفاظ على التوافق الكامل
 
 /**
  * تهيئة البنية الإدارية الأساسية (المدير، المستويات، الأقسام، السنة والفترات) دون أي أطفال وهميين.

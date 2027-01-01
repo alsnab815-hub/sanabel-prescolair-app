@@ -3,7 +3,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { URL } from 'node:url';
-import { uid } from './db.mjs';
+import { uid } from './ids.mjs';
 import { ensureDbClient, parseJsonArray } from './dbClient.mjs';
 import { REQUIRED_SANABEL_TABLES } from './pgAdapter.mjs';
 import {
