@@ -54,6 +54,7 @@ import { CurriculumManager } from './CurriculumManager';
 import { CredentialsPrintPanel } from './CredentialsPrintPanel';
 import { InstitutionSettingsPanel } from './InstitutionSettingsPanel';
 import {
+  downloadCredentialsCsvFile,
   downloadCredentialsTextFile,
   printChildrenListPdf,
   printClassSummaryReportPdf,
@@ -681,6 +682,55 @@ export function AdministrationPage() {
     } catch (err) {
       notify(err instanceof Error ? err.message : 'تعذّر إعادة تعيين كلمة المرور.', 'error');
     }
+  };
+
+  const handleDownloadAllTeachersCsv = (list: TeacherDto[]) => {
+    if (!data || list.length === 0) return;
+    const headers = [
+      'الاسم الكامل',
+      'اسم المستخدم',
+      'كلمة المرور',
+      'التخصصات',
+      'الأقسام المسندة',
+      'الحالة',
+    ];
+    const rows = list.map((t) => {
+      const pin = teacherSessionPasswords[t.id] || t.savedPin || 'مشفّرة — أعد التعيين';
+      const classes = [...new Set(t.assignments.map((a) => a.classCode))].join(' / ') || '—';
+      return [
+        t.fullName,
+        t.username || t.email || '',
+        pin,
+        t.specialties.join(' / '),
+        classes,
+        t.isActive ? 'مفعّل' : 'معطّل',
+      ];
+    });
+    downloadCredentialsCsvFile('بيانات_دخول_المربيات_والأساتذة.csv', headers, rows);
+    notify(`تم تنزيل ملف بيانات الدخول لـ ${list.length} مربية/أستاذ بصيغة CSV (متوافق مع Excel).`);
+  };
+
+  const handleDownloadSingleTeacherTxt = (t: TeacherDto) => {
+    if (!data) return;
+    const pin = teacherSessionPasswords[t.id] || t.savedPin || null;
+    if (!pin) {
+      notify('كلمة المرور مشفّرة من جلسة قديمة — اضغط «إعادة تعيين كلمة المرور» أولاً لتوليد رمز جديد.', 'warning');
+      return;
+    }
+    const classes = [...new Set(t.assignments.map((a) => a.classCode))].join('، ') || '—';
+    downloadCredentialsTextFile(
+      `بيانات_دخول_${t.fullName.replace(/\s+/g, '_')}.txt`,
+      [
+        data.institution.nameAr,
+        '----------------------------------------',
+        `الاسم الكامل: ${t.fullName}`,
+        `التخصصات: ${t.specialties.join('، ')}`,
+        `الأقسام: ${classes}`,
+        `اسم المستخدم: ${t.username || t.email || ''}`,
+        `كلمة المرور: ${pin}`,
+      ]
+    );
+    notify(`تم تنزيل بيانات دخول "${t.fullName}" بنجاح.`);
   };
 
   const handlePrintAllTeachersCredentials = async (list: TeacherDto[]) => {
@@ -1435,6 +1485,14 @@ export function AdministrationPage() {
             <div className="flex flex-wrap items-center gap-2">
               <Button
                 variant="outline"
+                disabled={filteredTeachers.length === 0}
+                onClick={() => handleDownloadAllTeachersCsv(filteredTeachers)}
+              >
+                <Download className="h-4 w-4 text-emerald-brand" />
+                تنزيل بيانات الدخول (CSV)
+              </Button>
+              <Button
+                variant="outline"
                 disabled={busyActionId === 'print_all_teachers' || filteredTeachers.length === 0}
                 onClick={() => void handlePrintAllTeachersCredentials(filteredTeachers)}
               >
@@ -1547,6 +1605,14 @@ export function AdministrationPage() {
                               title="تعديل"
                             >
                               <Edit3 className="h-3.5 w-3.5" />
+                            </Button>
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              onClick={() => handleDownloadSingleTeacherTxt(t)}
+                              title="تنزيل بيانات الدخول (ملف نصي)"
+                            >
+                              <Download className="h-3.5 w-3.5 text-emerald-brand" />
                             </Button>
                             <Button
                               size="sm"
