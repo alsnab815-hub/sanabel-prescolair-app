@@ -1,6 +1,13 @@
 export type UserRole = 'admin' | 'teacher' | 'parent';
 
-export type ValidationStatus = 'draft' | 'submitted' | 'validated' | 'reopened';
+export type ValidationStatus =
+  | 'draft'
+  | 'submitted'
+  | 'under_review'
+  | 'validated'
+  | 'sent_to_parent'
+  | 'viewed_by_parent'
+  | 'reopened';
 
 export function getValidationStatusMeta(status?: ValidationStatus | null): {
   labelAr: string;
@@ -8,16 +15,34 @@ export function getValidationStatusMeta(status?: ValidationStatus | null): {
   badgeClass: string;
 } {
   switch (status) {
+    case 'viewed_by_parent':
+      return {
+        labelAr: 'تم الاطلاع عليها من طرف ولي الأمر',
+        labelFr: 'Consultée par le parent',
+        badgeClass: 'bg-teal-50 text-teal-800 border-teal-200',
+      };
+    case 'sent_to_parent':
+      return {
+        labelAr: 'مرسلة إلى ولي الأمر',
+        labelFr: 'Envoyée au parent',
+        badgeClass: 'bg-emerald-50 text-emerald-800 border-emerald-200',
+      };
     case 'validated':
       return {
-        labelAr: 'مصادق عليها نهائياً',
+        labelAr: 'مصادق عليها',
         labelFr: 'Validée',
-        badgeClass: 'bg-emerald-50 text-emerald-800 border-emerald-200',
+        badgeClass: 'bg-lime-50 text-lime-800 border-lime-300',
+      };
+    case 'under_review':
+      return {
+        labelAr: 'قيد المراجعة لدى الإدارة',
+        labelFr: 'En cours de révision',
+        badgeClass: 'bg-indigo-50 text-indigo-800 border-indigo-200',
       };
     case 'submitted':
       return {
-        labelAr: 'بانتظار مصادقة الإدارة',
-        labelFr: 'Soumise',
+        labelAr: 'مرسلة إلى الإدارة',
+        labelFr: "Envoyée à l'administration",
         badgeClass: 'bg-sky-50 text-sky-800 border-sky-200',
       };
     case 'reopened':
@@ -28,7 +53,7 @@ export function getValidationStatusMeta(status?: ValidationStatus | null): {
       };
     default:
       return {
-        labelAr: 'مسودة قيد الإنجاز',
+        labelAr: 'مسودة لدى المربية',
         labelFr: 'Brouillon',
         badgeClass: 'bg-slate-100 text-slate-700 border-slate-200',
       };
@@ -583,8 +608,15 @@ export interface AssessmentSummaryDto {
   validatedBy?: string | null;
   validatedAt?: string | null;
   submittedAt?: string | null;
+  reviewedBy?: string | null;
+  reviewedAt?: string | null;
+  sentToParentBy?: string | null;
+  sentToParentAt?: string | null;
+  viewedByParentAt?: string | null;
   version?: number;
   resultCount: number;
+  isComplete?: boolean;
+  hasLinkedParent?: boolean;
   acquiredCount: number;
   inProgressCount?: number;
   notAcquiredCount?: number;
@@ -782,6 +814,9 @@ export interface ParentPortalResponse {
     validationStatus?: ValidationStatus | null;
     validatedAt?: string | null;
     submittedAt?: string | null;
+    reviewedAt?: string | null;
+    sentToParentAt?: string | null;
+    viewedByParentAt?: string | null;
     version?: number | null;
     domains: ParentDomainReportDto[];
     notes: {

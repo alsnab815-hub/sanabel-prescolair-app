@@ -19,6 +19,7 @@ import { useAuth } from '../../application/AuthContext';
 import { useSyncStatus } from '../../application/useSyncStatus';
 import { SyncStatusBadge } from '../../components/ui/SyncStatusBadge';
 import {
+  getValidationStatusMeta,
   SPECIALTIES,
   type ParentPortalResponse,
   type ParentReaction,
@@ -362,7 +363,7 @@ export function OfficialParentPortalPage() {
           </h2>
           {!sum.hasAnyEvaluation ? (
             <p className="mt-2 text-xs text-slate-600">
-              لم يتم تسجيل تقييم لهذه الفترة بعد.
+              لم ترسل الإدارة أي استمارة تقييم لهذه الفترة بعد. ستظهر الاستمارة هنا تلقائياً فور مصادقة الإدارة عليها وإرسالها إليكم.
             </p>
           ) : (
             <div className="mt-3 space-y-3 text-xs text-slate-800">
@@ -507,20 +508,50 @@ export function OfficialParentPortalPage() {
           if (!section || section.domains.length === 0) return null;
           const loc = getSpecialtyLocale(sp.code);
           const isPureEnglish = sp.code === 'Anglais';
+          const statusMeta = getValidationStatusMeta(section.validationStatus);
+          const sentDateLabel = section.sentToParentAt
+            ? new Date(section.sentToParentAt).toLocaleDateString('ar-MA', {
+                year: 'numeric',
+                month: 'short',
+                day: 'numeric',
+              })
+            : null;
+          const evalDateLabel = section.updatedAt
+            ? new Date(section.updatedAt).toLocaleDateString('ar-MA', {
+                year: 'numeric',
+                month: 'short',
+                day: 'numeric',
+              })
+            : null;
 
           return (
             <section key={sp.code} dir={loc.dir} lang={loc.lang} className="space-y-4">
-              <div className="flex items-center justify-between rounded-xl bg-emerald-brand px-4 py-2.5 text-white">
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-emerald-brand px-4 py-2.5 text-white">
                 <h2 className="flex items-center gap-2 text-sm font-bold">
                   <BookOpen className="h-4 w-4" />
                   {loc.sectionTitle}
                 </h2>
-                {section.teacherName && (
-                  <span className="flex items-center gap-1 rounded-full bg-white/15 px-2.5 py-0.5 text-[11px]">
-                    <UserCheck className="h-3.5 w-3.5" />
-                    {loc.teacherLabel}: {section.teacherName}
+                <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                  {section.teacherName && (
+                    <span className="flex items-center gap-1 rounded-full bg-white/15 px-2.5 py-0.5">
+                      <UserCheck className="h-3.5 w-3.5" />
+                      {loc.teacherLabel}: {section.teacherName}
+                    </span>
+                  )}
+                  {evalDateLabel && (
+                    <span className="rounded-full bg-white/15 px-2.5 py-0.5">
+                      تاريخ التقييم: {evalDateLabel}
+                    </span>
+                  )}
+                  {sentDateLabel && (
+                    <span className="rounded-full bg-white/20 px-2.5 py-0.5 font-semibold">
+                      وصلت بتاريخ: {sentDateLabel}
+                    </span>
+                  )}
+                  <span className="rounded-full bg-white px-2.5 py-0.5 font-bold text-emerald-deep">
+                    {statusMeta.labelAr}
                   </span>
-                )}
+                </div>
               </div>
 
               {section.domains.map((dom) => {

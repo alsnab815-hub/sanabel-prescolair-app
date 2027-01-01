@@ -298,7 +298,7 @@ function ensureColumnUpgrades(db) {
     db.exec("ALTER TABLE assessment_results ADD COLUMN domain_title_snapshot TEXT NOT NULL DEFAULT '';");
   }
 
-  // دورة المصادقة على الاستمارات والتحكم بالتزامن (ترقية غير مدمرة)
+  // دورة المصادقة والإرسال على الاستمارات والتحكم بالتزامن (ترقية غير مدمرة)
   if (!hasColumn(db, 'assessments', 'validation_status')) {
     db.exec("ALTER TABLE assessments ADD COLUMN validation_status TEXT NOT NULL DEFAULT 'validated';");
   }
@@ -314,6 +314,34 @@ function ensureColumnUpgrades(db) {
   if (!hasColumn(db, 'assessments', 'version')) {
     db.exec('ALTER TABLE assessments ADD COLUMN version INTEGER NOT NULL DEFAULT 1;');
   }
+  if (!hasColumn(db, 'assessments', 'teacher_name_snapshot')) {
+    db.exec("ALTER TABLE assessments ADD COLUMN teacher_name_snapshot TEXT NOT NULL DEFAULT '';");
+  }
+  if (!hasColumn(db, 'assessments', 'reviewed_by')) {
+    db.exec('ALTER TABLE assessments ADD COLUMN reviewed_by TEXT REFERENCES users(id) ON DELETE SET NULL;');
+  }
+  if (!hasColumn(db, 'assessments', 'reviewed_at')) {
+    db.exec('ALTER TABLE assessments ADD COLUMN reviewed_at TEXT;');
+  }
+  if (!hasColumn(db, 'assessments', 'sent_to_parent_by')) {
+    db.exec('ALTER TABLE assessments ADD COLUMN sent_to_parent_by TEXT REFERENCES users(id) ON DELETE SET NULL;');
+  }
+  if (!hasColumn(db, 'assessments', 'sent_to_parent_at')) {
+    db.exec('ALTER TABLE assessments ADD COLUMN sent_to_parent_at TEXT;');
+  }
+  if (!hasColumn(db, 'assessments', 'viewed_by_parent_at')) {
+    db.exec('ALTER TABLE assessments ADD COLUMN viewed_by_parent_at TEXT;');
+  }
+
+  // ملء لقطة اسم المربية للاستمارات الموجودة مسبقاً دون المساس بأي بيانات أخرى
+  db.exec(`
+    UPDATE assessments
+    SET teacher_name_snapshot = COALESCE(
+      (SELECT u.full_name FROM users u WHERE u.id = assessments.teacher_id),
+      ''
+    )
+    WHERE COALESCE(teacher_name_snapshot, '') = '';
+  `);
 }
 
 // uid مُستورد ومُعاد تصديره من ./ids.mjs للحفاظ على التوافق الكامل

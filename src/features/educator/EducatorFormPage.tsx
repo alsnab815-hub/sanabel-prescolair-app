@@ -124,7 +124,10 @@ export function EducatorFormPage() {
     intervalMs: 25_000,
   });
 
-  const isLockedValidated = validationStatus === 'validated';
+  const isLockedValidated =
+    validationStatus === 'validated' ||
+    validationStatus === 'sent_to_parent' ||
+    validationStatus === 'viewed_by_parent';
   const validationMeta = getValidationStatusMeta(validationStatus);
 
   const selectedChild = useMemo(
@@ -272,7 +275,9 @@ export function EducatorFormPage() {
     if (!selectedChildId || !selectedPeriodId || !selectedSpecialty || isLockedValidated) return;
     if (
       submitForValidation &&
-      !window.confirm('هل تؤكد حفظ الاستمارة وإرسالها إلى الإدارة للمصادقة النهائية؟')
+      !window.confirm(
+        'سيتم حفظ الاستمارة أولاً ثم إرسالها إلى الإدارة للمراجعة والمصادقة (لا تُرسل لولي الأمر إلا من طرف الإدارة). هل تؤكد الإرسال؟'
+      )
     ) {
       return;
     }
@@ -359,7 +364,7 @@ export function EducatorFormPage() {
       });
 
       const okMsg = submitForValidation
-        ? 'تم حفظ الاستمارة وإرسالها إلى الإدارة للمصادقة النهائية.'
+        ? 'تم حفظ الاستمارة وإرسالها إلى الإدارة بنجاح للمراجعة والمصادقة.'
         : loc.savedSuccessBanner;
       setSaveBanner({ tone: 'success', text: okMsg });
       notify(submitForValidation ? okMsg : loc.savedSuccessToast);
@@ -837,7 +842,9 @@ export function EducatorFormPage() {
                 <div className="flex items-center gap-2.5 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-xs font-semibold text-emerald-800">
                   <Lock className="h-4 w-4 shrink-0" />
                   <span>
-                    هذه الاستمارة مصادق عليها نهائياً من طرف الإدارة وهي متاحة الآن لولي الأمر (للتعديل يُرجى طلب إعادة فتحها من الإدارة).
+                    {validationStatus === 'sent_to_parent' || validationStatus === 'viewed_by_parent'
+                      ? 'تمت المصادقة على هذه الاستمارة وإرسالها إلى ولي الأمر من طرف الإدارة (للتعديل يُرجى طلب إعادة فتحها من الإدارة).'
+                      : 'هذه الاستمارة مصادق عليها من طرف الإدارة وجاهزة للإرسال إلى ولي الأمر (للتعديل يُرجى طلب إعادة فتحها من الإدارة).'}
                   </span>
                 </div>
               )}
@@ -914,7 +921,7 @@ export function EducatorFormPage() {
                         disabled={saving}
                       >
                         <Send className="h-4 w-4" />
-                        <span>إرسال للمصادقة</span>
+                        <span>إرسال إلى الإدارة</span>
                       </Button>
                     </>
                   )}

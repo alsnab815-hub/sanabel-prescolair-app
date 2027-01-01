@@ -445,7 +445,7 @@ try {
     'Parent must NOT see unvalidated draft assessments'
   );
 
-  // إرسال المربية للمصادقة -> مصادقة الإدارة -> منع تعديل المصادق -> إعادة الفتح -> كشف تعارض التزامن 409 -> المصادقة النهائية
+  // إرسال المربية إلى الإدارة -> قيد المراجعة -> مصادقة الإدارة -> منع إرسال غير المصادق/غير المكتمل -> الإرسال الجماعي لولي الأمر -> منع التكرار -> اطلاع ولي الأمر
   const allSavedForChild1 = db
     .prepare('SELECT id, specialty, version FROM assessments WHERE child_id = ?')
     .all(ch1Res.json.id);
@@ -459,6 +459,22 @@ try {
     assert.equal(subRes.status, 200);
     assert.equal(subRes.json.validationStatus, 'submitted');
 
+    // منع إرسال استمارة لم يُصادق عليها بعد (400)
+    const sendBeforeVal = await api(`/api/admin/assessments/${aRow.id}/send-to-parent`, {
+      method: 'POST',
+      token: adminToken,
+    });
+    assert.equal(sendBeforeVal.status, 400, 'Cannot send unvalidated assessment to parent');
+
+    // نقل إلى قيد المراجعة لدى الإدارة (under_review)
+    const revRes = await api(`/api/admin/assessments/${aRow.id}/review`, {
+      method: 'POST',
+      token: adminToken,
+    });
+    assert.equal(revRes.status, 200);
+    assert.equal(revRes.json.validationStatus, 'under_review');
+
+    // مصادقة الإدارة (validated)
     const valRes = await api(`/api/admin/assessments/${aRow.id}/validate`, {
       method: 'POST',
       token: adminToken,
@@ -466,6 +482,46 @@ try {
     assert.equal(valRes.status, 200);
     assert.equal(valRes.json.validationStatus, 'validated');
   }
+
+  // التأكد أن ولي الأمر لا يرى الاستمارة حتى بعد المصادقة قبل أن ترسلها الإدارة صراحةً
+  const portalBeforeSend = await api('/api/parent/portal', { token: parentToken });
+  assert.equal(portalBeforeSend.status, 200);
+  assert.equal(
+    portalBeforeSend.json.generalSummary.hasAnyEvaluation,
+    false,
+    'Parent must NOT see assessments before Admin explicitly sends them to parent'
+  );
+
+  // اختبار استمارة غير مكتملة (0 مهارات مقوّمة): لا يمكن المصادقة عليها ولا إرسالها لولي الأمر
+  const p2ForEmptyTest = ws.json.periods.find((p) => p.code === 'P2');
+  const emptyDraft = await api('/api/teacher/assessments', {
+    method: 'POST',
+    token: teacherToken,
+    body: {
+      childId: ch1Res.json.id,
+      periodId: p2ForEmptyTest.id,
+      specialty: 'Arabe',
+      results: {},
+      generalNotes: 'مسودة فارغة بدون مهارات',
+    },
+  });
+  assert.equal(emptyDraft.status, 200);
+  const valEmpty = await api(`/api/admin/assessments/${emptyDraft.json.assessment.id}/validate`, {
+    method: 'POST',
+    token: adminToken,
+  });
+  assert.equal(valEmpty.status, 400, 'Admin cannot validate an incomplete assessment with 0 skills');
+  const sendEmpty = await api('/api/admin/assessments/send-to-parent', {
+    method: 'POST',
+    token: adminToken,
+    body: { assessmentIds: [emptyDraft.json.assessment.id] },
+  });
+  assert.equal(sendEmpty.status, 400, 'Admin cannot send an incomplete assessment to parent');
+  // حذف المسودة الفارغة التجريبية
+  await api(`/api/admin/assessments/${emptyDraft.json.assessment.id}`, {
+    method: 'DELETE',
+    token: adminToken,
+  });
 
   // منع المربية من تعديل أو حذف استمارة مصادق عليها نهائياً (403)
   const firstAsm = allSavedForChild1[0];
@@ -508,12 +564,58 @@ try {
   });
   assert.equal(reValRes.status, 200);
 
+  // منع ولي الأمر والمربية من استخدام نقطة الإرسال الجماعي (403)
+  const parentTrySend = await api('/api/admin/assessments/send-to-parent', {
+    method: 'POST',
+    token: parentToken,
+    body: { assessmentIds: allSavedForChild1.map((x) => x.id) },
+  });
+  assert.equal(parentTrySend.status, 403, 'Parent must not be able to send assessments');
+  const teacherTrySend = await api('/api/admin/assessments/send-to-parent', {
+    method: 'POST',
+    token: teacherToken,
+    body: { assessmentIds: allSavedForChild1.map((x) => x.id) },
+  });
+  assert.equal(teacherTrySend.status, 403, 'Teacher must not be able to send assessments directly to parent');
+
+  // الإرسال الجماعي من الإدارة إلى ولي الأمر
+  const batchSendRes = await api('/api/admin/assessments/send-to-parent', {
+    method: 'POST',
+    token: adminToken,
+    body: { assessmentIds: allSavedForChild1.map((x) => x.id) },
+  });
+  assert.equal(batchSendRes.status, 200);
+  assert.equal(batchSendRes.json.ok, true);
+  assert.equal(batchSendRes.json.sentCount, allSavedForChild1.length);
+
+  // منع تكرار إرسال نفس الاستمارة (409 للفردي، و400 مع skippedAlreadySent للجماعي)
+  const dupSingle = await api(`/api/admin/assessments/${firstAsm.id}/send-to-parent`, {
+    method: 'POST',
+    token: adminToken,
+  });
+  assert.equal(dupSingle.status, 409, 'Duplicate single send must be blocked with 409');
+  const dupBatch = await api('/api/admin/assessments/send-to-parent', {
+    method: 'POST',
+    token: adminToken,
+    body: { assessmentIds: allSavedForChild1.map((x) => x.id) },
+  });
+  assert.equal(dupBatch.status, 400, 'Duplicate batch send must not re-send');
+  assert.equal(dupBatch.json.skippedAlreadySent.length, allSavedForChild1.length);
+
+  // ولي الأمر يرى الاستمارات المرسلة مباشرة دون إعادة تسجيل الدخول، وتتحول حالتها تلقائياً إلى viewed_by_parent
   const portal = await api('/api/parent/portal', { token: parentToken });
   assert.equal(portal.status, 200);
   assert.equal(portal.json.children.length, 1);
   assert.equal(portal.json.selectedChild.id, ch1Res.json.id);
   assert.equal(portal.json.selectedChild.fullName, 'يوسف العمراني');
-  pass(8, 'تسجيل دخول ولي الأمر وظهور طفله المرتبط بحسابه فقط');
+  const receivedSections = portal.json.sections.filter((s) => s.evaluated);
+  assert.equal(receivedSections.length, allSavedForChild1.length);
+  for (const sec of receivedSections) {
+    assert.equal(sec.validationStatus, 'viewed_by_parent', 'Viewing portal must mark sent assessment as viewed_by_parent');
+    assert.ok(sec.sentToParentAt, 'sentToParentAt must be populated');
+    assert.ok(sec.teacherName, 'teacherName must be populated');
+  }
+  pass(8, 'دورة العمل الكاملة (إرسال للإدارة -> مراجعة -> مصادقة -> إرسال لولي الأمر -> اطلاع تلقائي + منع التكرار)');
 
   // ---------------------------------------------------------------------------
   // 9. التأكد من ظهور نتائج التقويم المحفوظة والملاحظات التربوية لولي الأمر
@@ -887,7 +989,7 @@ try {
   });
   assert.equal(updInst.status, 200);
 
-  // مصادقة الإدارة على الاستمارات الثلاث المشتركة لإتاحتها لولي الأمر
+  // مصادقة الإدارة على الاستمارات الثلاث المشتركة ثم إرسالها جماعياً إلى ولي الأمر
   const collabAsms = db
     .prepare('SELECT id FROM assessments WHERE child_id = ?')
     .all(freshCred.childId);
@@ -898,6 +1000,13 @@ try {
     });
     assert.equal(vRes.status, 200);
   }
+  const sendCollabRes = await api('/api/admin/assessments/send-to-parent', {
+    method: 'POST',
+    token: adminToken,
+    body: { assessmentIds: collabAsms.map((ca) => ca.id) },
+  });
+  assert.equal(sendCollabRes.status, 200);
+  assert.equal(sendCollabRes.json.sentCount, 3);
 
   // تسجيل دخول ولي الأمر المولّد تلقائياً وقراءة التقرير الموحد (3 مساهمين + بيانات المؤسسة + الشعار)
   const autoParentLogin = await api('/api/auth/login', {

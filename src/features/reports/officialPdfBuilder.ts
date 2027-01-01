@@ -940,3 +940,45 @@ export function printClassSummaryReportPdf(
     })
   );
 }
+
+
+/**
+ * تنزيل ملف نصي مرتب (UTF-8) لبيانات دخول فردية دون الحاجة لنوافذ منبثقة.
+ */
+export function downloadCredentialsTextFile(filename: string, lines: string[]): void {
+  const content = '\uFEFF' + lines.join('\r\n') + '\r\n';
+  const blob = new Blob([content], { type: 'text/plain;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
+}
+
+/**
+ * تنزيل لائحة بيانات الدخول بصيغة CSV متوافقة مع Excel واللغة العربية (UTF-8 BOM).
+ */
+export function downloadCredentialsCsvFile(
+  filename: string,
+  headers: string[],
+  rows: string[][]
+): void {
+  const csvCell = (val: string) => `"${String(val ?? '').replace(/"/g, '""')}"`;
+  const lines = [
+    headers.map(csvCell).join(','),
+    ...rows.map((r) => r.map(csvCell).join(',')),
+  ];
+  const content = '\uFEFF' + lines.join('\r\n') + '\r\n';
+  const blob = new Blob([content], { type: 'text/csv;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
+}

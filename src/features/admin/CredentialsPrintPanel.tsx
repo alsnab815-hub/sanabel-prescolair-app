@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { KeyRound, Printer, RefreshCw, Search, ShieldCheck } from 'lucide-react';
+import { Copy, Download, Eye, KeyRound, Printer, RefreshCw, Search, ShieldCheck } from 'lucide-react';
 import { useAuth } from '../../application/AuthContext';
 import { apiRequest } from '../../data/apiClient';
 import type {
@@ -9,10 +9,12 @@ import type {
   TeacherGeneratedCredentialDto,
 } from '../../domain/officialTypes';
 import {
+  downloadCredentialsCsvFile,
+  downloadCredentialsTextFile,
   printCredentialsBatch,
   printTeacherCredentialsBatch,
 } from '../reports/officialPdfBuilder';
-import { Button, Card, CardHeader } from '../../components/ui/Primitives';
+import { Button, Card, CardHeader, Modal } from '../../components/ui/Primitives';
 
 export function CredentialsPrintPanel({
   data,
@@ -30,6 +32,7 @@ export function CredentialsPrintPanel({
   const [classId, setClassId] = useState('all');
   const [search, setSearch] = useState('');
   const [busy, setBusy] = useState(false);
+  const [previewChildId, setPreviewChildId] = useState<string | null>(null);
 
   const filteredRows = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -172,6 +175,45 @@ export function CredentialsPrintPanel({
     }
   };
 
+  const previewRow = useMemo(
+    () => (previewChildId ? filteredRows.find((r) => r.childId === previewChildId) || null : null),
+    [filteredRows, previewChildId]
+  );
+
+  const handleDownloadSingleTxt = (row: GeneratedCredentialDto) => {
+    downloadCredentialsTextFile(
+      `identifiants_${row.childName.replace(/\s+/g, '_')}.txt`,
+      [
+        `${data.institution.nameAr} — ${data.institution.nameFr}`,
+        '========================================',
+        `الطفل: ${row.childName}`,
+        `المستوى / القسم: ${row.levelNameFr} (${row.classCode})`,
+        `اسم المستخدم: ${row.username || '—'}`,
+        `كلمة المرور المؤقتة: ${row.temporaryPassword || 'مشفّرة — أعد التعيين لإصدار كلمة جديدة'}`,
+      ]
+    );
+    notify('تم تنزيل ملف بيانات الدخول بنجاح.');
+  };
+
+  const handleDownloadBatchCsv = () => {
+    if (filteredRows.length === 0) {
+      notify('لا توجد بيانات للتنزيل.', 'warning');
+      return;
+    }
+    downloadCredentialsCsvFile(
+      `sanabel_identifiants_${new Date().toISOString().slice(0, 10)}.csv`,
+      ['اسم الطفل', 'المستوى', 'القسم', 'اسم المستخدم', 'كلمة المرور المؤقتة'],
+      filteredRows.map((r) => [
+        r.childName,
+        r.levelNameFr,
+        r.classCode,
+        r.username || '',
+        r.temporaryPassword || 'مشفّرة (أعد التعيين)',
+      ])
+    );
+    notify(`تم تنزيل لائحة (${filteredRows.length}) حساب بصيغة CSV.`);
+  };
+
   const handlePrintCurrent = () => {
     if (filteredRows.length === 0) {
       notify('لا توجد بطاقات للطباعة.', 'warning');
@@ -219,6 +261,15 @@ export function CredentialsPrintPanel({
               >
                 <Printer className="h-3.5 w-3.5" />
                 بيانات الأساتذة PDF ({data.teachers.length})
+              </Button>
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={filteredRows.length === 0}
+                onClick={handleDownloadBatchCsv}
+              >
+                <Download className="h-3.5 w-3.5" />
+                تنزيل CSV
               </Button>
               <Button
                 size="sm"
@@ -323,15 +374,35 @@ export function CredentialsPrintPanel({
                       )}
                     </td>
                     <td className="px-4 py-2.5">
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        disabled={busy}
-                        onClick={() => handleResetSingle(row)}
-                      >
-                        <KeyRound className="h-3.5 w-3.5" />
-                        كلمة مرور جديدة
-                      </Button>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          onClick={() => setPreviewChildId(row.childId)}
+                          title="معاينة بطاقة الدخول"
+                        >
+                          <Eye className="h-3.5 w-3.5" />
+                          معاينة
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          onClick={() => handleDownloadSingleTxt(row)}
+                          title="تنزيل بيانات الدخول"
+                        >
+                          <Download className="h-3.5 w-3.5" />
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          disabled={busy}
+                          onClick={() => handleResetSingle(row)}
+                          title="إصدار كلمة مرور جديدة (4 أرقام)"
+                        >
+                          <KeyRound className="h-3.5 w-3.5" />
+                          جديدة
+                        </Button>
+                      </div>
                     </td>
                   </tr>
                 ))}
@@ -340,6 +411,92 @@ export function CredentialsPrintPanel({
           </div>
         )}
       </Card>
+
+      {/* نافذة معاينة وتنزيل بيانات الدخول */}
+      <Modal
+        open={Boolean(previewRow)}
+        onClose={() => setPreviewChildId(null)}
+        title="معاينة بطاقة بيانات الدخول"
+        subtitle="يمكنك النسخ أو التنزيل أو الطباعة A4 مباشرة"
+        size="sm"
+      >
+        {previewRow && (
+          <div className="space-y-4 text-xs">
+            <div className="space-y-2 rounded-xl border border-sage-200 bg-sage-50 p-4">
+              <div className="text-[11px] font-bold text-emerald-deep">
+                {data.institution.nameAr}
+              </div>
+              <div className="border-t border-sage-200 pt-2">
+                <strong>الطفل:</strong> {previewRow.childName} ({previewRow.classCode})
+              </div>
+              <div className="flex items-center justify-between border-t border-sage-200 pt-2">
+                <span>اسم المستخدم:</span>
+                <strong className="font-mono text-sm text-emerald-deep" dir="ltr">
+                  {previewRow.username || '—'}
+                </strong>
+              </div>
+              <div className="flex items-center justify-between border-t border-sage-200 pt-2">
+                <span>كلمة المرور المؤقتة:</span>
+                {previewRow.temporaryPassword ? (
+                  <strong className="font-mono text-base text-emerald-brand" dir="ltr">
+                    {previewRow.temporaryPassword}
+                  </strong>
+                ) : (
+                  <span className="text-[11px] text-slate-500">
+                    مشفّرة — اضغط «كلمة مرور جديدة» لعرضها
+                  </span>
+                )}
+              </div>
+            </div>
+
+            <div className="flex flex-wrap justify-end gap-2">
+              {!previewRow.temporaryPassword && (
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  disabled={busy}
+                  onClick={() => void handleResetSingle(previewRow)}
+                >
+                  <KeyRound className="h-3.5 w-3.5" />
+                  كلمة مرور جديدة (4 أرقام)
+                </Button>
+              )}
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => {
+                  navigator.clipboard?.writeText(
+                    `الطفل: ${previewRow.childName}\nاسم المستخدم: ${previewRow.username}\nكلمة المرور: ${previewRow.temporaryPassword || '(مشفّرة)'}`
+                  );
+                  notify('تم نسخ بيانات الدخول.');
+                }}
+              >
+                <Copy className="h-3.5 w-3.5" />
+                نسخ
+              </Button>
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => handleDownloadSingleTxt(previewRow)}
+              >
+                <Download className="h-3.5 w-3.5" />
+                تنزيل
+              </Button>
+              <Button
+                size="sm"
+                variant="primary"
+                onClick={() => {
+                  const ok = printCredentialsBatch(data.institution, [previewRow]);
+                  if (!ok) notify('يرجى السماح بالنوافذ المنبثقة للطباعة PDF.', 'warning');
+                }}
+              >
+                <Printer className="h-3.5 w-3.5" />
+                طباعة PDF
+              </Button>
+            </div>
+          </div>
+        )}
+      </Modal>
     </div>
   );
 }

@@ -108,9 +108,30 @@ async function main() {
           !visibleChildren.some((r) => r.id === otherChild.id),
           'RLS must block other child ID from parent query'
         );
+
+        // التحقق من سياسة RLS الجديدة على الاستمارات: ولي الأمر لا يرى إلا sent_to_parent / viewed_by_parent لطفله فقط
+        const visibleAssessments = await configured.db.withUserContext(
+          { userId: anyParent.id, role: 'parent' },
+          () =>
+            configured.db.all(
+              `SELECT a.id, a.child_id, a.validation_status,
+                      COALESCE(NULLIF(u.full_name, ''), NULLIF(a.teacher_name_snapshot, ''), 'المربية / الأستاذ') AS teacher_name
+               FROM assessments a
+               LEFT JOIN users u ON u.id = a.teacher_id`
+            )
+        );
+        assert.ok(
+          visibleAssessments.every(
+            (a) =>
+              parentChildIds.has(a.child_id) &&
+              (a.validation_status === 'sent_to_parent' || a.validation_status === 'viewed_by_parent') &&
+              Boolean(a.teacher_name)
+          ),
+          'RLS must restrict parent assessments to own children AND sent_to_parent/viewed_by_parent with non-null teacher_name'
+        );
       }
     }
-    console.log('✓ [3/6] عزل ولي الأمر مفروض فعلياً على مستوى PostgreSQL RLS');
+    console.log('✓ [3/6] عزل ولي الأمر (الأطفال + الاستمارات المرسلة فقط + teacher_name_snapshot) مفروض على PostgreSQL RLS');
 
     if (anyTeacher) {
       const assignedClassIds = new Set(anyTeacher.assignments.map((a) => a.classId));

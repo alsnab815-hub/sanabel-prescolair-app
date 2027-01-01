@@ -1,13 +1,16 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Activity,
+  AlertCircle,
   ArrowRight,
   BarChart3,
   BookOpen,
   Building2,
   Calendar,
   CheckCircle2,
+  CheckSquare,
   ClipboardList,
+  Clock,
   Copy,
   Download,
   Edit3,
@@ -20,6 +23,8 @@ import {
   RotateCcw,
   School,
   Search,
+  Send,
+  Square,
   Trash2,
   UserCheck,
   Users,
@@ -50,6 +55,7 @@ import { CurriculumManager } from './CurriculumManager';
 import { CredentialsPrintPanel } from './CredentialsPrintPanel';
 import { InstitutionSettingsPanel } from './InstitutionSettingsPanel';
 import {
+  downloadCredentialsTextFile,
   printChildrenListPdf,
   printClassSummaryReportPdf,
   printCredentialsBatch,
@@ -145,6 +151,18 @@ export function AdministrationPage() {
   const [resPeriodFilter, setResPeriodFilter] = useState('all');
   const [resClassFilter, setResClassFilter] = useState('all');
   const [resSpecialtyFilter, setResSpecialtyFilter] = useState('all');
+  const [resStatusFilter, setResStatusFilter] = useState<
+    | 'all'
+    | 'complete'
+    | 'incomplete'
+    | 'pending_validation'
+    | 'validated'
+    | 'sent_to_parent'
+    | 'not_sent'
+  >('all');
+  const [selectedAssessmentIds, setSelectedAssessmentIds] = useState<string[]>([]);
+  const [sendConfirmOpen, setSendConfirmOpen] = useState(false);
+  const [sendingBatch, setSendingBatch] = useState(false);
   const [detailModal, setDetailModal] = useState<{
     summary: AssessmentSummaryDto;
     results: Array<{
@@ -187,19 +205,113 @@ export function AdministrationPage() {
     intervalMs: 25_000,
   });
 
+  const isAssessmentEligibleToSend = (a: AssessmentSummaryDto): boolean =>
+    a.validationStatus === 'validated' &&
+    a.resultCount > 0 &&
+    a.hasLinkedParent !== false;
+
+  const getAssessmentIneligibleReason = (a: AssessmentSummaryDto): string | null => {
+    if (
+      a.validationStatus === 'sent_to_parent' ||
+      a.validationStatus === 'viewed_by_parent'
+    ) {
+      return 'مرسلة مسبقاً إلى ولي الأمر';
+    }
+    if (a.resultCount <= 0) {
+      return 'غير مكتملة (0 مهارات مقوّمة)';
+    }
+    if (a.validationStatus !== 'validated') {
+      return 'غير مصادق عليها بعد من طرف الإدارة';
+    }
+    if (a.hasLinkedParent === false) {
+      return 'لا يوجد حساب ولي أمر مرتبط بالطفل';
+    }
+    return null;
+  };
+
+  const handleReviewAssessment = async (a: AssessmentSummaryDto) => {
+    try {
+      setBusyActionId(a.id);
+      await apiRequest(`/api/admin/assessments/${a.id}/review`, { method: 'POST' });
+      notify('تم نقل الاستمارة إلى حالة «قيد المراجعة لدى الإدارة».');
+      await reload();
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'تعذّر تحديث حالة الاستمارة.', 'error');
+    } finally {
+      setBusyActionId(null);
+    }
+  };
+
   const handleValidateAssessment = async (a: AssessmentSummaryDto) => {
-    if (!window.confirm(`المصادقة النهائية على استمارة "${a.childName}" (${a.specialty}) وإتاحتها لولي الأمر؟`)) {
+    if (a.resultCount <= 0) {
+      notify('لا يمكن المصادقة على استمارة غير مكتملة (بدون مهارات مقوّمة).', 'warning');
+      return;
+    }
+    if (!window.confirm(`المصادقة على استمارة "${a.childName}" (${a.specialty}) لتصبح جاهزة للإرسال إلى ولي الأمر؟`)) {
       return;
     }
     try {
       setBusyActionId(a.id);
       await apiRequest(`/api/admin/assessments/${a.id}/validate`, { method: 'POST' });
-      notify('تمت المصادقة النهائية على الاستمارة وأصبحت متاحة لولي الأمر.');
+      notify('تمت المصادقة على الاستمارة وأصبحت جاهزة للإرسال إلى ولي الأمر.');
       await reload();
     } catch (err) {
       notify(err instanceof Error ? err.message : 'تعذّرت المصادقة على الاستمارة.', 'error');
     } finally {
       setBusyActionId(null);
+    }
+  };
+
+  const handleSendSingleAssessment = async (a: AssessmentSummaryDto) => {
+    const reason = getAssessmentIneligibleReason(a);
+    if (reason) {
+      notify(`لا يمكن الإرسال: ${reason}.`, 'warning');
+      return;
+    }
+    if (!window.confirm(`إرسال استمارة "${a.childName}" (${a.specialty}) إلى ولي الأمر الآن؟`)) {
+      return;
+    }
+    try {
+      setBusyActionId(a.id);
+      await apiRequest(`/api/admin/assessments/${a.id}/send-to-parent`, { method: 'POST' });
+      setSelectedAssessmentIds((prev) => prev.filter((id) => id !== a.id));
+      notify(`تم إرسال استمارة "${a.childName}" إلى ولي الأمر بنجاح.`);
+      await reload();
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'تعذّر إرسال الاستمارة إلى ولي الأمر.', 'error');
+    } finally {
+      setBusyActionId(null);
+    }
+  };
+
+  const handleBatchSendToParents = async (eligibleIds: string[]) => {
+    if (eligibleIds.length === 0) {
+      notify('لا توجد استمارات مؤهلة (مكتملة ومصادق عليها) ضمن التحديد الحالي.', 'warning');
+      return;
+    }
+    try {
+      setSendingBatch(true);
+      const res = await apiRequest<{
+        ok: boolean;
+        sentCount: number;
+        skippedAlreadySent: Array<{ id: string; childName: string; reason: string }>;
+        rejected: Array<{ id: string; childName: string; reason: string }>;
+      }>('/api/admin/assessments/send-to-parent', {
+        method: 'POST',
+        body: JSON.stringify({ assessmentIds: eligibleIds }),
+      });
+      setSendConfirmOpen(false);
+      setSelectedAssessmentIds([]);
+      const extraMsg =
+        res.rejected.length > 0 || res.skippedAlreadySent.length > 0
+          ? ` (تم تجاوز ${res.skippedAlreadySent.length} مرسلة مسبقاً ورفض ${res.rejected.length})`
+          : '';
+      notify(`تم إرسال ${res.sentCount} استمارة إلى أولياء الأمور بنجاح${extraMsg}.`);
+      await reload();
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'فشل إرسال الاستمارات إلى أولياء الأمور.', 'error');
+    } finally {
+      setSendingBatch(false);
     }
   };
 
@@ -660,8 +772,57 @@ export function AdministrationPage() {
     if (resClassFilter !== 'all' && a.classId !== resClassFilter) return false;
     if (resSpecialtyFilter !== 'all' && a.specialty !== resSpecialtyFilter)
       return false;
+    const isSent =
+      a.validationStatus === 'sent_to_parent' ||
+      a.validationStatus === 'viewed_by_parent';
+    if (resStatusFilter === 'complete' && a.resultCount <= 0) return false;
+    if (resStatusFilter === 'incomplete' && a.resultCount > 0) return false;
+    if (
+      resStatusFilter === 'pending_validation' &&
+      a.validationStatus !== 'submitted' &&
+      a.validationStatus !== 'under_review'
+    ) {
+      return false;
+    }
+    if (resStatusFilter === 'validated' && a.validationStatus !== 'validated')
+      return false;
+    if (resStatusFilter === 'sent_to_parent' && !isSent) return false;
+    if (resStatusFilter === 'not_sent' && isSent) return false;
     return true;
   });
+
+  const selectedAssessmentsList = data.assessments.filter((a) =>
+    selectedAssessmentIds.includes(a.id)
+  );
+  const selectedEligibleAssessments = selectedAssessmentsList.filter(
+    isAssessmentEligibleToSend
+  );
+  const selectedIneligibleAssessments = selectedAssessmentsList.filter(
+    (a) => !isAssessmentEligibleToSend(a)
+  );
+  const allFilteredSelected =
+    filteredAssessments.length > 0 &&
+    filteredAssessments.every((a) => selectedAssessmentIds.includes(a.id));
+
+  const toggleSelectAssessment = (id: string) => {
+    setSelectedAssessmentIds((prev) =>
+      prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]
+    );
+  };
+
+  const handleSelectAllFiltered = () => {
+    setSelectedAssessmentIds(filteredAssessments.map((a) => a.id));
+  };
+
+  const handleSelectReadyFiltered = () => {
+    setSelectedAssessmentIds(
+      filteredAssessments.filter(isAssessmentEligibleToSend).map((a) => a.id)
+    );
+  };
+
+  const handleDeselectAll = () => {
+    setSelectedAssessmentIds([]);
+  };
 
   const tabs: Array<{
     id: AdminTab;
@@ -1566,10 +1727,34 @@ export function AdministrationPage() {
 
           <Card>
             <CardHeader
-              title="نتائج التقويمات المسجلة"
-              subtitle="جميع التقويمات المحفوظة فعلياً من طرف المربيات والأساتذة"
+              title="إدارة الاستمارات وإرسالها إلى أولياء الأمور"
+              subtitle="مراجعة الاستمارات، المصادقة عليها، تحديدها وإرسال المكتملة والمصادق عليها فقط إلى أولياء الأمور"
               action={
                 <div className="flex flex-wrap gap-2">
+                  <select
+                    value={resStatusFilter}
+                    onChange={(e) =>
+                      setResStatusFilter(
+                        e.target.value as
+                          | 'all'
+                          | 'complete'
+                          | 'incomplete'
+                          | 'pending_validation'
+                          | 'validated'
+                          | 'sent_to_parent'
+                          | 'not_sent'
+                      )
+                    }
+                    className="h-8 rounded-lg border border-emerald-brand/40 bg-emerald-soft/40 px-2 text-xs font-semibold text-emerald-deep"
+                  >
+                    <option value="all">كل الحالات ({data.assessments.length})</option>
+                    <option value="pending_validation">في انتظار المصادقة</option>
+                    <option value="validated">مصادق عليها (جاهزة للإرسال)</option>
+                    <option value="sent_to_parent">مرسلة إلى ولي الأمر</option>
+                    <option value="not_sent">لم تُرسل بعد</option>
+                    <option value="complete">مكتملة</option>
+                    <option value="incomplete">غير مكتملة</option>
+                  </select>
                   <select
                     value={resPeriodFilter}
                     onChange={(e) => setResPeriodFilter(e.target.value)}
@@ -1638,58 +1823,179 @@ export function AdministrationPage() {
                 </div>
               }
             />
+
+            {/* شريط التحديد الجماعي والإرسال إلى أولياء الأمور */}
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-sage-200 bg-sage-50/70 px-4 py-3">
+              <div className="flex flex-wrap items-center gap-2">
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={handleSelectAllFiltered}
+                  disabled={filteredAssessments.length === 0}
+                >
+                  <CheckSquare className="h-3.5 w-3.5 text-emerald-brand" />
+                  تحديد الكل ({filteredAssessments.length})
+                </Button>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={handleSelectReadyFiltered}
+                  disabled={filteredAssessments.filter(isAssessmentEligibleToSend).length === 0}
+                >
+                  <CheckCircle2 className="h-3.5 w-3.5 text-emerald-brand" />
+                  تحديد الجاهزة للإرسال (
+                  {filteredAssessments.filter(isAssessmentEligibleToSend).length})
+                </Button>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={handleDeselectAll}
+                  disabled={selectedAssessmentIds.length === 0}
+                >
+                  <Square className="h-3.5 w-3.5 text-slate-500" />
+                  إلغاء تحديد الكل
+                </Button>
+                <span className="rounded-full border border-emerald-brand/30 bg-white px-3 py-1 text-xs font-bold text-emerald-deep">
+                  المحددة: {selectedAssessmentIds.length}
+                  {selectedAssessmentIds.length > 0 && (
+                    <span className="mr-1.5 text-[11px] font-semibold text-emerald-brand">
+                      (جاهزة للإرسال: {selectedEligibleAssessments.length})
+                    </span>
+                  )}
+                </span>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <Button
+                  size="sm"
+                  variant="primary"
+                  disabled={selectedAssessmentIds.length === 0 || sendingBatch}
+                  onClick={() => {
+                    if (selectedEligibleAssessments.length === 0) {
+                      notify(
+                        'لا يمكن الإرسال: جميع الاستمارات المحددة غير مكتملة أو غير مصادق عليها أو مرسلة مسبقاً.',
+                        'warning'
+                      );
+                      return;
+                    }
+                    setSendConfirmOpen(true);
+                  }}
+                >
+                  <Send className="h-3.5 w-3.5" />
+                  <span>
+                    إرسال إلى ولي الأمر
+                    {selectedEligibleAssessments.length > 0
+                      ? ` (${selectedEligibleAssessments.length})`
+                      : ''}
+                  </span>
+                </Button>
+              </div>
+            </div>
+
             {filteredAssessments.length === 0 ? (
               <div className="p-8 text-center text-xs text-slate-500">
                 لا توجد تقويمات مسجلة مطابقة للفلتر الحالي.
               </div>
             ) : (
               <div className="overflow-x-auto">
-                <table className="w-full min-w-[860px] text-right text-xs">
+                <table className="w-full min-w-[960px] text-right text-xs">
                   <thead className="border-b border-sage-200 bg-sage-50 text-emerald-deep">
                     <tr>
-                      <th className="px-4 py-3 font-semibold">الطفل</th>
-                      <th className="px-4 py-3 font-semibold">القسم</th>
-                      <th className="px-4 py-3 font-semibold">التخصص</th>
-                      <th className="px-4 py-3 font-semibold">الفترة</th>
-                      <th className="px-4 py-3 font-semibold">المربية / الأستاذ</th>
-                      <th className="px-4 py-3 font-semibold">المكتسبات</th>
-                      <th className="px-4 py-3 font-semibold">حالة المصادقة</th>
-                      <th className="px-4 py-3 font-semibold">إجراءات</th>
+                      <th className="w-10 px-3 py-3 text-center">
+                        <input
+                          type="checkbox"
+                          aria-label="تحديد الكل"
+                          checked={allFilteredSelected}
+                          onChange={(e) =>
+                            e.target.checked
+                              ? handleSelectAllFiltered()
+                              : handleDeselectAll()
+                          }
+                          className="h-4 w-4 cursor-pointer rounded border-sage-300 accent-emerald-brand"
+                        />
+                      </th>
+                      <th className="px-3 py-3 font-semibold">الطفل</th>
+                      <th className="px-3 py-3 font-semibold">القسم</th>
+                      <th className="px-3 py-3 font-semibold">التخصص</th>
+                      <th className="px-3 py-3 font-semibold">الفترة</th>
+                      <th className="px-3 py-3 font-semibold">المربية / الأستاذ</th>
+                      <th className="px-3 py-3 font-semibold">المكتسبات</th>
+                      <th className="px-3 py-3 font-semibold">حالة الاستمارة</th>
+                      <th className="px-3 py-3 font-semibold">إجراءات</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-sage-100">
                     {filteredAssessments.map((a) => {
                       const vMeta = getValidationStatusMeta(a.validationStatus);
                       const isRowBusy = busyActionId === a.id;
+                      const isSelected = selectedAssessmentIds.includes(a.id);
+                      const eligibleToSend = isAssessmentEligibleToSend(a);
+                      const ineligibleReason = getAssessmentIneligibleReason(a);
+                      const isSent =
+                        a.validationStatus === 'sent_to_parent' ||
+                        a.validationStatus === 'viewed_by_parent';
                       return (
-                      <tr key={a.id} className="hover:bg-ivory/60">
-                        <td className="px-4 py-3 font-semibold text-emerald-deep">
-                          {a.childName}
+                      <tr
+                        key={a.id}
+                        className={
+                          isSelected ? 'bg-emerald-soft/40' : 'hover:bg-ivory/60'
+                        }
+                      >
+                        <td className="px-3 py-3 text-center">
+                          <input
+                            type="checkbox"
+                            aria-label={`تحديد استمارة ${a.childName}`}
+                            checked={isSelected}
+                            onChange={() => toggleSelectAssessment(a.id)}
+                            className="h-4 w-4 cursor-pointer rounded border-sage-300 accent-emerald-brand"
+                          />
                         </td>
-                        <td className="px-4 py-3 font-mono font-bold text-gold-dark">
+                        <td className="px-3 py-3 font-semibold text-emerald-deep">
+                          <div>{a.childName}</div>
+                          {a.hasLinkedParent === false && (
+                            <div className="mt-0.5 text-[10px] font-normal text-red-600">
+                              بدون حساب ولي أمر مرتبط
+                            </div>
+                          )}
+                        </td>
+                        <td className="px-3 py-3 font-mono font-bold text-gold-dark">
                           {a.classCode}
                         </td>
-                        <td className="px-4 py-3 font-semibold">{a.specialty}</td>
-                        <td className="px-4 py-3" dir="ltr">
+                        <td className="px-3 py-3 font-semibold">{a.specialty}</td>
+                        <td className="px-3 py-3" dir="ltr">
                           {a.periodNameFr}
                         </td>
-                        <td className="px-4 py-3 text-slate-600">
+                        <td className="px-3 py-3 text-slate-600">
                           {a.teacherName}
                         </td>
-                        <td className="tabular-nums px-4 py-3">
-                          <span className="font-bold text-[#15803d]">
-                            {a.acquiredCount}
-                          </span>{' '}
-                          / {a.resultCount}
+                        <td className="tabular-nums px-3 py-3">
+                          {a.resultCount > 0 ? (
+                            <>
+                              <span className="font-bold text-[#15803d]">
+                                {a.acquiredCount}
+                              </span>{' '}
+                              / {a.resultCount}
+                            </>
+                          ) : (
+                            <span className="rounded-full border border-red-200 bg-red-50 px-2 py-0.5 text-[10px] font-bold text-red-700">
+                              غير مكتملة (0)
+                            </span>
+                          )}
                         </td>
-                        <td className="px-4 py-3">
+                        <td className="px-3 py-3">
                           <span
                             className={`inline-flex rounded-full border px-2 py-0.5 text-[10px] font-bold ${vMeta.badgeClass}`}
                           >
                             {vMeta.labelAr}
                           </span>
+                          {a.sentToParentAt && (
+                            <div className="mt-0.5 text-[10px] text-slate-500">
+                              أُرسلت:{' '}
+                              {new Date(a.sentToParentAt).toLocaleDateString('ar-MA')}
+                            </div>
+                          )}
                         </td>
-                        <td className="px-4 py-3">
+                        <td className="px-3 py-3">
                           <div className="flex flex-wrap items-center gap-1.5">
                             <Button
                               size="sm"
@@ -1699,18 +2005,49 @@ export function AdministrationPage() {
                             >
                               <Eye className="h-3.5 w-3.5" />
                             </Button>
-                            {a.validationStatus !== 'validated' ? (
+                            {a.validationStatus === 'submitted' && (
+                              <Button
+                                size="sm"
+                                variant="outline"
+                                disabled={isRowBusy}
+                                onClick={() => void handleReviewAssessment(a)}
+                                title="وضع الاستمارة قيد المراجعة"
+                              >
+                                <Clock className="h-3.5 w-3.5 text-indigo-600" />
+                                مراجعة
+                              </Button>
+                            )}
+                            {!isSent && a.validationStatus !== 'validated' && (
+                              <Button
+                                size="sm"
+                                variant="outline"
+                                disabled={isRowBusy || a.resultCount <= 0}
+                                onClick={() => void handleValidateAssessment(a)}
+                                title={
+                                  a.resultCount <= 0
+                                    ? 'الاستمارة غير مكتملة'
+                                    : 'المصادقة على الاستمارة'
+                                }
+                              >
+                                <CheckCircle2 className="h-3.5 w-3.5 text-emerald-700" />
+                                مصادقة
+                              </Button>
+                            )}
+                            {!isSent && (
                               <Button
                                 size="sm"
                                 variant="primary"
-                                disabled={isRowBusy}
-                                onClick={() => void handleValidateAssessment(a)}
-                                title="مصادقة نهائية وإتاحة لولي الأمر"
+                                disabled={isRowBusy || !eligibleToSend}
+                                onClick={() => void handleSendSingleAssessment(a)}
+                                title={ineligibleReason || 'إرسال الاستمارة إلى ولي الأمر'}
                               >
-                                <CheckCircle2 className="h-3.5 w-3.5" />
-                                مصادقة
+                                <Send className="h-3.5 w-3.5" />
+                                إرسال إلى ولي الأمر
                               </Button>
-                            ) : (
+                            )}
+                            {(a.validationStatus === 'validated' ||
+                              a.validationStatus === 'under_review' ||
+                              isSent) && (
                               <Button
                                 size="sm"
                                 variant="outline"
@@ -1741,6 +2078,96 @@ export function AdministrationPage() {
               </div>
             )}
           </Card>
+
+          {/* نافذة تأكيد الإرسال الجماعي إلى أولياء الأمور */}
+          <Modal
+            open={sendConfirmOpen}
+            onClose={() => !sendingBatch && setSendConfirmOpen(false)}
+            title="تأكيد إرسال الاستمارات إلى أولياء الأمور"
+            size="md"
+          >
+            <div className="space-y-4 text-xs">
+              <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 p-3.5 text-emerald-900">
+                سيتم إرسال{' '}
+                <strong>{selectedEligibleAssessments.length}</strong> استمارة
+                مكتملة ومصادق عليها إلى حسابات أولياء الأمور المعنيين، وستظهر
+                لديهم مباشرة.
+              </div>
+
+              {selectedIneligibleAssessments.length > 0 && (
+                <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-amber-900">
+                  <div className="mb-1.5 flex items-center gap-1.5 font-bold">
+                    <AlertCircle className="h-4 w-4 shrink-0" />
+                    <span>
+                      تم استبعاد {selectedIneligibleAssessments.length} استمارة
+                      غير مؤهلة للإرسال:
+                    </span>
+                  </div>
+                  <ul className="list-disc space-y-1 pr-4 text-[11px]">
+                    {selectedIneligibleAssessments.map((a) => (
+                      <li key={a.id}>
+                        <strong>{a.childName}</strong> ({a.specialty}):{' '}
+                        {getAssessmentIneligibleReason(a)}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+
+              <div className="max-h-52 overflow-y-auto rounded-xl border border-sage-200">
+                <table className="w-full text-right text-xs">
+                  <thead className="bg-sage-50 text-emerald-deep">
+                    <tr>
+                      <th className="px-3 py-2 font-semibold">الطفل</th>
+                      <th className="px-3 py-2 font-semibold">القسم</th>
+                      <th className="px-3 py-2 font-semibold">التخصص</th>
+                      <th className="px-3 py-2 font-semibold">الفترة</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-sage-100">
+                    {selectedEligibleAssessments.map((a) => (
+                      <tr key={a.id}>
+                        <td className="px-3 py-2 font-semibold text-emerald-deep">
+                          {a.childName}
+                        </td>
+                        <td className="px-3 py-2 font-mono">{a.classCode}</td>
+                        <td className="px-3 py-2">{a.specialty}</td>
+                        <td className="px-3 py-2" dir="ltr">
+                          {a.periodNameFr}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+
+              <div className="flex justify-end gap-2 pt-2">
+                <Button
+                  variant="outline"
+                  disabled={sendingBatch}
+                  onClick={() => setSendConfirmOpen(false)}
+                >
+                  إلغاء
+                </Button>
+                <Button
+                  variant="primary"
+                  disabled={sendingBatch || selectedEligibleAssessments.length === 0}
+                  onClick={() =>
+                    void handleBatchSendToParents(
+                      selectedEligibleAssessments.map((a) => a.id)
+                    )
+                  }
+                >
+                  <Send className="h-3.5 w-3.5" />
+                  <span>
+                    {sendingBatch
+                      ? 'جاري الإرسال...'
+                      : `تأكيد الإرسال (${selectedEligibleAssessments.length})`}
+                  </span>
+                </Button>
+              </div>
+            </div>
+          </Modal>
         </div>
       )}
 
@@ -2310,6 +2737,26 @@ export function AdministrationPage() {
               </Button>
               <Button
                 size="sm"
+                variant="outline"
+                onClick={() => {
+                  downloadCredentialsTextFile(
+                    `identifiants_${createdCredModal.childName.replace(/\s+/g, '_')}.txt`,
+                    [
+                      `${data.institution.nameAr} — ${data.institution.nameFr}`,
+                      '========================================',
+                      `الطفل: ${createdCredModal.childName} (${createdCredModal.classCode})`,
+                      `اسم المستخدم: ${createdCredModal.username}`,
+                      `كلمة المرور المؤقتة: ${createdCredModal.temporaryPassword || ''}`,
+                    ]
+                  );
+                  notify('تم تنزيل ملف بيانات الدخول.');
+                }}
+              >
+                <Download className="h-3.5 w-3.5" />
+                تنزيل
+              </Button>
+              <Button
+                size="sm"
                 variant="secondary"
                 onClick={() => printCredentialsBatch(data.institution, [createdCredModal])}
               >
@@ -2365,6 +2812,27 @@ export function AdministrationPage() {
               >
                 <Copy className="h-3.5 w-3.5" />
                 نسخ
+              </Button>
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => {
+                  downloadCredentialsTextFile(
+                    `identifiants_${createdTeacherCredModal.fullName.replace(/\s+/g, '_')}.txt`,
+                    [
+                      `${data.institution.nameAr} — ${data.institution.nameFr}`,
+                      '========================================',
+                      `الأستاذ(ة): ${createdTeacherCredModal.fullName}`,
+                      `التخصص: ${createdTeacherCredModal.specialties.join(' / ')}`,
+                      `اسم المستخدم: ${createdTeacherCredModal.username}`,
+                      `كلمة المرور: ${createdTeacherCredModal.temporaryPassword || ''}`,
+                    ]
+                  );
+                  notify('تم تنزيل ملف بيانات دخول الأستاذ(ة).');
+                }}
+              >
+                <Download className="h-3.5 w-3.5" />
+                تنزيل
               </Button>
               <Button
                 size="sm"

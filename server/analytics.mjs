@@ -523,7 +523,12 @@ export async function buildAdminAnalytics(dbOrRaw, filters = {}) {
 /**
  * مقارنة تطور الطفل الحقيقي عبر الفترات الثلاث (P1 -> P2 -> P3).
  */
-export async function buildChildPeriodComparison(dbOrRaw, childId, schoolYearId) {
+export async function buildChildPeriodComparison(
+  dbOrRaw,
+  childId,
+  schoolYearId,
+  { onlySentToParent = false } = {}
+) {
   const db = ensureDbClient(dbOrRaw);
   const periods = await db.all(
     "SELECT * FROM periods WHERE school_year_id = ? AND is_active = TRUE AND code != 'P3' ORDER BY sort_order ASC",
@@ -544,7 +549,8 @@ export async function buildChildPeriodComparison(dbOrRaw, childId, schoolYearId)
      JOIN assessments a ON a.id = ar.assessment_id
      JOIN skills s ON s.id = ar.skill_id
      JOIN assessment_domains d ON d.id = s.domain_id
-     WHERE a.child_id = ? AND a.school_year_id = ? AND a.period_id = ?`;
+     WHERE a.child_id = ? AND a.school_year_id = ? AND a.period_id = ?
+     ${onlySentToParent ? "AND a.validation_status IN ('sent_to_parent', 'viewed_by_parent')" : ''}`;
 
   for (const p of periods) {
     const rows = await db.all(qSql, childId, schoolYearId, p.id);

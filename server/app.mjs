@@ -302,7 +302,7 @@ async function buildChildReportData(
   selectedChild,
   schoolYearRow,
   selectedPeriod,
-  { includePrivateNotes = false, onlyValidated = false } = {}
+  { includePrivateNotes = false, onlyValidated = false, onlySentToParent = false } = {}
 ) {
   const allStandardEvaluatedSkills = [];
   const allDomainSummaries = [];
@@ -314,15 +314,22 @@ async function buildChildReportData(
   const contributors = [];
   const familyRecommendationsSet = new Set();
 
+  const statusFilterSql = onlySentToParent
+    ? "AND a.validation_status IN ('sent_to_parent', 'viewed_by_parent')"
+    : onlyValidated
+      ? "AND a.validation_status IN ('validated', 'sent_to_parent', 'viewed_by_parent')"
+      : '';
+
   const sections = [];
   for (const specialty of VALID_SPECIALTIES) {
     const assessment = selectedPeriod
       ? await db.get(
-            `SELECT a.*, u.full_name AS teacher_name
+            `SELECT a.*,
+                    COALESCE(NULLIF(u.full_name, ''), NULLIF(a.teacher_name_snapshot, ''), 'المربية / الأستاذ') AS teacher_name
              FROM assessments a
-             JOIN users u ON u.id = a.teacher_id
+             LEFT JOIN users u ON u.id = a.teacher_id
              WHERE a.child_id = ? AND a.school_year_id = ? AND a.period_id = ? AND a.specialty = ?
-             ${onlyValidated ? "AND a.validation_status = 'validated'" : ''}`
+             ${statusFilterSql}`
           , selectedChild.id, schoolYearRow.id, selectedPeriod.id, specialty)
       : null;
 
@@ -467,6 +474,9 @@ async function buildChildReportData(
       validationStatus: assessment?.validation_status || null,
       validatedAt: assessment?.validated_at || null,
       submittedAt: assessment?.submitted_at || null,
+      reviewedAt: assessment?.reviewed_at || null,
+      sentToParentAt: assessment?.sent_to_parent_at || null,
+      viewedByParentAt: assessment?.viewed_by_parent_at || null,
       version: assessment?.version ?? null,
       domains,
       notes: sharedNotes,
@@ -1245,17 +1255,19 @@ export function createSanabelRequestHandler(dbOrRaw, options = {}) {
         const assessmentsSummary = (await db.all(
             `SELECT a.*, ch.full_name AS child_name, c.code AS class_code,
                     l.code AS level_code, l.name_fr AS level_name_fr,
-                    u.full_name AS teacher_name, p.name_fr AS period_name_fr, p.name_ar AS period_name_ar,
+                    COALESCE(NULLIF(u.full_name, ''), NULLIF(a.teacher_name_snapshot, ''), 'المربية / الأستاذ') AS teacher_name,
+                    p.name_fr AS period_name_fr, p.name_ar AS period_name_ar,
                     sy.label AS school_year_label,
                     (SELECT COUNT(*) FROM assessment_results ar WHERE ar.assessment_id = a.id) AS result_count,
                     (SELECT COUNT(*) FROM assessment_results ar WHERE ar.assessment_id = a.id AND ar.status = 'acquired') AS acquired_count,
                     (SELECT COUNT(*) FROM assessment_results ar WHERE ar.assessment_id = a.id AND ar.status = 'in_progress') AS in_progress_count,
-                    (SELECT COUNT(*) FROM assessment_results ar WHERE ar.assessment_id = a.id AND ar.status = 'not_acquired') AS not_acquired_count
+                    (SELECT COUNT(*) FROM assessment_results ar WHERE ar.assessment_id = a.id AND ar.status = 'not_acquired') AS not_acquired_count,
+                    (SELECT COUNT(*) FROM parent_child_relationships pcr WHERE pcr.child_id = a.child_id) AS parent_count
              FROM assessments a
              JOIN children ch ON ch.id = a.child_id
              JOIN classes c ON c.id = a.class_id
              JOIN levels l ON l.id = a.level_id
-             JOIN users u ON u.id = a.teacher_id
+             LEFT JOIN users u ON u.id = a.teacher_id
              JOIN periods p ON p.id = a.period_id
              JOIN school_years sy ON sy.id = a.school_year_id
              ORDER BY a.updated_at DESC`
@@ -1281,15 +1293,22 @@ export function createSanabelRequestHandler(dbOrRaw, options = {}) {
             supportNeeded: a.support_needed,
             recommendations: a.recommendations,
             shareWithParent: Boolean(a.share_with_parent),
-            validationStatus: a.validation_status || 'validated',
+            validationStatus: a.validation_status || 'draft',
             validatedBy: a.validated_by || null,
             validatedAt: a.validated_at || null,
             submittedAt: a.submitted_at || null,
+            reviewedBy: a.reviewed_by || null,
+            reviewedAt: a.reviewed_at || null,
+            sentToParentBy: a.sent_to_parent_by || null,
+            sentToParentAt: a.sent_to_parent_at || null,
+            viewedByParentAt: a.viewed_by_parent_at || null,
             version: a.version ?? 1,
-            resultCount: a.result_count,
-            acquiredCount: a.acquired_count,
-            inProgressCount: a.in_progress_count,
-            notAcquiredCount: a.not_acquired_count,
+            resultCount: Number(a.result_count || 0),
+            isComplete: Number(a.result_count || 0) > 0,
+            hasLinkedParent: Number(a.parent_count || 0) > 0,
+            acquiredCount: Number(a.acquired_count || 0),
+            inProgressCount: Number(a.in_progress_count || 0),
+            notAcquiredCount: Number(a.not_acquired_count || 0),
             updatedAt: a.updated_at,
           }));
 
@@ -1533,13 +1552,282 @@ export function createSanabelRequestHandler(dbOrRaw, options = {}) {
         return;
       }
 
+      // =========================================================================
+      // إدارة سير عمل الاستمارات (مراجعة / مصادقة / إعادة فتح / إرسال لولي الأمر فردياً أو جماعياً)
+      // =========================================================================
+      if (pathname === '/api/admin/assessments/send-to-parent' && method === 'POST') {
+        const { row: adminUser } = await requireRole(req, 'admin');
+        const b = await readJsonBody(req);
+        const rawIds = Array.isArray(b.assessmentIds) ? b.assessmentIds : [];
+        const uniqueIds = Array.from(
+          new Set(rawIds.map((x) => String(x || '').trim()).filter(Boolean))
+        );
+        if (uniqueIds.length === 0) {
+          throw new HttpError(400, 'يرجى تحديد استمارة واحدة على الأقل للإرسال إلى ولي الأمر.');
+        }
+
+        const now = new Date().toISOString();
+        const sent = [];
+        const skippedAlreadySent = [];
+        const rejected = [];
+
+        for (const assessmentId of uniqueIds) {
+          const existing = await db.get(
+            `SELECT a.*, ch.full_name AS child_name,
+                    (SELECT COUNT(*) FROM assessment_results ar WHERE ar.assessment_id = a.id) AS result_count
+             FROM assessments a
+             JOIN children ch ON ch.id = a.child_id
+             WHERE a.id = ?`,
+            assessmentId
+          );
+          if (!existing) {
+            rejected.push({ id: assessmentId, childName: '', reason: 'الاستمارة غير موجودة.' });
+            continue;
+          }
+          if (
+            existing.validation_status === 'sent_to_parent' ||
+            existing.validation_status === 'viewed_by_parent'
+          ) {
+            skippedAlreadySent.push({
+              id: existing.id,
+              childName: existing.child_name,
+              specialty: existing.specialty,
+              reason: 'تم إرسال هذه الاستمارة مسبقاً إلى ولي الأمر.',
+            });
+            continue;
+          }
+          if (Number(existing.result_count || 0) <= 0) {
+            rejected.push({
+              id: existing.id,
+              childName: existing.child_name,
+              specialty: existing.specialty,
+              reason: 'الاستمارة غير مكتملة (لا تتضمن أي مهارة مقوّمة).',
+            });
+            continue;
+          }
+          if (existing.validation_status !== 'validated') {
+            rejected.push({
+              id: existing.id,
+              childName: existing.child_name,
+              specialty: existing.specialty,
+              reason: 'لا يمكن إرسال استمارة غير مصادق عليها من طرف الإدارة.',
+            });
+            continue;
+          }
+          const linkedParents = await db.all(
+            'SELECT parent_id FROM parent_child_relationships WHERE child_id = ?',
+            existing.child_id
+          );
+          if (linkedParents.length === 0) {
+            rejected.push({
+              id: existing.id,
+              childName: existing.child_name,
+              specialty: existing.specialty,
+              reason: 'لا يوجد حساب ولي أمر مرتبط بهذا الطفل.',
+            });
+            continue;
+          }
+
+          const nextVersion = Number(existing.version || 1) + 1;
+          await db.run(
+            `UPDATE assessments
+             SET validation_status = 'sent_to_parent',
+                 sent_to_parent_by = ?,
+                 sent_to_parent_at = ?,
+                 updated_at = ?,
+                 version = ?
+             WHERE id = ? AND validation_status = 'validated'`,
+            adminUser.id,
+            now,
+            now,
+            nextVersion,
+            existing.id
+          );
+
+          await logActivity(db, {
+            userId: adminUser.id,
+            role: 'admin',
+            eventType: 'assessment_sent_to_parent',
+            childId: existing.child_id,
+            periodId: existing.period_id,
+            specialty: existing.specialty,
+            metadata: {
+              assessmentId: existing.id,
+              parentIds: linkedParents.map((p) => p.parent_id),
+              version: nextVersion,
+            },
+          });
+
+          sent.push({
+            id: existing.id,
+            childId: existing.child_id,
+            childName: existing.child_name,
+            specialty: existing.specialty,
+            sentToParentAt: now,
+            parentCount: linkedParents.length,
+            version: nextVersion,
+          });
+        }
+
+        if (sent.length === 0) {
+          const firstReason =
+            rejected[0]?.reason ||
+            skippedAlreadySent[0]?.reason ||
+            'لم يتم إرسال أي استمارة.';
+          sendJson(res, 400, {
+            ok: false,
+            error: firstReason,
+            sentCount: 0,
+            sent,
+            skippedAlreadySent,
+            rejected,
+          });
+          return;
+        }
+
+        sendJson(res, 200, {
+          ok: true,
+          sentCount: sent.length,
+          sent,
+          skippedAlreadySent,
+          rejected,
+        });
+        return;
+      }
+
+      const adminAssessReviewMatch = pathname.match(/^\/api\/admin\/assessments\/([^/]+)\/review$/);
+      if (adminAssessReviewMatch && method === 'POST') {
+        const { row: adminUser } = await requireRole(req, 'admin');
+        const assessmentId = adminAssessReviewMatch[1];
+        const existing = await db.get('SELECT * FROM assessments WHERE id = ?', assessmentId);
+        if (!existing) throw new HttpError(404, 'الاستمارة غير موجودة.');
+        if (
+          existing.validation_status === 'sent_to_parent' ||
+          existing.validation_status === 'viewed_by_parent'
+        ) {
+          throw new HttpError(409, 'الاستمارة مرسلة بالفعل إلى ولي الأمر.');
+        }
+        const now = new Date().toISOString();
+        const nextVersion = Number(existing.version || 1) + 1;
+        await db.run(
+          `UPDATE assessments
+           SET validation_status = 'under_review', reviewed_by = ?, reviewed_at = ?, updated_at = ?, version = ?
+           WHERE id = ?`,
+          adminUser.id,
+          now,
+          now,
+          nextVersion,
+          assessmentId
+        );
+        await logActivity(db, {
+          userId: adminUser.id,
+          role: 'admin',
+          eventType: 'assessment_under_review',
+          childId: existing.child_id,
+          periodId: existing.period_id,
+          specialty: existing.specialty,
+          metadata: { assessmentId, version: nextVersion },
+        });
+        sendJson(res, 200, {
+          ok: true,
+          id: assessmentId,
+          validationStatus: 'under_review',
+          reviewedAt: now,
+          version: nextVersion,
+        });
+        return;
+      }
+
+      const adminAssessSendSingleMatch = pathname.match(
+        /^\/api\/admin\/assessments\/([^/]+)\/send-to-parent$/
+      );
+      if (adminAssessSendSingleMatch && method === 'POST') {
+        const { row: adminUser } = await requireRole(req, 'admin');
+        const assessmentId = adminAssessSendSingleMatch[1];
+        const existing = await db.get(
+          `SELECT a.*,
+                  (SELECT COUNT(*) FROM assessment_results ar WHERE ar.assessment_id = a.id) AS result_count
+           FROM assessments a
+           WHERE a.id = ?`,
+          assessmentId
+        );
+        if (!existing) throw new HttpError(404, 'الاستمارة غير موجودة.');
+        if (
+          existing.validation_status === 'sent_to_parent' ||
+          existing.validation_status === 'viewed_by_parent'
+        ) {
+          throw new HttpError(409, 'تم إرسال هذه الاستمارة مسبقاً إلى ولي الأمر.');
+        }
+        if (Number(existing.result_count || 0) <= 0) {
+          throw new HttpError(400, 'لا يمكن إرسال استمارة غير مكتملة (لا تتضمن أي مهارة مقوّمة).');
+        }
+        if (existing.validation_status !== 'validated') {
+          throw new HttpError(400, 'لا يمكن إرسال استمارة غير مصادق عليها من طرف الإدارة.');
+        }
+        const linkedParents = await db.all(
+          'SELECT parent_id FROM parent_child_relationships WHERE child_id = ?',
+          existing.child_id
+        );
+        if (linkedParents.length === 0) {
+          throw new HttpError(400, 'لا يوجد حساب ولي أمر مرتبط بهذا الطفل.');
+        }
+
+        const now = new Date().toISOString();
+        const nextVersion = Number(existing.version || 1) + 1;
+        await db.run(
+          `UPDATE assessments
+           SET validation_status = 'sent_to_parent',
+               sent_to_parent_by = ?,
+               sent_to_parent_at = ?,
+               updated_at = ?,
+               version = ?
+           WHERE id = ?`,
+          adminUser.id,
+          now,
+          now,
+          nextVersion,
+          assessmentId
+        );
+        await logActivity(db, {
+          userId: adminUser.id,
+          role: 'admin',
+          eventType: 'assessment_sent_to_parent',
+          childId: existing.child_id,
+          periodId: existing.period_id,
+          specialty: existing.specialty,
+          metadata: {
+            assessmentId,
+            parentIds: linkedParents.map((p) => p.parent_id),
+            version: nextVersion,
+          },
+        });
+        sendJson(res, 200, {
+          ok: true,
+          id: assessmentId,
+          validationStatus: 'sent_to_parent',
+          sentToParentAt: now,
+          parentCount: linkedParents.length,
+          version: nextVersion,
+        });
+        return;
+      }
+
       // تفاصيل تقويم واحد للمدير (بما فيها أي مهارات أُرشفت لاحقاً حفاظاً على التاريخ التربوي)
       const adminAssessValidateMatch = pathname.match(/^\/api\/admin\/assessments\/([^/]+)\/validate$/);
       if (adminAssessValidateMatch && method === 'POST') {
         const { row: adminUser } = await requireRole(req, 'admin');
         const assessmentId = adminAssessValidateMatch[1];
-        const existing = await db.get('SELECT * FROM assessments WHERE id = ?', assessmentId);
+        const existing = await db.get(
+          `SELECT a.*,
+                  (SELECT COUNT(*) FROM assessment_results ar WHERE ar.assessment_id = a.id) AS result_count
+           FROM assessments a
+           WHERE a.id = ?`,
+          assessmentId
+        );
         if (!existing) throw new HttpError(404, 'الاستمارة غير موجودة.');
+        if (Number(existing.result_count || 0) <= 0) {
+          throw new HttpError(400, 'لا يمكن المصادقة على استمارة غير مكتملة (بدون مهارات مقوّمة).');
+        }
         const now = new Date().toISOString();
         const nextVersion = Number(existing.version || 1) + 1;
         await db.run(
@@ -3163,8 +3451,8 @@ export function createSanabelRequestHandler(dbOrRaw, options = {}) {
           if (!allowed) {
             throw new HttpError(403, 'غير مصرح لك بتعديل استمارة خارج أقسامك المسندة.');
           }
-          if (existing.validation_status === 'validated') {
-            throw new HttpError(403, 'الاستمارة مصادق عليها نهائياً من طرف الإدارة.');
+          if (['validated', 'sent_to_parent', 'viewed_by_parent'].includes(existing.validation_status)) {
+            throw new HttpError(403, 'الاستمارة مصادق عليها أو مرسلة بالفعل من طرف الإدارة.');
           }
         }
         const now = new Date().toISOString();
@@ -3211,8 +3499,8 @@ export function createSanabelRequestHandler(dbOrRaw, options = {}) {
         );
         if (!existing) throw new HttpError(404, 'الاستمارة غير موجودة.');
         if (user.role === 'teacher') {
-          if (existing.validation_status === 'validated') {
-            throw new HttpError(403, 'لا يمكن حذف استمارة مصادق عليها نهائياً من طرف الإدارة.');
+          if (['validated', 'sent_to_parent', 'viewed_by_parent'].includes(existing.validation_status)) {
+            throw new HttpError(403, 'لا يمكن حذف استمارة مصادق عليها أو مرسلة من طرف الإدارة.');
           }
           if (!isTeacherAuthorizedForSpecialty(user, existing.specialty, existing.level_code)) {
             throw new HttpError(403, 'غير مصرح لك بحذف استمارة خارج تخصصك.');
@@ -3352,10 +3640,13 @@ export function createSanabelRequestHandler(dbOrRaw, options = {}) {
           let nextVersion = 1;
 
           if (existing) {
-            if (user.role === 'teacher' && existing.validation_status === 'validated') {
+            if (
+              user.role === 'teacher' &&
+              ['validated', 'sent_to_parent', 'viewed_by_parent'].includes(existing.validation_status)
+            ) {
               throw new HttpError(
                 403,
-                'هذه الاستمارة مصادق عليها نهائياً من طرف الإدارة ولا يمكن تعديلها إلا بعد إعادة فتحها من طرف الإدارة.'
+                'هذه الاستمارة مصادق عليها أو مرسلة من طرف الإدارة ولا يمكن تعديلها إلا بعد إعادة فتحها من طرف الإدارة.'
               );
             }
             const currentVersion = Number(existing.version || 1);
@@ -3370,18 +3661,23 @@ export function createSanabelRequestHandler(dbOrRaw, options = {}) {
             if (!submitNow && existing.validation_status === 'reopened') {
               nextStatus = 'reopened';
             }
-            if (user.role === 'admin' && existing.validation_status === 'validated' && !b.validationStatus) {
-              nextStatus = 'validated';
+            if (
+              user.role === 'admin' &&
+              ['validated', 'sent_to_parent', 'viewed_by_parent'].includes(existing.validation_status) &&
+              !b.validationStatus
+            ) {
+              nextStatus = existing.validation_status;
             }
             await db.run(
               `UPDATE assessments
-               SET teacher_id = ?, class_id = ?, level_id = ?,
+               SET teacher_id = ?, teacher_name_snapshot = ?, class_id = ?, level_id = ?,
                    general_notes = ?, difficulties = ?, support_needed = ?,
                    recommendations = ?, share_with_parent = ?,
                    validation_status = ?, submitted_at = COALESCE(?, submitted_at),
                    version = ?, updated_at = ?
                WHERE id = ?`
             , user.id,
+              user.full_name || '',
               child.class_id,
               child.level_id,
               generalNotes,
@@ -3398,13 +3694,14 @@ export function createSanabelRequestHandler(dbOrRaw, options = {}) {
             assessmentId = uid('asm');
             await db.run(
               `INSERT INTO assessments
-               (id, child_id, teacher_id, class_id, level_id, school_year_id, period_id, specialty,
+               (id, child_id, teacher_id, teacher_name_snapshot, class_id, level_id, school_year_id, period_id, specialty,
                 general_notes, difficulties, support_needed, recommendations, share_with_parent,
                 validation_status, submitted_at, version, created_at, updated_at)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`
             , assessmentId,
               childId,
               user.id,
+              user.full_name || '',
               child.class_id,
               child.level_id,
               activeYear.id,
@@ -3453,11 +3750,15 @@ export function createSanabelRequestHandler(dbOrRaw, options = {}) {
           await logActivity(db, {
             userId: user.id,
             role: 'teacher',
-            eventType: 'assessment_saved',
+            eventType: saved.validationStatus === 'submitted' ? 'assessment_submitted' : 'assessment_saved',
             childId,
             periodId,
             specialty,
-            metadata: { evaluatedCount: saved.evaluatedCount },
+            metadata: {
+              assessmentId: saved.id,
+              evaluatedCount: saved.evaluatedCount,
+              validationStatus: saved.validationStatus,
+            },
           });
         }
 
@@ -3535,9 +3836,33 @@ export function createSanabelRequestHandler(dbOrRaw, options = {}) {
         const selectedPeriod =
           periods.find((p) => p.id === requestedPeriodId) || periods[0] || null;
 
+        // تسجيل اطلاع ولي الأمر على الاستمارات المرسلة إليه فقط (دون منحه صلاحية تعديل عامة)
+        if (selectedPeriod) {
+          if (db.driver === 'postgres') {
+            await db.get(
+              'SELECT public.mark_assessments_viewed_by_parent(?, ?, ?) AS updated_count',
+              selectedChild.id,
+              selectedYear.id,
+              selectedPeriod.id
+            );
+          } else {
+            await db.run(
+              `UPDATE assessments
+               SET validation_status = 'viewed_by_parent',
+                   viewed_by_parent_at = COALESCE(viewed_by_parent_at, ?)
+               WHERE child_id = ? AND school_year_id = ? AND period_id = ?
+                 AND validation_status = 'sent_to_parent'`,
+              new Date().toISOString(),
+              selectedChild.id,
+              selectedYear.id,
+              selectedPeriod.id
+            );
+          }
+        }
+
         const reportPayload = await buildChildReportData(db, selectedChild, selectedYear, selectedPeriod, {
           includePrivateNotes: false,
-          onlyValidated: true,
+          onlySentToParent: true,
         });
 
         // تسجيل صامت لاطلاع ولي الأمر على الاستمارة (داخلي وحصري للإدارة فقط)
@@ -3560,7 +3885,8 @@ export function createSanabelRequestHandler(dbOrRaw, options = {}) {
         const periodComparison = await buildChildPeriodComparison(
           db,
           selectedChild.id,
-          selectedYear.id
+          selectedYear.id,
+          { onlySentToParent: true }
         );
 
         sendJson(res, 200, {
