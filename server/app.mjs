@@ -20,6 +20,7 @@ import {
   hashSessionToken,
   isBlockedPublicPath,
   isHttpsRequest,
+  normalizeLoginIdentifier,
   sanitizeErrorForLog,
   verifyPassword,
 } from './security.mjs';
@@ -216,6 +217,9 @@ async function getInstitutionSettings(db) {
     nameEn: row.name_en,
     address: row.address,
     logoDataUrl: row.logo_data_url || null,
+    logoUrl: row.logo_data_url
+      ? `/api/institution/logo?v=${encodeURIComponent(String(row.updated_at || '1'))}`
+      : null,
     updatedAt: row.updated_at,
   };
 }
@@ -738,6 +742,11 @@ export function createSanabelServer(dbOrRaw, options = {}) {
                 '.svg': 'image/svg+xml',
                 '.png': 'image/png',
                 '.jpg': 'image/jpeg',
+                '.jpeg': 'image/jpeg',
+                '.webp': 'image/webp',
+                '.ico': 'image/x-icon',
+                '.woff': 'font/woff',
+                '.woff2': 'font/woff2',
                 '.json': 'application/json; charset=utf-8',
               }[ext] || 'application/octet-stream';
             res.writeHead(200, { ...baseHeaders, 'Content-Type': mime });
@@ -768,7 +777,45 @@ export function createSanabelServer(dbOrRaw, options = {}) {
       // 1. المصادقة والجلسات (/api/auth/*)
       // =========================================================================
       if (pathname === '/api/health' && method === 'GET') {
-        sendJson(res, 200, { ok: true, institution: 'Institution Al-Sanabel' });
+        sendJson(res, 200, {
+          ok: true,
+          institution: 'Institution Al-Sanabel',
+          driver: db.driver,
+        });
+        return;
+      }
+
+      if (pathname === '/api/institution/logo' && method === 'GET') {
+        const inst = await getInstitutionSettings(db);
+        if (!inst.logoDataUrl) {
+          res.writeHead(204, { 'Cache-Control': 'no-cache' });
+          res.end();
+          return;
+        }
+        const match = String(inst.logoDataUrl).match(/^data:(image\/[a-z0-9.+-]+);base64,(.+)$/i);
+        if (!match) {
+          res.writeHead(204, { 'Cache-Control': 'no-cache' });
+          res.end();
+          return;
+        }
+        const contentType = match[1];
+        const buf = Buffer.from(match[2], 'base64');
+        const etag = `"${crypto.createHash('sha1').update(buf).digest('hex').slice(0, 16)}"`;
+        if (req.headers['if-none-match'] === etag) {
+          res.writeHead(304, {
+            ETag: etag,
+            'Cache-Control': 'public, max-age=300',
+          });
+          res.end();
+          return;
+        }
+        res.writeHead(200, {
+          'Content-Type': contentType,
+          'Content-Length': String(buf.length),
+          ETag: etag,
+          'Cache-Control': 'public, max-age=300',
+        });
+        res.end(buf);
         return;
       }
 
@@ -821,7 +868,7 @@ export function createSanabelServer(dbOrRaw, options = {}) {
 
       if (pathname === '/api/auth/login' && method === 'POST') {
         const body = await readJsonBody(req);
-        const identifier = String(body.identifier || body.email || '').trim().toLowerCase();
+        const identifier = normalizeLoginIdentifier(body.identifier || body.email || '');
         const password = String(body.password || '');
         const clientIp = getClientIp(req);
 
@@ -1809,9 +1856,10 @@ export function createSanabelServer(dbOrRaw, options = {}) {
         await requireRole(req, 'admin');
         const b = await readJsonBody(req);
         const fullName = String(b.fullName || '').trim();
-        const email = String(b.email || '').trim().toLowerCase() || null;
+        const rawEmailInput = normalizeLoginIdentifier(b.email || '');
+        const email = rawEmailInput && rawEmailInput.includes('@') ? rawEmailInput : null;
         const autoGenerate = b.autoGenerate !== false;
-        const rawUsername = String(b.username || '').trim().toLowerCase() || email || '';
+        const rawUsername = normalizeLoginIdentifier(b.username || '') || rawEmailInput || '';
         const username = rawUsername || (autoGenerate ? await generateTeacherUsername(db) : '');
         const rawPassword = String(b.password || '');
         const password =
@@ -1896,22 +1944,45 @@ export function createSanabelServer(dbOrRaw, options = {}) {
         if (!existing) throw new HttpError(404, 'حساب المربية غير موجود.');
 
         const fullName = String(b.fullName ?? existing.full_name).trim();
-        const email =
-          b.email !== undefined
-            ? String(b.email || '').trim().toLowerCase() || null
-            : existing.email;
-        const username =
-          b.username !== undefined
-            ? String(b.username || '').trim().toLowerCase() || email
-            : existing.username;
+        if (!fullName) throw new HttpError(400, 'يرجى إدخال الاسم الكامل.');
+
+        let email = existing.email;
+        if (b.email !== undefined) {
+          const cleanEmail = normalizeLoginIdentifier(b.email || '');
+          email = cleanEmail && cleanEmail.includes('@') ? cleanEmail : null;
+        }
+
+        let username = existing.username;
+        if (b.username !== undefined) {
+          const cleanUsername = normalizeLoginIdentifier(b.username || '');
+          username = cleanUsername || email || existing.username;
+        }
+        if (!username) {
+          throw new HttpError(400, 'يرجى تحديد اسم مستخدم صالح لتسجيل الدخول.');
+        }
+
+        const dupTeacher = await db.get(
+          'SELECT id FROM users WHERE id != ? AND ((email IS NOT NULL AND LOWER(email) = ?) OR LOWER(username) = ?)',
+          id,
+          email || '__none__',
+          username
+        );
+        if (dupTeacher) {
+          throw new HttpError(400, 'اسم المستخدم أو البريد الإلكتروني مستعمل مسبقاً لحساب آخر.');
+        }
+
         const specialties = Array.isArray(b.specialties)
           ? b.specialties.filter((s) => VALID_SPECIALTIES.includes(s))
           : parseJsonArray(existing.specialties_json, []);
+        if (specialties.length === 0) {
+          throw new HttpError(400, 'يرجى تحديد تخصص واحد على الأقل للمربية أو الأستاذ.');
+        }
         const levels = Array.isArray(b.levels)
           ? b.levels
           : parseJsonArray(existing.levels_json, []);
         const isActive =
           b.isActive !== undefined ? Boolean(b.isActive) : Boolean(existing.is_active);
+        const hasClassIdsUpdate = Array.isArray(b.classIds);
 
         await runInTransaction(db, async () => {
           await db.run(
@@ -1925,6 +1996,10 @@ export function createSanabelServer(dbOrRaw, options = {}) {
             JSON.stringify(levels),
             isActive,
             id);
+
+          if (!isActive) {
+            await db.run('DELETE FROM sessions WHERE user_id = ?', id);
+          }
 
           if (b.password && String(b.password).length >= 6) {
             await db.run('UPDATE users SET password_hash = ? WHERE id = ?', hashPassword(String(b.password)),
@@ -1961,8 +2036,60 @@ export function createSanabelServer(dbOrRaw, options = {}) {
             }
             await db.run('DELETE FROM teacher_assignments WHERE id = ?', a.id);
           }
+
+          // تحديث الأقسام المسندة مباشرة من نافذة التعديل عند إرسال classIds
+          if (hasClassIdsUpdate) {
+            const primarySpec = specialties[0];
+            const desiredClassIds = new Set(b.classIds.map(String));
+            const refreshedAsgns = await db.all(
+              'SELECT id, class_id, specialty FROM teacher_assignments WHERE teacher_id = ? AND specialty = ?',
+              id,
+              primarySpec
+            );
+            for (const a of refreshedAsgns) {
+              if (!desiredClassIds.has(a.class_id)) {
+                await assignTeacherWithPsRule(db, {
+                  classId: a.class_id,
+                  specialty: primarySpec,
+                  teacherId: null,
+                });
+              }
+            }
+            for (const cid of desiredClassIds) {
+              await assignTeacherWithPsRule(db, {
+                classId: cid,
+                specialty: primarySpec,
+                teacherId: id,
+              });
+            }
+          }
         });
 
+        sendJson(res, 200, { ok: true });
+        return;
+      }
+
+      if (teacherMatch && method === 'DELETE') {
+        await requireRole(req, 'admin');
+        const id = teacherMatch[1];
+        const existing = await db.get("SELECT id FROM users WHERE id = ? AND role = 'teacher'", id);
+        if (!existing) throw new HttpError(404, 'حساب المربية أو الأستاذ غير موجود.');
+
+        const assessCount = (
+          await db.get('SELECT COUNT(*) AS c FROM assessments WHERE teacher_id = ?', id)
+        )?.c || 0;
+        if (assessCount > 0) {
+          throw new HttpError(
+            400,
+            'لا يمكن حذف هذا الحساب لارتباطه بتقييمات محفوظة؛ يمكنك تعطيله بدلاً من الحذف للحفاظ على سجل الأطفال.'
+          );
+        }
+
+        await runInTransaction(db, async () => {
+          await db.run('DELETE FROM teacher_assignments WHERE teacher_id = ?', id);
+          await db.run('DELETE FROM sessions WHERE user_id = ?', id);
+          await db.run("DELETE FROM users WHERE id = ? AND role = 'teacher'", id);
+        });
         sendJson(res, 200, { ok: true });
         return;
       }
@@ -2040,14 +2167,30 @@ export function createSanabelServer(dbOrRaw, options = {}) {
         if (!existing) throw new HttpError(404, 'حساب ولي الأمر غير موجود.');
 
         const fullName = String(b.fullName ?? existing.full_name).trim();
-        const email = String(b.email ?? existing.email).trim().toLowerCase();
+        const emailRaw = normalizeLoginIdentifier(b.email ?? existing.email ?? '');
+        const email = emailRaw && emailRaw.includes('@') ? emailRaw : null;
+        const username = normalizeLoginIdentifier(b.username ?? '') || email || existing.username;
         const isActive =
           b.isActive !== undefined ? Boolean(b.isActive) : Boolean(existing.is_active);
+
+        const dupParent = await db.get(
+          'SELECT id FROM users WHERE id != ? AND ((email IS NOT NULL AND LOWER(email) = ?) OR LOWER(username) = ?)',
+          id,
+          email || '__none__',
+          username || '__none__'
+        );
+        if (dupParent) {
+          throw new HttpError(400, 'اسم المستخدم أو البريد الإلكتروني مستعمل مسبقاً لحساب آخر.');
+        }
 
         await runInTransaction(db, async () => {
           await db.run(
             'UPDATE users SET full_name = ?, email = ?, username = ?, is_active = ? WHERE id = ?'
-          , fullName, email, email, isActive, id);
+          , fullName, email, username, isActive, id);
+
+          if (!isActive) {
+            await db.run('DELETE FROM sessions WHERE user_id = ?', id);
+          }
 
           if (b.password && String(b.password).length >= 6) {
             await db.run('UPDATE users SET password_hash = ? WHERE id = ?', hashPassword(String(b.password)),
@@ -3198,6 +3341,16 @@ export function createSanabelServer(dbOrRaw, options = {}) {
       if (err instanceof HttpError) {
         sendJson(res, err.status, { error: err.message });
         return;
+      }
+      if (err && typeof err === 'object') {
+        if (err.code === '23505') {
+          sendJson(res, 400, { error: 'القيمة المدخلة مستعملة مسبقاً ولا يمكن تكرارها.' });
+          return;
+        }
+        if (err.code === '23503') {
+          sendJson(res, 400, { error: 'لا يمكن إتمام العملية لارتباط السجل ببيانات أخرى.' });
+          return;
+        }
       }
       console.error('[SANABEL API ERROR]', sanitizeErrorForLog(err));
       sendJson(res, 500, {

@@ -59,16 +59,21 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   );
 
   const refreshInstitution = useCallback(async () => {
-    try {
-      const res = await apiRequest<{ institution: InstitutionSettingsDto }>(
-        '/api/institution'
-      );
-      if (res.institution) {
-        setInstitution(res.institution);
-        document.title = `${res.institution.nameAr} – نظام تقويم مكتسبات الطفل`;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        const res = await apiRequest<{ institution: InstitutionSettingsDto }>(
+          '/api/institution'
+        );
+        if (res.institution) {
+          setInstitution(res.institution);
+          document.title = `${res.institution.nameAr} – نظام تقويم مكتسبات الطفل`;
+        }
+        return;
+      } catch {
+        if (attempt === 0) {
+          await new Promise((r) => window.setTimeout(r, 700));
+        }
       }
-    } catch {
-      // keep default branding if offline
     }
   }, []);
 

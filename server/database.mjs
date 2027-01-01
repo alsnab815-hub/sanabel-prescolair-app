@@ -19,6 +19,15 @@ export async function openConfiguredDatabase(options = {}) {
     .toLowerCase();
 
   if (driver === 'sqlite') {
+    if (
+      process.env.NODE_ENV === 'production' &&
+      process.env.ALLOW_PRODUCTION_SQLITE !== 'true' &&
+      !options.sqlitePath
+    ) {
+      throw new Error(
+        'تم منع التشغيل بـ SQLite في بيئة الإنتاج (NODE_ENV=production). يرجى ضبط DB_DRIVER=postgres وDATABASE_URL للاتصال بقاعدة Supabase PostgreSQL.'
+      );
+    }
     const { openSanabelDatabase } = await import('./db.mjs');
     const sqlite = openSanabelDatabase(options.sqlitePath);
     const db = createSqliteClient(sqlite);

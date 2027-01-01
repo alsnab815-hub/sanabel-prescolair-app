@@ -343,13 +343,66 @@ export function AdministrationPage() {
   const openEditTeacher = (t: TeacherDto) => {
     setEditingTeacher(t);
     setTName(t.fullName);
-    setTEmail(t.email ?? '');
-    setTUsername(t.username ?? '');
+    setTUsername(t.username || t.email || '');
+    setTEmail(t.email && t.email.includes('@') ? t.email : '');
     setTPassword('');
     setTSpecialties(t.specialties.length > 0 ? t.specialties : ['Arabe']);
     setTLevels(t.levels);
     setTClassIds([...new Set(t.assignments.map((a) => a.classId))]);
     setTeacherModalOpen(true);
+  };
+
+  const handleToggleTeacherActive = async (t: TeacherDto) => {
+    try {
+      await apiRequest(`/api/admin/teachers/${t.id}`, {
+        method: 'PUT',
+        body: JSON.stringify({ isActive: !t.isActive }),
+      });
+      notify(t.isActive ? 'تم تعطيل حساب المربية / الأستاذ.' : 'تم تفعيل حساب المربية / الأستاذ.');
+      await reload();
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'تعذّر تحديث حالة الحساب.', 'error');
+    }
+  };
+
+  const handleResetTeacherPassword = async (t: TeacherDto) => {
+    if (!window.confirm(`إصدار كلمة مرور مؤقتة جديدة لحساب "${t.fullName}"؟`)) return;
+    try {
+      const res = await apiRequest<{
+        ok: boolean;
+        teacherId: string;
+        fullName: string;
+        username: string;
+        temporaryPassword: string;
+      }>(`/api/admin/teachers/${t.id}/reset-password`, {
+        method: 'POST',
+        body: JSON.stringify({}),
+      });
+      setCreatedTeacherCredModal({
+        teacherId: res.teacherId,
+        fullName: res.fullName,
+        username: res.username,
+        specialties: t.specialties,
+        classes: [...new Set(t.assignments.map((a) => a.classCode))],
+        temporaryPassword: res.temporaryPassword,
+      });
+      notify('تم توليد كلمة مرور مؤقتة جديدة بنجاح.');
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'تعذّر إعادة تعيين كلمة المرور.', 'error');
+    }
+  };
+
+  const handleDeleteTeacher = async (t: TeacherDto) => {
+    if (!window.confirm(`هل تريد حذف حساب "${t.fullName}"؟ (يُمنع الحذف تلقائياً إذا كانت له تقييمات محفوظة)`)) {
+      return;
+    }
+    try {
+      await apiRequest(`/api/admin/teachers/${t.id}`, { method: 'DELETE' });
+      notify('تم حذف حساب المربية / الأستاذ بنجاح.');
+      await reload();
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'تعذّر حذف الحساب.', 'error');
+    }
   };
 
   const handleSaveTeacher = async (e: React.FormEvent) => {
@@ -360,14 +413,15 @@ export function AdministrationPage() {
           method: 'PUT',
           body: JSON.stringify({
             fullName: tName,
-            email: tEmail,
-            username: tUsername || tEmail,
+            username: tUsername.trim() || tEmail.trim(),
+            email: tEmail.trim() || null,
             password: tPassword || undefined,
             specialties: tSpecialties,
             levels: tLevels,
+            classIds: tClassIds,
           }),
         });
-        notify('تم تحديث حساب المربية / الأستاذ.');
+        notify('تم تحديث حساب المربية / الأستاذ والأقسام المسندة.');
       } else {
         const primarySpecialty = tSpecialties[0] ?? 'Arabe';
         const assignments = tClassIds.map((classId) => ({
@@ -381,8 +435,8 @@ export function AdministrationPage() {
           method: 'POST',
           body: JSON.stringify({
             fullName: tName,
-            email: tEmail || undefined,
-            username: tUsername || tEmail || undefined,
+            email: tEmail.trim() || undefined,
+            username: tUsername.trim() || tEmail.trim() || undefined,
             password: tPassword || undefined,
             autoGenerate: true,
             specialties: tSpecialties,
@@ -960,10 +1014,17 @@ export function AdministrationPage() {
                     {data.teachers.map((t) => (
                       <tr key={t.id} className="hover:bg-ivory/50">
                         <td className="px-4 py-3 font-semibold text-emerald-deep">
-                          {t.fullName}
+                          <div className="flex items-center gap-2">
+                            <span>{t.fullName}</span>
+                            {!t.isActive && (
+                              <span className="rounded-full bg-red-50 px-2 py-0.5 text-[10px] font-bold text-red-700">
+                                معطّل
+                              </span>
+                            )}
+                          </div>
                         </td>
                         <td className="px-4 py-3 font-mono text-slate-600" dir="ltr">
-                          {t.email || t.username}
+                          {t.username || t.email}
                         </td>
                         <td className="px-4 py-3">
                           <div className="flex flex-wrap gap-1">
@@ -994,14 +1055,39 @@ export function AdministrationPage() {
                           )}
                         </td>
                         <td className="px-4 py-3">
-                          <Button
-                            size="sm"
-                            variant="outline"
-                            onClick={() => openEditTeacher(t)}
-                          >
-                            <Edit3 className="h-3.5 w-3.5" />
-                            تعديل
-                          </Button>
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              onClick={() => openEditTeacher(t)}
+                            >
+                              <Edit3 className="h-3.5 w-3.5" />
+                              تعديل
+                            </Button>
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              onClick={() => void handleResetTeacherPassword(t)}
+                              title="إعادة تعيين كلمة المرور"
+                            >
+                              <KeyRound className="h-3.5 w-3.5" />
+                            </Button>
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              onClick={() => void handleToggleTeacherActive(t)}
+                            >
+                              {t.isActive ? 'تعطيل' : 'تفعيل'}
+                            </Button>
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              onClick={() => void handleDeleteTeacher(t)}
+                              title="حذف الحساب"
+                            >
+                              <Trash2 className="h-3.5 w-3.5 text-red-600" />
+                            </Button>
+                          </div>
                         </td>
                       </tr>
                     ))}
@@ -1636,34 +1722,45 @@ export function AdministrationPage() {
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div>
               <label className="mb-1 block text-xs font-semibold text-emerald-deep">
-                اسم المستخدم أو البريد {editingTeacher ? '*' : '(اختياري — يُولّد تلقائياً)'}
+                اسم المستخدم للدخول {editingTeacher ? '*' : '(اختياري — يُولّد تلقائياً)'}
               </label>
               <input
                 type="text"
-                value={tEmail}
-                onChange={(e) => {
-                  setTEmail(e.target.value);
-                  setTUsername(e.target.value);
-                }}
+                value={tUsername}
+                onChange={(e) => setTUsername(e.target.value)}
                 dir="ltr"
                 placeholder="يولّد تلقائياً مثال: prof-4821"
-                className="h-10 w-full rounded-xl border border-sage-200 px-3 text-left text-sm"
+                className="h-10 w-full rounded-xl border border-sage-200 px-3 text-left font-mono text-sm"
                 required={Boolean(editingTeacher)}
               />
             </div>
             <div>
               <label className="mb-1 block text-xs font-semibold text-emerald-deep">
-                كلمة المرور {editingTeacher ? '(اتركها فارغة للإبقاء)' : '(اختياري — تُولّد تلقائياً)'}
+                البريد الإلكتروني (اختياري)
               </label>
               <input
-                type="password"
-                value={tPassword}
-                onChange={(e) => setTPassword(e.target.value)}
+                type="email"
+                value={tEmail}
+                onChange={(e) => setTEmail(e.target.value)}
                 dir="ltr"
-                placeholder="كلمة مرور عشوائية قوية تلقائياً"
+                placeholder="example@sanabel.ma"
                 className="h-10 w-full rounded-xl border border-sage-200 px-3 text-left text-sm"
               />
             </div>
+          </div>
+
+          <div>
+            <label className="mb-1 block text-xs font-semibold text-emerald-deep">
+              كلمة المرور {editingTeacher ? '(اتركها فارغة للإبقاء على الحالية)' : '(اختياري — تُولّد تلقائياً)'}
+            </label>
+            <input
+              type="password"
+              value={tPassword}
+              onChange={(e) => setTPassword(e.target.value)}
+              dir="ltr"
+              placeholder="كلمة مرور عشوائية قوية تلقائياً"
+              className="h-10 w-full rounded-xl border border-sage-200 px-3 text-left text-sm"
+            />
           </div>
 
           <div>
@@ -1719,44 +1816,42 @@ export function AdministrationPage() {
             </div>
           </div>
 
-          {!editingTeacher && (
-            <div>
-              <label className="mb-1.5 block text-xs font-semibold text-emerald-deep">
-                إسناد سريع للأقسام (للتخصص الأساسي: {tSpecialties[0] ?? '—'})
-              </label>
-              <div className="flex flex-wrap gap-2">
-                {data.classes
-                  .filter(
-                    (c) =>
-                      !(
-                        c.levelCode === 'PS' &&
-                        tSpecialties[0] === 'Coran' &&
-                        !tSpecialties.includes('Arabe')
+          <div>
+            <label className="mb-1.5 block text-xs font-semibold text-emerald-deep">
+              الأقسام المسندة (للتخصص الأساسي: {tSpecialties[0] ?? '—'})
+            </label>
+            <div className="flex flex-wrap gap-2">
+              {data.classes
+                .filter(
+                  (c) =>
+                    !(
+                      c.levelCode === 'PS' &&
+                      tSpecialties[0] === 'Coran' &&
+                      !tSpecialties.includes('Arabe')
+                    )
+                )
+                .map((c) => (
+                  <button
+                    key={c.id}
+                    type="button"
+                    onClick={() =>
+                      setTClassIds((prev) =>
+                        prev.includes(c.id)
+                          ? prev.filter((x) => x !== c.id)
+                          : [...prev, c.id]
                       )
-                  )
-                  .map((c) => (
-                    <button
-                      key={c.id}
-                      type="button"
-                      onClick={() =>
-                        setTClassIds((prev) =>
-                          prev.includes(c.id)
-                            ? prev.filter((x) => x !== c.id)
-                            : [...prev, c.id]
-                        )
-                      }
-                      className={`cursor-pointer rounded-lg border px-2.5 py-1.5 font-mono text-xs font-bold ${
-                        tClassIds.includes(c.id)
-                          ? 'border-emerald-brand bg-emerald-brand text-white'
-                          : 'border-sage-200 bg-white text-slate-600'
-                      }`}
-                    >
-                      {c.code}
-                    </button>
-                  ))}
-              </div>
+                    }
+                    className={`cursor-pointer rounded-lg border px-2.5 py-1.5 font-mono text-xs font-bold ${
+                      tClassIds.includes(c.id)
+                        ? 'border-emerald-brand bg-emerald-brand text-white'
+                        : 'border-sage-200 bg-white text-slate-600'
+                    }`}
+                  >
+                    {c.code}
+                  </button>
+                ))}
             </div>
-          )}
+          </div>
 
           <div className="flex justify-end gap-2 border-t border-sage-100 pt-3">
             <Button

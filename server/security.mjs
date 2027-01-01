@@ -93,13 +93,21 @@ export async function generateTeacherUsername(dbOrRaw) {
 // إعدادات الأمان والإنتاج (المرحلة الرابعة)
 // =============================================================================
 
+export function normalizeLoginIdentifier(raw) {
+  return String(raw || '')
+    .replace(/[\u200B-\u200F\uFEFF]/g, '')
+    .trim()
+    .toLowerCase();
+}
+
 /**
- * تحديد ما إذا كان الطلب يعمل عبر HTTPS (مباشرة أو خلف Proxy مثل Render).
- * يحافظ تلقائياً على التوافق مع بيئة التطوير المحلية HTTP.
+ * تحديد ما إذا كان الطلب يعمل عبر HTTPS (مباشرة أو خلف Proxy مثل Render/SKYHOST).
+ * يدعم COOKIE_SECURE=auto|true|false ويحافظ على التوافق مع التطوير المحلي HTTP.
  */
 export function isHttpsRequest(req) {
-  if (process.env.COOKIE_SECURE === 'false') return false;
-  if (process.env.COOKIE_SECURE === 'true') return true;
+  const mode = String(process.env.COOKIE_SECURE || 'auto').trim().toLowerCase();
+  if (mode === 'false') return false;
+  if (mode === 'true') return true;
   if (req?.socket?.encrypted) return true;
   const fwdProto = String(req?.headers?.['x-forwarded-proto'] || '')
     .split(',')[0]
@@ -145,7 +153,7 @@ export function getClientIp(req) {
 export function createLoginRateLimiter({
   windowMs = Number(process.env.LOGIN_RATE_LIMIT_WINDOW_MS || 15 * 60 * 1000),
   maxAttempts = Number(process.env.LOGIN_RATE_LIMIT_MAX || 5),
-  maxIpAttempts = Number(process.env.LOGIN_RATE_LIMIT_IP_MAX || 25),
+  maxIpAttempts = Number(process.env.LOGIN_RATE_LIMIT_IP_MAX || 60),
 } = {}) {
   const pairBuckets = new Map();
   const ipBuckets = new Map();

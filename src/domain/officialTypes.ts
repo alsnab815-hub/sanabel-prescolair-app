@@ -113,6 +113,7 @@ export interface InstitutionSettingsDto {
   nameEn: string;
   address: string;
   logoDataUrl: string | null;
+  logoUrl?: string | null;
   updatedAt?: string;
 }
 

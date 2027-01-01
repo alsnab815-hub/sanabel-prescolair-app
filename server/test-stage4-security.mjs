@@ -221,10 +221,57 @@ async function main() {
     assert.ok(!safe.includes('scrypt$aa$bb'), 'scrypt hash must be redacted');
     assert.ok(!safe.includes('sb_secret_xyz123'), 'sb_secret must be redacted');
     assert.ok(!safe.includes('tok999'), 'Bearer token must be redacted');
-    console.log('✓ [8/8] حجب الأسرار وكلمات المرور من سجلات الأخطاء يعمل بدقة');
+    console.log('✓ [8/10] حجب الأسرار وكلمات المرور من سجلات الأخطاء يعمل بدقة');
+
+    // 9. اختبار نقطة الشعار الثنائية السريعة (/api/institution/logo) مع ETag و304 + مؤشر driver في /api/health
+    assert.equal(httpHealth.json.driver, 'sqlite');
+    const emptyLogo = await reqRaw(baseUrl, 'GET', '/api/institution/logo');
+    assert.equal(emptyLogo.status, 204, 'Empty logo must return 204 No Content');
+
+    const tinyPng = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
+    const upInst = await reqRaw(baseUrl, 'PUT', '/api/admin/institution', {
+      headers: { Authorization: `Bearer ${adminToken}` },
+      body: { logoDataUrl: tinyPng },
+    });
+    assert.equal(upInst.status, 200);
+    assert.ok(upInst.json.institution.logoUrl.startsWith('/api/institution/logo?v='));
+
+    const binLogo = await reqRaw(baseUrl, 'GET', '/api/institution/logo');
+    assert.equal(binLogo.status, 200);
+    assert.equal(binLogo.headers.get('content-type'), 'image/png');
+    const etag = binLogo.headers.get('etag');
+    assert.ok(etag, 'Logo response must include ETag');
+    const cachedLogo = await reqRaw(baseUrl, 'GET', '/api/institution/logo', {
+      headers: { 'If-None-Match': etag },
+    });
+    assert.equal(cachedLogo.status, 304, 'Logo ETag must return 304 Not Modified');
+    console.log('✓ [9/10] نقطة الشعار السريعة (/api/institution/logo + ETag/304) ومؤشر /api/health يعملان بدقة');
+
+    // 10. اختبار إدارة الأساتذة الكاملة: منع تكرار username (400 بدل 500)، تعطيل الجلسة، والحذف الآمن
+    const dupUpdate = await reqRaw(baseUrl, 'PUT', `/api/admin/teachers/${createTeacher.json.id}`, {
+      headers: { Authorization: `Bearer ${adminToken}` },
+      body: { username: 'admin' },
+    });
+    assert.equal(dupUpdate.status, 400, 'Duplicate teacher username must return 400, not 500');
+
+    const deactivate = await reqRaw(baseUrl, 'PUT', `/api/admin/teachers/${createTeacher.json.id}`, {
+      headers: { Authorization: `Bearer ${adminToken}` },
+      body: { isActive: false },
+    });
+    assert.equal(deactivate.status, 200);
+    const revokedMe = await reqRaw(baseUrl, 'GET', '/api/auth/me', {
+      headers: { Authorization: `Bearer ${teacherLogin.json.token}` },
+    });
+    assert.equal(revokedMe.status, 401, 'Deactivating a teacher must immediately revoke active sessions');
+
+    const delTeacher = await reqRaw(baseUrl, 'DELETE', `/api/admin/teachers/${createTeacher.json.id}`, {
+      headers: { Authorization: `Bearer ${adminToken}` },
+    });
+    assert.equal(delTeacher.status, 200, 'Deleting an unused teacher must succeed cleanly');
+    console.log('✓ [10/10] إدارة الأساتذة (منع التكرار 400، التعطيل مع إلغاء الجلسة، والحذف الآمن) تعمل بدقة');
 
     console.log('\n=================================================');
-    console.log('ALL STAGE 4 SECURITY TESTS PASSED (8/8)');
+    console.log('ALL STAGE 4 & PRODUCTION FIX TESTS PASSED (10/10)');
     console.log('=================================================');
   } finally {
     server.close();

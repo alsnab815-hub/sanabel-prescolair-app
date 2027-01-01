@@ -155,10 +155,21 @@ async function main() {
     }
     console.log('✓ [5/6] التقارير الفردية والمقارنة عبر الفترتين تعملان على PostgreSQL');
 
-    // 6. التأكد من عدم قبول طلبات غير مصادق عليها
+    // 6. التأكد من عدم قبول طلبات غير مصادق عليها + فحص /api/health و/api/institution/logo على PostgreSQL
     const unauth = await reqJson(baseUrl, 'GET', '/api/admin/bootstrap');
     assert.equal(unauth.status, 401);
-    console.log('✓ [6/6] حماية المصادقة ورفض الطلبات غير المصرح بها تعمل على PostgreSQL');
+
+    const health = await reqJson(baseUrl, 'GET', '/api/health');
+    assert.equal(health.status, 200);
+    assert.equal(health.data.driver, 'postgres', '/api/health must confirm postgres driver');
+
+    const logoRes = await fetch(`${baseUrl}/api/institution/logo`);
+    assert.ok(logoRes.status === 200 || logoRes.status === 204, 'Logo endpoint must succeed on PostgreSQL');
+    if (logoRes.status === 200) {
+      assert.ok(String(logoRes.headers.get('content-type') || '').startsWith('image/'));
+      assert.ok(logoRes.headers.get('etag'));
+    }
+    console.log('✓ [6/6] حماية المصادقة، /api/health (postgres)، و/api/institution/logo تعمل على PostgreSQL');
 
     console.log('\n=================================================');
     console.log('ALL POSTGRESQL LIVE VERIFICATION TESTS PASSED (6/6)');

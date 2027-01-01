@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react';
 import { useAuth } from '../../application/AuthContext';
 import type { InstitutionSettingsDto } from '../../domain/officialTypes';
 
@@ -6,6 +7,7 @@ export function SanabelLogo({
   showText = false,
   compact = false,
   inverted = false,
+  forReport = false,
   institutionOverride,
 }: {
   size?: number;
@@ -17,6 +19,14 @@ export function SanabelLogo({
 }) {
   const auth = useAuth();
   const inst = institutionOverride || auth.institution;
+  const logoSrc = forReport
+    ? inst.logoDataUrl || inst.logoUrl || null
+    : inst.logoUrl || inst.logoDataUrl || null;
+  const [imgFailed, setImgFailed] = useState(false);
+
+  useEffect(() => {
+    setImgFailed(false);
+  }, [logoSrc]);
 
   return (
     <div className="inline-flex items-center gap-3 select-none">
@@ -28,10 +38,11 @@ export function SanabelLogo({
         }`}
         style={{ width: size, height: size }}
       >
-        {inst.logoDataUrl ? (
+        {logoSrc && !imgFailed ? (
           <img
-            src={inst.logoDataUrl}
+            src={logoSrc}
             alt={inst.nameAr}
+            onError={() => setImgFailed(true)}
             className="h-full w-full object-contain p-0.5"
           />
         ) : (
