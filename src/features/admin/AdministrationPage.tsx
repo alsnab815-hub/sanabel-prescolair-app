@@ -61,6 +61,7 @@ import {
   printCredentialsBatch,
   printOfficialChildReport,
   printTeacherCredentialsBatch,
+  printTeachersCredentialsTablePdf,
   printTeachersListPdf,
 } from '../reports/officialPdfBuilder';
 import { SyncStatusBadge } from '../../components/ui/SyncStatusBadge';
@@ -752,11 +753,11 @@ export function AdministrationPage() {
         ...c,
         temporaryPassword: c.temporaryPassword || teacherSessionPasswords[c.teacherId] || null,
       }));
-      const opened = printTeacherCredentialsBatch(res.institution, enriched);
+      const opened = printTeachersCredentialsTablePdf(res.institution, enriched);
       if (!opened) {
-        notify('يرجى السماح بالنوافذ المنبثقة لفتح وثيقة الطباعة A4.', 'warning');
+        notify('يرجى السماح بالنوافذ المنبثقة لفتح ملف PDF المنسّق.', 'warning');
       } else {
-        notify(`تم تجهيز وثيقة بيانات الدخول لـ ${enriched.length} مربية/أستاذ للطباعة على ورق A4 (دون تغيير أي كلمة مرور).`);
+        notify(`تم تجهيز ملف PDF المنسّق لبيانات دخول ${enriched.length} مربية/أستاذ (اختر "حفظ بتنسيق PDF" أو الطباعة على ورق A4).`);
       }
     } catch (err) {
       notify(err instanceof Error ? err.message : 'تعذّر تجهيز وثيقة طباعة بيانات الدخول.', 'error');
@@ -1492,12 +1493,12 @@ export function AdministrationPage() {
                 تنزيل بيانات الدخول (CSV)
               </Button>
               <Button
-                variant="outline"
+                variant="primary"
                 disabled={busyActionId === 'print_all_teachers' || filteredTeachers.length === 0}
                 onClick={() => void handlePrintAllTeachersCredentials(filteredTeachers)}
               >
-                <KeyRound className="h-4 w-4 text-emerald-brand" />
-                طباعة جميع بيانات الدخول (A4)
+                <Printer className="h-4 w-4" />
+                تنزيل بيانات المربيات PDF
               </Button>
               <Button
                 variant="outline"

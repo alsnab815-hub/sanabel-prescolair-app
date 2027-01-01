@@ -870,6 +870,95 @@ export function printTeachersListPdf(
 }
 
 /**
+ * تنزيل وطباعة جدول بيانات دخول المربيات والأساتذة (الاسم + اسم المستخدم + كلمة المرور + التخصص + الأقسام)
+ * في ملف PDF A4 منسّق ومرتّب + بطاقات تسليم فردية في الصفحة التالية.
+ */
+export function printTeachersCredentialsTablePdf(
+  inst: InstitutionSettingsDto,
+  credentials: TeacherGeneratedCredentialDto[]
+): boolean {
+  const rowsHtml = credentials
+    .map((c, idx) => {
+      const classesText = c.classes.length > 0 ? c.classes.join(' • ') : '—';
+      const pinHtml = c.temporaryPassword
+        ? `<span style="display:inline-block;background:#FDF2F4;border:1px solid #F5B8C6;color:#7A1C32;font-family:monospace;font-size:10.5pt;font-weight:800;letter-spacing:1.5px;padding:2px 8px;border-radius:6px;" dir="ltr">${esc(c.temporaryPassword)}</span>`
+        : `<span style="font-size:8pt;color:#64748b;">مشفّرة</span>`;
+      return `<tr>
+        <td style="text-align:center;font-weight:700;color:#475569;">${idx + 1}</td>
+        <td><strong style="color:#5C1224;">${esc(c.fullName)}</strong></td>
+        <td><span class="mono" style="font-weight:700;color:#0F172A;">${esc(c.username)}</span></td>
+        <td style="text-align:center;">${pinHtml}</td>
+        <td><span style="display:inline-block;background:#E0F2FE;color:#075985;font-weight:700;font-size:8pt;padding:2px 7px;border-radius:5px;">${esc(c.specialties.join(' / '))}</span></td>
+        <td dir="ltr" style="font-family:monospace;font-size:8.3pt;font-weight:600;color:#334155;">${esc(classesText)}</td>
+      </tr>`;
+    })
+    .join('');
+
+  const cardsHtml = credentials
+    .map(
+      (c) => `<div style="border:1.2px dashed #7A1C32;border-radius:10px;padding:10px 12px;background:#fff;break-inside:avoid;">
+        <div style="display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid #E2E8F0;padding-bottom:5px;margin-bottom:6px;">
+          <strong style="font-size:9.2pt;color:#5C1224;">${esc(c.fullName)}</strong>
+          <span style="background:#E0F2FE;color:#075985;font-size:7.6pt;font-weight:700;padding:1px 6px;border-radius:4px;">${esc(c.specialties.join(' / '))}</span>
+        </div>
+        <div style="font-size:8.4pt;color:#475569;margin-bottom:5px;">
+          <strong>الأقسام:</strong> <span dir="ltr" style="font-family:monospace;">${esc(c.classes.join(', ') || '—')}</span>
+        </div>
+        <div style="background:#F8FAFC;border:1px solid #CBD5E1;border-radius:7px;padding:6px 8px;font-size:8.6pt;">
+          <div style="display:flex;justify-content:space-between;gap:8px;">
+            <span style="color:#475569;">اسم المستخدم:</span>
+            <strong dir="ltr" style="font-family:monospace;color:#0F172A;">${esc(c.username)}</strong>
+          </div>
+          <div style="display:flex;justify-content:space-between;gap:8px;margin-top:4px;padding-top:4px;border-top:1px dashed #CBD5E1;">
+            <span style="color:#475569;">كلمة المرور:</span>
+            <strong dir="ltr" style="font-family:monospace;font-size:10pt;color:#7A1C32;letter-spacing:1.5px;">${esc(c.temporaryPassword || 'مشفّرة')}</strong>
+          </div>
+        </div>
+      </div>`
+    )
+    .join('');
+
+  const bodyHtml = `
+    <div style="margin-bottom:10px;padding:8px 12px;border-radius:8px;background:#FDF2F4;border:1px solid #F5B8C6;font-size:8.6pt;color:#5C1224;">
+      <strong>وثيقة إدارية سرية:</strong> تتضمن أسماء المستخدمين وكلمات المرور الدائمة الخاصة بالمربيات والأساتذة (حفظ كملف PDF أو طباعة على ورق A4).
+    </div>
+    <table>
+      <thead>
+        <tr>
+          <th style="width:32px;text-align:center;">#</th>
+          <th>الاسم الكامل</th>
+          <th>اسم المستخدم (Identifiant)</th>
+          <th style="width:110px;text-align:center;">كلمة المرور</th>
+          <th>التخصصات</th>
+          <th>الأقسام المسندة</th>
+        </tr>
+      </thead>
+      <tbody>${rowsHtml || '<tr><td colspan="6" style="text-align:center;">لا توجد حسابات مربيات أو أساتذة.</td></tr>'}</tbody>
+    </table>
+    ${
+      credentials.length > 0
+        ? `<div style="page-break-before:always;margin-top:12px;">
+            <h3 style="margin:0 0 10px;font-size:11pt;color:#5C1224;border-bottom:1.5px solid #7A1C32;padding-bottom:4px;">
+              بطاقات تسليم فردية للمربيات والأساتذة (قابلة للقص والتسليم)
+            </h3>
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
+              ${cardsHtml}
+            </div>
+          </div>`
+        : ''
+    }`;
+
+  return openPrintHtml(
+    buildInstitutionalA4Document(inst, {
+      docTitleAr: `بيانات دخول المربيات والأساتذة (${credentials.length})`,
+      docTitleFr: 'Identifiants des éducatrices et enseignants',
+      subtitle: `وثيقة رسمية منسّقة • إجمالي الحسابات: ${credentials.length}`,
+      bodyHtml,
+    })
+  );
+}
+
+/**
  * طباعة وتصدير تقرير القسم والاستمارات المصادق عليها (PDF A4).
  */
 export function printClassSummaryReportPdf(
