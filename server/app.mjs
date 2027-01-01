@@ -3801,6 +3801,16 @@ export function createSanabelRequestHandler(dbOrRaw, options = {}) {
         );
         if (!existing) throw new HttpError(404, 'الاستمارة غير موجودة.');
         if (user.role === 'teacher') {
+          if (
+            ['submitted', 'under_review', 'validated', 'sent_to_parent', 'viewed_by_parent'].includes(
+              existing.validation_status
+            )
+          ) {
+            throw new HttpError(
+              403,
+              'لا يمكن للمربية حذف الاستمارة بعد حفظها وإرسالها نهائياً — تبقى صلاحية الحذف لدى الإدارة فقط.'
+            );
+          }
           if (!isTeacherAuthorizedForSpecialty(user, existing.specialty, existing.level_code)) {
             throw new HttpError(403, 'غير مصرح لك بالمصادقة على هذا التخصص.');
           }
@@ -3861,6 +3871,16 @@ export function createSanabelRequestHandler(dbOrRaw, options = {}) {
         );
         if (!existing) throw new HttpError(404, 'الاستمارة غير موجودة.');
         if (user.role === 'teacher') {
+          if (
+            ['submitted', 'under_review', 'validated', 'sent_to_parent', 'viewed_by_parent'].includes(
+              existing.validation_status
+            )
+          ) {
+            throw new HttpError(
+              403,
+              'لا يمكن للمربية حذف الاستمارة بعد حفظها وإرسالها نهائياً — تبقى صلاحية الحذف لدى الإدارة فقط.'
+            );
+          }
           if (!isTeacherAuthorizedForSpecialty(user, existing.specialty, existing.level_code)) {
             throw new HttpError(403, 'غير مصرح لك بالمصادقة على هذا التخصص.');
           }
@@ -3938,6 +3958,16 @@ export function createSanabelRequestHandler(dbOrRaw, options = {}) {
         );
         if (!existing) throw new HttpError(404, 'الاستمارة غير موجودة.');
         if (user.role === 'teacher') {
+          if (
+            ['submitted', 'under_review', 'validated', 'sent_to_parent', 'viewed_by_parent'].includes(
+              existing.validation_status
+            )
+          ) {
+            throw new HttpError(
+              403,
+              'لا يمكن للمربية حذف الاستمارة بعد حفظها وإرسالها نهائياً — تبقى صلاحية الحذف لدى الإدارة فقط.'
+            );
+          }
           if (!isTeacherAuthorizedForSpecialty(user, existing.specialty, existing.level_code)) {
             throw new HttpError(403, 'غير مصرح لك بحذف استمارة خارج تخصصك.');
           }
@@ -4090,11 +4120,13 @@ export function createSanabelRequestHandler(dbOrRaw, options = {}) {
             }
             if (
               user.role === 'teacher' &&
-              ['validated', 'sent_to_parent', 'viewed_by_parent'].includes(existing.validation_status)
+              ['submitted', 'under_review', 'validated', 'sent_to_parent', 'viewed_by_parent'].includes(
+                existing.validation_status
+              )
             ) {
               throw new HttpError(
                 403,
-                'هذه الاستمارة مصادق عليها أو مرسلة من طرف الإدارة ولا يمكن تعديلها إلا بعد إعادة فتحها من طرف الإدارة.'
+                'تم إرسال هذه الاستمارة ولا يمكن تعديلها إلا بعد إعادة فتحها من طرف الإدارة.'
               );
             }
             const currentVersion = Number(existing.version || 1);

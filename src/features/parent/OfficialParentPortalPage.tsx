@@ -31,6 +31,7 @@ import {
   pickSkillTitle,
 } from '../../domain/specialtyLocale';
 import { printOfficialChildReport } from '../reports/officialPdfBuilder';
+import { ChildrenDuasSection } from '../duas/ChildrenDuasSection';
 import { Button } from '../../components/ui/Primitives';
 
 const WELCOME_QUOTES = [
@@ -739,6 +740,11 @@ export function OfficialParentPortalPage() {
           </div>
         </section>
       )}
+
+      {/* قسم أدعية الأطفال اليومية والقرآنية */}
+      <div className="no-print mt-6">
+        <ChildrenDuasSection compact />
+      </div>
 
       {/* تفاعل ولي الأمر الاختياري حول الاستمارة */}
       <section className="no-print mt-6 rounded-2xl border border-sage-200 bg-white p-5 shadow-xs">

@@ -2,6 +2,7 @@ import {
   Activity,
   AlertTriangle,
   BarChart3,
+  BookHeart,
   BookOpen,
   Calendar,
   CheckCircle2,
@@ -11,6 +12,7 @@ import {
   Layers,
   Printer,
   School,
+  Send,
   Settings,
   UserCheck,
   Users,
@@ -26,6 +28,7 @@ export type HubSectionId =
   | 'credentials'
   | 'curriculum'
   | 'results'
+  | 'duas'
   | 'activity'
   | 'settings';
 
@@ -58,51 +61,84 @@ export function AdminHubHome({
 
   // إحصاءات حقيقية فورية من قاعدة البيانات
   const completedForms = data.collaborativeReports.filter(
-    (r) => r.status === 'complete'
+    (r) => r.status === 'complete' || (r.completionPercent ?? 0) === 100
   ).length;
-  const inProgressForms = data.collaborativeReports.filter(
-    (r) => r.status !== 'complete'
+  const totalCollaborativeForms = data.collaborativeReports.length;
+  const inProgressForms = totalCollaborativeForms - completedForms;
+  const validatedOrSentAssessments = data.assessments.filter(
+    (a) =>
+      a.validationStatus === 'validated' ||
+      a.validationStatus === 'sent_to_parent' ||
+      a.validationStatus === 'viewed_by_parent'
   ).length;
+  const sentAssessments = data.assessments.filter(
+    (a) =>
+      a.validationStatus === 'sent_to_parent' ||
+      a.validationStatus === 'viewed_by_parent'
+  ).length;
+  const completionRatePercent =
+    totalCollaborativeForms > 0
+      ? Math.round(
+          data.collaborativeReports.reduce(
+            (acc, r) => acc + (r.completionPercent ?? (r.status === 'complete' ? 100 : 0)),
+            0
+          ) / totalCollaborativeForms
+        )
+      : 0;
+
+  const levelBreakdown = data.levels.map((lvl) => {
+    const lvlClasses = data.classes.filter((c) => c.levelId === lvl.id);
+    const count = data.children.filter((ch) => ch.levelId === lvl.id).length;
+    return {
+      code: lvl.code,
+      nameFr: lvl.nameFr,
+      count,
+      classes: lvlClasses.map((c) => ({
+        code: c.code,
+        count: data.children.filter((ch) => ch.classId === c.id).length,
+      })),
+    };
+  });
 
   const kpis = [
     {
       label: 'العدد الإجمالي للأطفال',
-      value: data.children.length,
+      value: String(data.children.length),
       icon: Users,
       accent: 'text-[#0284C7] bg-[#E0F2FE]',
       target: 'children' as HubSectionId,
     },
     {
       label: 'المربيات والأساتذة',
-      value: data.teachers.length,
+      value: String(data.teachers.length),
       icon: GraduationCap,
       accent: 'text-[#4338CA] bg-[#E0E7FF]',
       target: 'teachers' as HubSectionId,
     },
     {
-      label: 'الأقسام والفصول',
-      value: data.classes.length,
-      icon: School,
-      accent: 'text-[#0F766E] bg-[#CCFBF1]',
-      target: 'classes' as HubSectionId,
-    },
-    {
-      label: 'الاستمارات المكتملة',
-      value: completedForms,
+      label: 'استمارات مكتملة / غير مكتملة',
+      value: `${completedForms} / ${inProgressForms}`,
       icon: CheckCircle2,
       accent: 'text-[#15803D] bg-[#DCFCE7]',
       target: 'results' as HubSectionId,
     },
     {
-      label: 'الاستمارات قيد الإنجاز',
-      value: inProgressForms,
+      label: 'مصادق عليها / مرسلة للأسر',
+      value: `${validatedOrSentAssessments} / ${sentAssessments}`,
+      icon: Send,
+      accent: 'text-[#7A1C32] bg-[#FDF2F4]',
+      target: 'results' as HubSectionId,
+    },
+    {
+      label: 'نسبة إنجاز التقييمات',
+      value: `${completionRatePercent}%`,
       icon: Clock,
       accent: 'text-[#C2410C] bg-[#FFEDD5]',
       target: 'results' as HubSectionId,
     },
     {
       label: 'يحتاجون إلى متابعة',
-      value: followUpCount,
+      value: String(followUpCount),
       icon: AlertTriangle,
       accent:
         followUpCount > 0
@@ -232,6 +268,17 @@ export function AdminHubHome({
       borderHover: 'hover:border-[#0369A1]/40',
     },
     {
+      id: 'duas',
+      target: 'duas',
+      titleAr: 'أدعية الأطفال',
+      subtitle: 'الأدعية اليومية والقرآنية القصيرة والمبسّطة للتعليم الأولي',
+      count: 11,
+      icon: BookHeart,
+      iconBg: 'bg-[#FDF2F4]',
+      iconColor: 'text-[#7A1C32]',
+      borderHover: 'hover:border-[#7A1C32]/40',
+    },
+    {
       id: 'settings',
       target: 'settings',
       titleAr: 'إعدادات المؤسسة',
@@ -287,7 +334,7 @@ export function AdminHubHome({
       </section>
 
       {/* بطاقات الإحصائيات السريعة الحقيقية من قاعدة البيانات */}
-      <section aria-label="إحصائيات سريعة">
+      <section aria-label="إحصائيات سريعة" className="space-y-3">
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
           {kpis.map((kpi) => {
             const Icon = kpi.icon;
@@ -296,22 +343,58 @@ export function AdminHubHome({
                 key={kpi.label}
                 type="button"
                 onClick={() => onSelect(kpi.target)}
-                className="group flex cursor-pointer flex-col items-start rounded-2xl border border-sage-200/90 bg-white p-3.5 text-right shadow-xs transition duration-200 hover:-translate-y-0.5 hover:border-emerald-brand/35 hover:shadow-md"
+                className="group flex cursor-pointer flex-col items-start rounded-2xl border border-sage-200/90 bg-white p-4 text-right shadow-xs transition duration-200 hover:-translate-y-0.5 hover:border-emerald-brand/35 hover:shadow-md"
               >
                 <div
-                  className={`flex h-9 w-9 items-center justify-center rounded-xl ${kpi.accent}`}
+                  className={`flex h-11 w-11 items-center justify-center rounded-xl ${kpi.accent}`}
                 >
-                  <Icon className="h-4 w-4" />
+                  <Icon className="h-5 w-5" />
                 </div>
-                <div className="mt-2.5 text-2xl font-extrabold text-emerald-deep tabular-nums">
+                <div className="mt-3 text-xl font-extrabold text-emerald-deep tabular-nums sm:text-2xl">
                   {kpi.value}
                 </div>
-                <div className="mt-0.5 text-[11px] font-semibold text-slate-600">
+                <div className="mt-1 text-[11px] font-semibold leading-snug text-slate-600">
                   {kpi.label}
                 </div>
               </button>
             );
           })}
+        </div>
+
+        {/* توزيع الأطفال حسب المستوى والقسم (بيانات حقيقية من قاعدة البيانات) */}
+        <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
+          {levelBreakdown.map((lvl) => (
+            <button
+              key={lvl.code}
+              type="button"
+              onClick={() => onSelect('children')}
+              className="flex cursor-pointer flex-col justify-between rounded-2xl border border-sage-200/90 bg-white p-4 text-right shadow-xs transition hover:border-[#0284C7]/40 hover:shadow-sm"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <span className="rounded-lg bg-[#FDF2F4] px-2 py-0.5 font-mono text-xs font-extrabold text-[#7A1C32]">
+                    {lvl.code}
+                  </span>
+                  <span className="mr-2 text-xs font-bold text-slate-700" dir="ltr">
+                    {lvl.nameFr}
+                  </span>
+                </div>
+                <span className="text-base font-extrabold text-emerald-deep tabular-nums">
+                  {lvl.count} طفل
+                </span>
+              </div>
+              <div className="mt-2.5 flex flex-wrap gap-1.5">
+                {lvl.classes.map((cls) => (
+                  <span
+                    key={cls.code}
+                    className="rounded-lg border border-sky-200/80 bg-[#F0F9FF] px-2.5 py-1 text-[11px] font-bold text-[#075985]"
+                  >
+                    <span dir="ltr" className="font-mono">{cls.code}</span>: {cls.count}
+                  </span>
+                ))}
+              </div>
+            </button>
+          ))}
         </div>
       </section>
 

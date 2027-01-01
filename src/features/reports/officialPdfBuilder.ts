@@ -961,6 +961,138 @@ export function printTeachersCredentialsTablePdf(
 }
 
 /**
+ * إنشاء وتنزيل ملف PDF حقيقي مباشرة على الهاتف والحاسوب (دون فتح نوافذ منبثقة أو خطوات إضافية)
+ * لبيانات دخول المربيات والأساتذة بصيغة A4 ودعم كامل للغة العربية RTL والفرنسية LTR.
+ */
+export async function downloadTeachersCredentialsPdfDirect(
+  inst: InstitutionSettingsDto,
+  credentials: TeacherGeneratedCredentialDto[],
+  filename = 'بيانات_دخول_المربيات_والأساتذة.pdf'
+): Promise<boolean> {
+  const [{ jsPDF }, html2canvasMod] = await Promise.all([
+    import('jspdf'),
+    import('html2canvas'),
+  ]);
+  const html2canvas = html2canvasMod.default;
+
+  const container = document.createElement('div');
+  container.setAttribute('dir', 'rtl');
+  container.style.position = 'fixed';
+  container.style.left = '-10000px';
+  container.style.top = '0';
+  container.style.width = '794px';
+  container.style.background = '#ffffff';
+  container.style.color = '#0f172a';
+  container.style.padding = '32px 34px';
+  container.style.fontFamily = "'Cairo', 'Tajawal', 'Segoe UI', Tahoma, Arial, sans-serif";
+  container.style.boxSizing = 'border-box';
+
+  const dateStr = new Date().toLocaleDateString('ar-MA', {
+    year: 'numeric',
+    month: 'long',
+    day: 'numeric',
+  });
+
+  const rowsHtml = credentials
+    .map((c, idx) => {
+      const classesText = c.classes.length > 0 ? c.classes.join(' • ') : '—';
+      const pinCell = c.temporaryPassword
+        ? `<span style="display:inline-block;background:#FDF2F4;border:1px solid #F5B8C6;color:#7A1C32;font-family:Consolas,monospace;font-size:14px;font-weight:800;letter-spacing:2px;padding:3px 10px;border-radius:6px;" dir="ltr">${esc(c.temporaryPassword)}</span>`
+        : `<span style="font-size:11px;color:#64748b;">مشفّرة — أعد التعيين</span>`;
+      const rowBg = idx % 2 === 0 ? '#ffffff' : '#F8FAFC';
+      return `<tr style="background:${rowBg};">
+        <td style="padding:10px 8px;border:1px solid #CBD5E1;text-align:center;font-weight:700;color:#475569;font-size:12px;">${idx + 1}</td>
+        <td style="padding:10px 10px;border:1px solid #CBD5E1;font-weight:800;color:#5C1224;font-size:12.5px;">${esc(c.fullName)}</td>
+        <td style="padding:10px 10px;border:1px solid #CBD5E1;font-family:Consolas,monospace;font-weight:700;color:#0F172A;font-size:12px;" dir="ltr">${esc(c.username)}</td>
+        <td style="padding:10px 8px;border:1px solid #CBD5E1;text-align:center;">${pinCell}</td>
+        <td style="padding:10px 8px;border:1px solid #CBD5E1;font-size:11.5px;color:#075985;font-weight:700;">${esc(c.specialties.join(' / '))}</td>
+        <td style="padding:10px 8px;border:1px solid #CBD5E1;font-family:Consolas,monospace;font-size:11px;color:#334155;" dir="ltr">${esc(classesText)}</td>
+      </tr>`;
+    })
+    .join('');
+
+  container.innerHTML = `
+    <div style="border-bottom:3px solid #7A1C32;padding-bottom:14px;margin-bottom:16px;display:flex;align-items:center;justify-content:space-between;gap:14px;">
+      <div style="display:flex;align-items:center;gap:12px;">
+        ${renderLogoHtml(inst, 56)}
+        <div>
+          <div style="font-size:17px;font-weight:800;color:#5C1224;line-height:1.3;">${esc(inst.nameAr)}</div>
+          <div style="font-size:11.5px;font-weight:600;color:#0369A1;margin-top:2px;" dir="ltr">${esc(inst.nameFr)}</div>
+          ${inst.address ? `<div style="font-size:10.5px;color:#64748B;margin-top:2px;">${esc(inst.address)}</div>` : ''}
+        </div>
+      </div>
+      <div style="text-align:left;font-size:11px;color:#475569;">
+        <div style="font-weight:800;color:#7A1C32;font-size:12px;">وثيقة رسمية — A4</div>
+        <div style="margin-top:2px;">${esc(dateStr)}</div>
+        <div style="margin-top:2px;font-weight:700;">العدد: ${credentials.length}</div>
+      </div>
+    </div>
+
+    <div style="background:#F0F9FF;border:1px solid #BAE6FD;border-right:4px solid #7A1C32;border-radius:10px;padding:10px 14px;margin-bottom:16px;">
+      <div style="font-size:15px;font-weight:800;color:#5C1224;">بيانات دخول المربيات والأساتذة</div>
+      <div style="font-size:11px;color:#0369A1;margin-top:2px;" dir="ltr">Identifiants de connexion — Éducatrices et Enseignants</div>
+    </div>
+
+    <table style="width:100%;border-collapse:collapse;table-layout:auto;">
+      <thead>
+        <tr style="background:#7A1C32;color:#ffffff;">
+          <th style="padding:10px 6px;border:1px solid #7A1C32;width:36px;text-align:center;font-size:12px;">#</th>
+          <th style="padding:10px 10px;border:1px solid #7A1C32;text-align:right;font-size:12px;">الاسم الكامل</th>
+          <th style="padding:10px 10px;border:1px solid #7A1C32;text-align:right;font-size:12px;">اسم المستخدم</th>
+          <th style="padding:10px 8px;border:1px solid #7A1C32;width:110px;text-align:center;font-size:12px;">كلمة المرور</th>
+          <th style="padding:10px 8px;border:1px solid #7A1C32;text-align:right;font-size:12px;">التخصص</th>
+          <th style="padding:10px 8px;border:1px solid #7A1C32;text-align:right;font-size:12px;">الأقسام</th>
+        </tr>
+      </thead>
+      <tbody>
+        ${rowsHtml || '<tr><td colspan="6" style="padding:16px;text-align:center;border:1px solid #CBD5E1;">لا توجد حسابات.</td></tr>'}
+      </tbody>
+    </table>
+
+    <div style="margin-top:18px;padding-top:10px;border-top:1px solid #E2E8F0;display:flex;justify-content:space-between;font-size:10px;color:#64748B;">
+      <span>وثيقة سرية مخصصة لإدارة ${esc(inst.nameAr)}</span>
+      <span dir="ltr">Sanabel Préscolaire — Document officiel A4</span>
+    </div>
+  `;
+
+  document.body.appendChild(container);
+  try {
+    if (document.fonts && document.fonts.ready) {
+      await document.fonts.ready;
+    }
+    const canvas = await html2canvas(container, {
+      scale: 2,
+      useCORS: true,
+      backgroundColor: '#ffffff',
+      logging: false,
+    });
+    const imgData = canvas.toDataURL('image/png');
+    const pdf = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
+    const pageWidth = pdf.internal.pageSize.getWidth();
+    const pageHeight = pdf.internal.pageSize.getHeight();
+    const imgWidth = pageWidth;
+    const imgHeight = (canvas.height * imgWidth) / canvas.width;
+
+    let heightLeft = imgHeight;
+    let position = 0;
+    pdf.addImage(imgData, 'PNG', 0, position, imgWidth, imgHeight, undefined, 'FAST');
+    heightLeft -= pageHeight;
+
+    while (heightLeft > 1) {
+      position = heightLeft - imgHeight;
+      pdf.addPage();
+      pdf.addImage(imgData, 'PNG', 0, position, imgWidth, imgHeight, undefined, 'FAST');
+      heightLeft -= pageHeight;
+    }
+
+    pdf.save(filename);
+    return true;
+  } finally {
+    document.body.removeChild(container);
+  }
+}
+
+/**
  * طباعة وتصدير تقرير القسم والاستمارات المصادق عليها (PDF A4).
  */
 export function printClassSummaryReportPdf(

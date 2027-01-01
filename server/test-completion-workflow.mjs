@@ -187,8 +187,32 @@ try {
   assert.equal(full1.json.formProgress.completedPartsCount, 1);
   assert.equal(full1.json.formProgress.totalAssignedParts, 1);
 
-  // إعادة حفظ نفس الجزء مرة ثانية -> لا يُحتسب مرتين
-  const reSave1 = await api('/api/teacher/assessments', {
+  // إعادة حفظ نفس الجزء قبل الإرسال فقط (مسودة) -> ثم اختبار منع التعديل/الحذف بعد الإرسال
+  const p2Test = boot0.json.periods.find((p) => p.code === 'P2');
+  const draftToDelete = await api('/api/teacher/assessments', {
+    method: 'POST',
+    token: eng1Token,
+    body: {
+      childId: ch1.json.id,
+      periodId: p2Test.id,
+      specialty: 'Anglais',
+      results: { [eng1Keys[0]]: 'acquired' },
+    },
+  });
+  assert.equal(draftToDelete.status, 200);
+  const delDraftOk = await api(`/api/teacher/assessments/${draftToDelete.json.assessment.id}`, {
+    method: 'DELETE',
+    token: eng1Token,
+  });
+  assert.equal(delDraftOk.status, 200, 'Educator must be able to delete draft BEFORE final submission');
+
+  // منع المربية من حذف أو تعديل الاستمارة بعد إرسالها (403)
+  const delSubmittedBlocked = await api(`/api/teacher/assessments/${full1.json.assessment.id}`, {
+    method: 'DELETE',
+    token: eng1Token,
+  });
+  assert.equal(delSubmittedBlocked.status, 403, 'Educator must NOT be able to delete assessment AFTER submission');
+  const editSubmittedBlocked = await api('/api/teacher/assessments', {
     method: 'POST',
     token: eng1Token,
     body: {
@@ -196,12 +220,9 @@ try {
       periodId: p1.id,
       specialty: 'Anglais',
       results: eng1All,
-      submitForValidation: true,
     },
   });
-  assert.equal(reSave1.status, 200);
-  assert.equal(reSave1.json.formProgress.completedPartsCount, 1);
-  assert.equal(reSave1.json.formProgress.formCompletionPercent, 100);
+  assert.equal(editSubmittedBlocked.status, 403, 'Educator must NOT be able to edit assessment AFTER submission');
 
   // الآن المصادقة والإرسال لولي الأمر ينجحان
   const valFull1 = await api(`/api/admin/assessments/${full1.json.assessment.id}/validate`, {
@@ -572,12 +593,18 @@ try {
     true
   );
 
-  // حذف الاستمارة نهائياً من حساب المربية -> تختفي من قاعدة البيانات (0 سجلات يتيمة) ومن الإدارة والمربية وولي الأمر، مع بقاء الطفل وولي الأمر
-  const delCor3 = await api(`/api/teacher/assessments/${rCor3.json.assessment.id}`, {
+  // منع المربية من حذف الاستمارة بعد إرسالها لولي الأمر (403)، بينما الإدارة تستطيع حذفها نهائياً وتختفي من جميع الواجهات
+  const teacherTryDelSent = await api(`/api/teacher/assessments/${rCor3.json.assessment.id}`, {
     method: 'DELETE',
     token: ar3Tok,
   });
-  assert.equal(delCor3.status, 200);
+  assert.equal(teacherTryDelSent.status, 403, 'Teacher must be blocked (403) from deleting sent assessment');
+
+  const delCor3 = await api(`/api/admin/assessments/${rCor3.json.assessment.id}`, {
+    method: 'DELETE',
+    token: adminToken,
+  });
+  assert.equal(delCor3.status, 200, 'Admin can permanently delete any assessment');
 
   const orphanResults = db
     .prepare('SELECT COUNT(*) AS c FROM assessment_results WHERE assessment_id = ?')

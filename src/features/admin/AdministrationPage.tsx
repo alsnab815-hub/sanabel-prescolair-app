@@ -4,6 +4,7 @@ import {
   AlertCircle,
   ArrowRight,
   BarChart3,
+  BookHeart,
   BookOpen,
   Building2,
   Calendar,
@@ -53,15 +54,15 @@ import { AdminActivityPanel } from './AdminActivityPanel';
 import { CurriculumManager } from './CurriculumManager';
 import { CredentialsPrintPanel } from './CredentialsPrintPanel';
 import { InstitutionSettingsPanel } from './InstitutionSettingsPanel';
+import { ChildrenDuasSection } from '../duas/ChildrenDuasSection';
 import {
-  downloadCredentialsCsvFile,
   downloadCredentialsTextFile,
+  downloadTeachersCredentialsPdfDirect,
   printChildrenListPdf,
   printClassSummaryReportPdf,
   printCredentialsBatch,
   printOfficialChildReport,
   printTeacherCredentialsBatch,
-  printTeachersCredentialsTablePdf,
   printTeachersListPdf,
 } from '../reports/officialPdfBuilder';
 import { SyncStatusBadge } from '../../components/ui/SyncStatusBadge';
@@ -83,6 +84,7 @@ type AdminTab =
   | 'credentials'
   | 'curriculum'
   | 'results'
+  | 'duas'
   | 'activity'
   | 'settings';
 
@@ -685,56 +687,7 @@ export function AdministrationPage() {
     }
   };
 
-  const handleDownloadAllTeachersCsv = (list: TeacherDto[]) => {
-    if (!data || list.length === 0) return;
-    const headers = [
-      'الاسم الكامل',
-      'اسم المستخدم',
-      'كلمة المرور',
-      'التخصصات',
-      'الأقسام المسندة',
-      'الحالة',
-    ];
-    const rows = list.map((t) => {
-      const pin = teacherSessionPasswords[t.id] || t.savedPin || 'مشفّرة — أعد التعيين';
-      const classes = [...new Set(t.assignments.map((a) => a.classCode))].join(' / ') || '—';
-      return [
-        t.fullName,
-        t.username || t.email || '',
-        pin,
-        t.specialties.join(' / '),
-        classes,
-        t.isActive ? 'مفعّل' : 'معطّل',
-      ];
-    });
-    downloadCredentialsCsvFile('بيانات_دخول_المربيات_والأساتذة.csv', headers, rows);
-    notify(`تم تنزيل ملف بيانات الدخول لـ ${list.length} مربية/أستاذ بصيغة CSV (متوافق مع Excel).`);
-  };
-
-  const handleDownloadSingleTeacherTxt = (t: TeacherDto) => {
-    if (!data) return;
-    const pin = teacherSessionPasswords[t.id] || t.savedPin || null;
-    if (!pin) {
-      notify('كلمة المرور مشفّرة من جلسة قديمة — اضغط «إعادة تعيين كلمة المرور» أولاً لتوليد رمز جديد.', 'warning');
-      return;
-    }
-    const classes = [...new Set(t.assignments.map((a) => a.classCode))].join('، ') || '—';
-    downloadCredentialsTextFile(
-      `بيانات_دخول_${t.fullName.replace(/\s+/g, '_')}.txt`,
-      [
-        data.institution.nameAr,
-        '----------------------------------------',
-        `الاسم الكامل: ${t.fullName}`,
-        `التخصصات: ${t.specialties.join('، ')}`,
-        `الأقسام: ${classes}`,
-        `اسم المستخدم: ${t.username || t.email || ''}`,
-        `كلمة المرور: ${pin}`,
-      ]
-    );
-    notify(`تم تنزيل بيانات دخول "${t.fullName}" بنجاح.`);
-  };
-
-  const handlePrintAllTeachersCredentials = async (list: TeacherDto[]) => {
+  const handleDownloadAllTeachersPdf = async (list: TeacherDto[]) => {
     if (!data || list.length === 0) return;
     try {
       setBusyActionId('print_all_teachers');
@@ -753,14 +706,14 @@ export function AdministrationPage() {
         ...c,
         temporaryPassword: c.temporaryPassword || teacherSessionPasswords[c.teacherId] || null,
       }));
-      const opened = printTeachersCredentialsTablePdf(res.institution, enriched);
-      if (!opened) {
-        notify('يرجى السماح بالنوافذ المنبثقة لفتح ملف PDF المنسّق.', 'warning');
-      } else {
-        notify(`تم تجهيز ملف PDF المنسّق لبيانات دخول ${enriched.length} مربية/أستاذ (اختر "حفظ بتنسيق PDF" أو الطباعة على ورق A4).`);
-      }
+      await downloadTeachersCredentialsPdfDirect(
+        res.institution,
+        enriched,
+        'بيانات_دخول_المربيات_والأساتذة.pdf'
+      );
+      notify(`تم تنزيل ملف PDF لبيانات دخول ${enriched.length} مربية/أستاذ بنجاح.`);
     } catch (err) {
-      notify(err instanceof Error ? err.message : 'تعذّر تجهيز وثيقة طباعة بيانات الدخول.', 'error');
+      notify(err instanceof Error ? err.message : 'تعذّر إنشاء وتنزيل ملف PDF.', 'error');
     } finally {
       setBusyActionId(null);
     }
@@ -770,17 +723,26 @@ export function AdministrationPage() {
     if (!data) return;
     const knownPin = teacherSessionPasswords[t.id] || t.savedPin || null;
     if (knownPin) {
-      const cred: TeacherGeneratedCredentialDto = {
-        teacherId: t.id,
-        fullName: t.fullName,
-        username: t.username || t.email || t.fullName,
-        specialties: t.specialties,
-        classes: [...new Set(t.assignments.map((a) => a.classCode))],
-        temporaryPassword: knownPin,
-      };
-      const opened = printTeacherCredentialsBatch(data.institution, [cred]);
-      if (!opened) {
-        notify('يرجى السماح بالنوافذ المنبثقة لفتح ورقة الطباعة A4.', 'warning');
+      try {
+        setBusyActionId(t.id);
+        const cred: TeacherGeneratedCredentialDto = {
+          teacherId: t.id,
+          fullName: t.fullName,
+          username: t.username || t.email || t.fullName,
+          specialties: t.specialties,
+          classes: [...new Set(t.assignments.map((a) => a.classCode))],
+          temporaryPassword: knownPin,
+        };
+        await downloadTeachersCredentialsPdfDirect(
+          data.institution,
+          [cred],
+          `بيانات_دخول_${t.fullName.replace(/\s+/g, '_')}.pdf`
+        );
+        notify(`تم تنزيل ملف PDF لبيانات دخول "${t.fullName}" بنجاح.`);
+      } catch (err) {
+        notify(err instanceof Error ? err.message : 'تعذّر تنزيل ملف PDF.', 'error');
+      } finally {
+        setBusyActionId(null);
       }
       return;
     }
@@ -1062,6 +1024,12 @@ export function AdministrationPage() {
       icon: ClipboardList,
     },
     {
+      id: 'duas',
+      labelAr: 'أدعية الأطفال',
+      labelFr: 'Invocations',
+      icon: BookHeart,
+    },
+    {
       id: 'activity',
       labelAr: 'النشاط والتفاعلات',
       labelFr: 'Activité',
@@ -1160,6 +1128,7 @@ export function AdministrationPage() {
 
       {/* سجل نشاط المستخدمين وتفاعلات أولياء الأمور (داخلي وحصري للإدارة) */}
       {tab === 'activity' && <AdminActivityPanel />}
+      {tab === 'duas' && <ChildrenDuasSection />}
 
       {/* =================================================================== */}
       {/* 1. تبويب الأطفال */}
@@ -1485,20 +1454,14 @@ export function AdministrationPage() {
             </div>
             <div className="flex flex-wrap items-center gap-2">
               <Button
-                variant="outline"
-                disabled={filteredTeachers.length === 0}
-                onClick={() => handleDownloadAllTeachersCsv(filteredTeachers)}
-              >
-                <Download className="h-4 w-4 text-emerald-brand" />
-                تنزيل بيانات الدخول (CSV)
-              </Button>
-              <Button
                 variant="primary"
                 disabled={busyActionId === 'print_all_teachers' || filteredTeachers.length === 0}
-                onClick={() => void handlePrintAllTeachersCredentials(filteredTeachers)}
+                onClick={() => void handleDownloadAllTeachersPdf(filteredTeachers)}
               >
-                <Printer className="h-4 w-4" />
-                تنزيل بيانات المربيات PDF
+                <Download className="h-4 w-4" />
+                {busyActionId === 'print_all_teachers'
+                  ? 'جاري إنشاء PDF...'
+                  : 'تنزيل بيانات المربيات PDF'}
               </Button>
               <Button
                 variant="outline"
@@ -1610,18 +1573,11 @@ export function AdministrationPage() {
                             <Button
                               size="sm"
                               variant="outline"
-                              onClick={() => handleDownloadSingleTeacherTxt(t)}
-                              title="تنزيل بيانات الدخول (ملف نصي)"
+                              disabled={busyActionId === t.id}
+                              onClick={() => void handlePrintSingleTeacherCredentials(t)}
+                              title="تنزيل بيانات الدخول PDF"
                             >
                               <Download className="h-3.5 w-3.5 text-emerald-brand" />
-                            </Button>
-                            <Button
-                              size="sm"
-                              variant="outline"
-                              onClick={() => void handlePrintSingleTeacherCredentials(t)}
-                              title="طباعة بيانات الدخول A4"
-                            >
-                              <Printer className="h-3.5 w-3.5 text-emerald-brand" />
                             </Button>
                             <Button
                               size="sm"

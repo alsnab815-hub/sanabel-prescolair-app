@@ -43,8 +43,40 @@ export function OfficialHeader() {
 
   return (
     <>
-      <header className="no-print sticky top-0 z-30 border-b border-emerald-deep/20 bg-emerald-brand text-white shadow-sm">
-        <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-6">
+      <header className="no-print relative sticky top-0 z-30 overflow-hidden border-b border-emerald-deep/25 bg-gradient-to-l from-[#7A1C32] via-[#68162A] to-[#4F1020] text-white shadow-sm">
+        {/* زخرفة هندسية خفيفة مستوحاة من الزليج المغربي الأصيل (SVG خفيف جداً دون صور) */}
+        <svg
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0 h-full w-full opacity-[0.11]"
+          xmlns="http://www.w3.org/2000/svg"
+        >
+          <defs>
+            <pattern
+              id="sanabel-zellige-pattern"
+              width="48"
+              height="48"
+              patternUnits="userSpaceOnUse"
+            >
+              {/* نجمة ثمانية مغربية (خاتم الزليج) */}
+              <path
+                d="M24 4 L29 15 L40 12 L33 22 L44 24 L33 26 L40 36 L29 33 L24 44 L19 33 L8 36 L15 26 L4 24 L15 22 L8 12 L19 15 Z"
+                fill="none"
+                stroke="#BAE6FD"
+                strokeWidth="1"
+              />
+              <circle cx="24" cy="24" r="3" fill="#E0F2FE" fillOpacity="0.45" />
+              <path
+                d="M0 0 L6 6 M48 0 L42 6 M0 48 L6 42 M48 48 L42 42"
+                stroke="#FDE68A"
+                strokeWidth="0.8"
+                strokeOpacity="0.55"
+              />
+            </pattern>
+          </defs>
+          <rect width="100%" height="100%" fill="url(#sanabel-zellige-pattern)" />
+        </svg>
+
+        <div className="relative z-10 mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-6">
           <SanabelLogo size={42} showText inverted />
 
           <div className="flex items-center gap-2.5">
@@ -80,13 +112,19 @@ export function OfficialHeader() {
             <button
               type="button"
               onClick={logout}
-              className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-xl border border-sky-200/30 bg-emerald-deep/70 px-3 text-xs font-semibold text-white transition hover:bg-emerald-deep"
+              className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-xl border border-sky-200/30 bg-emerald-deep/75 px-3 text-xs font-semibold text-white transition hover:bg-emerald-deep"
             >
               <LogOut className="h-3.5 w-3.5" />
               <span>خروج</span>
             </button>
           </div>
         </div>
+
+        {/* شريط زليج هندسي رفيع أسفل الترويسة بألوان المؤسسة */}
+        <div
+          aria-hidden="true"
+          className="h-1 w-full bg-gradient-to-l from-[#38BDF8] via-[#BAE6FD] to-[#F59E0B]/70 opacity-85"
+        />
       </header>
 
       <Modal

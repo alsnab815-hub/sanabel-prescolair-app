@@ -130,6 +130,8 @@ export function EducatorFormPage() {
   });
 
   const isLockedValidated =
+    validationStatus === 'submitted' ||
+    validationStatus === 'under_review' ||
     validationStatus === 'validated' ||
     validationStatus === 'sent_to_parent' ||
     validationStatus === 'viewed_by_parent';
@@ -491,18 +493,33 @@ export function EducatorFormPage() {
     }
   };
 
+  const hasUnsavedWork =
+    evaluatedCount > 0 ||
+    Boolean(generalNotes.trim() || difficulties.trim() || supportNeeded.trim() || recommendations.trim());
+
   const handleDeleteAssessment = async () => {
-    if (!assessmentId) return;
+    if (isLockedValidated) {
+      notify(
+        'لا يمكن حذف الاستمارة بعد إرسالها إلى الإدارة. تبقى صلاحية الحذف لدى الإدارة فقط.',
+        'warning'
+      );
+      return;
+    }
+    if (!assessmentId && !hasUnsavedWork) return;
     if (
       !window.confirm(
-        'تحذير: سيتم حذف هذه الاستمارة نهائياً من قاعدة البيانات وستختفي من واجهة المربية والإدارة وولي الأمر. هل تؤكد الحذف النهائي؟'
+        assessmentId
+          ? 'هل تريد حذف هذه المسودة قبل إرسالها نهائياً؟ لا يمكن التراجع عن هذا الإجراء.'
+          : 'هل تريد حذف ومسح محتوى هذه الاستمارة غير المحفوظة؟'
       )
     ) {
       return;
     }
     try {
       setSaving(true);
-      await apiRequest(`/api/teacher/assessments/${assessmentId}`, { method: 'DELETE' });
+      if (assessmentId) {
+        await apiRequest(`/api/teacher/assessments/${assessmentId}`, { method: 'DELETE' });
+      }
       setAssessmentId(null);
       setValidationStatus('draft');
       setAssessmentVersion(null);
@@ -512,9 +529,16 @@ export function EducatorFormPage() {
       setSupportNeeded('');
       setRecommendations('');
       setLastUpdatedAt(null);
-      setSaveBanner({ tone: 'success', text: 'تم حذف الاستمارة نهائياً من قاعدة البيانات.' });
-      notify('تم حذف الاستمارة نهائياً من جميع الواجهات.');
-      await loadWorkspace();
+      setSaveBanner({
+        tone: 'success',
+        text: assessmentId
+          ? 'تم حذف مسودة الاستمارة بنجاح.'
+          : 'تم مسح الاستمارة غير المحفوظة بنجاح.',
+      });
+      notify(assessmentId ? 'تم حذف مسودة الاستمارة بنجاح.' : 'تم مسح الاستمارة غير المحفوظة.');
+      if (assessmentId) {
+        await loadWorkspace();
+      }
     } catch (err) {
       notify(err instanceof Error ? err.message : 'تعذّر حذف الاستمارة.', 'error');
     } finally {
@@ -1009,8 +1033,10 @@ export function EducatorFormPage() {
                   <Lock className="h-4 w-4 shrink-0" />
                   <span>
                     {validationStatus === 'sent_to_parent' || validationStatus === 'viewed_by_parent'
-                      ? 'تمت المصادقة على هذه الاستمارة وإرسالها إلى ولي الأمر من طرف الإدارة (للتعديل يُرجى طلب إعادة فتحها من الإدارة).'
-                      : 'هذه الاستمارة مصادق عليها من طرف الإدارة وجاهزة للإرسال إلى ولي الأمر (للتعديل يُرجى طلب إعادة فتحها من الإدارة).'}
+                      ? 'تمت المصادقة على هذه الاستمارة وإرسالها إلى ولي الأمر من طرف الإدارة (للتعديل أو الحذف يُرجى التواصل مع الإدارة).'
+                      : validationStatus === 'validated'
+                        ? 'هذه الاستمارة مصادق عليها من طرف الإدارة وجاهزة للإرسال إلى ولي الأمر (للتعديل أو الحذف يُرجى التواصل مع الإدارة).'
+                        : 'تم إرسال هذه الاستمارة إلى الإدارة ولا يمكن حذفها أو تعديلها إلا بعد إعادة فتحها من طرف الإدارة.'}
                   </span>
                 </div>
               )}
@@ -1091,16 +1117,16 @@ export function EducatorFormPage() {
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2">
-                  {assessmentId && (
+                  {!isLockedValidated && (assessmentId || hasUnsavedWork) && (
                     <Button
                       variant="outline"
                       size="md"
                       onClick={() => void handleDeleteAssessment()}
                       disabled={saving}
-                      title="حذف الاستمارة نهائياً من قاعدة البيانات وجميع الواجهات"
+                      title="حذف الاستمارة قبل الإرسال النهائي"
                     >
                       <Trash2 className="h-4 w-4 text-red-600" />
-                      <span className="text-red-700">حذف</span>
+                      <span className="text-red-700">حذف الاستمارة</span>
                     </Button>
                   )}
                   {workspace.children.length > 1 && (
