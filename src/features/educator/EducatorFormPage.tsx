@@ -62,6 +62,7 @@ export function EducatorFormPage() {
   const [loadingWorkspace, setLoadingWorkspace] = useState(true);
   const [workspaceError, setWorkspaceError] = useState<string | null>(null);
 
+  const [selectedClassFilter, setSelectedClassFilter] = useState<string>('all');
   const [selectedChildId, setSelectedChildId] = useState<string>('');
   const [selectedPeriodId, setSelectedPeriodId] = useState<string>('');
   const [selectedSpecialty, setSelectedSpecialty] = useState<Specialty | ''>('');
@@ -133,6 +134,53 @@ export function EducatorFormPage() {
     validationStatus === 'sent_to_parent' ||
     validationStatus === 'viewed_by_parent';
   const validationMeta = getValidationStatusMeta(validationStatus);
+
+  const assignedClassesList = useMemo(() => {
+    if (!workspace) return [];
+    const map = new Map<string, { classId: string; classCode: string; levelNameFr: string }>();
+    for (const a of workspace.assignments) {
+      if (!map.has(a.classId)) {
+        map.set(a.classId, {
+          classId: a.classId,
+          classCode: a.classCode,
+          levelNameFr: a.levelNameFr,
+        });
+      }
+    }
+    return Array.from(map.values());
+  }, [workspace]);
+
+  const visibleChildrenByClass = useMemo(() => {
+    if (!workspace) return [];
+    const filtered = workspace.children.filter(
+      (c) => selectedClassFilter === 'all' || c.classId === selectedClassFilter
+    );
+    const groups = new Map<string, { classCode: string; levelCode: string; children: typeof filtered }>();
+    for (const ch of filtered) {
+      if (!groups.has(ch.classId)) {
+        groups.set(ch.classId, {
+          classCode: ch.classCode,
+          levelCode: ch.levelCode,
+          children: [],
+        });
+      }
+      groups.get(ch.classId)!.children.push(ch);
+    }
+    return Array.from(groups.values());
+  }, [workspace, selectedClassFilter]);
+
+  const alreadyEvaluatedChildIds = useMemo(() => {
+    if (!workspace || !selectedPeriodId || !selectedSpecialty) return new Set<string>();
+    return new Set(
+      workspace.savedAssessments
+        .filter((a) => a.periodId === selectedPeriodId && a.specialty === selectedSpecialty)
+        .map((a) => a.childId)
+    );
+  }, [workspace, selectedPeriodId, selectedSpecialty]);
+
+  const isSelectedChildAlreadyEvaluated = Boolean(
+    selectedChildId && alreadyEvaluatedChildIds.has(selectedChildId)
+  );
 
   const selectedChild = useMemo(
     () => workspace?.children.find((c) => c.id === selectedChildId) || null,
@@ -323,6 +371,7 @@ export function EducatorFormPage() {
           recommendations,
           shareWithParent,
           submitForValidation,
+          createOnly: !assessmentId,
           expectedVersion: assessmentVersion,
         }),
       });
@@ -563,6 +612,44 @@ export function EducatorFormPage() {
           ) : (
             <div className="mt-5 space-y-4">
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                {assignedClassesList.length > 1 && (
+                  <div className="sm:col-span-2">
+                    <label
+                      htmlFor="class-filter-select"
+                      className="mb-1.5 block text-xs font-bold text-emerald-deep"
+                    >
+                      تصفية حسب القسم ({assignedClassesList.length})
+                    </label>
+                    <select
+                      id="class-filter-select"
+                      value={selectedClassFilter}
+                      onChange={(e) => {
+                        const nextClassId = e.target.value;
+                        setSelectedClassFilter(nextClassId);
+                        const matching = workspace.children.filter(
+                          (c) => nextClassId === 'all' || c.classId === nextClassId
+                        );
+                        if (matching.length > 0 && !matching.some((c) => c.id === selectedChildId)) {
+                          setSelectedChildId(matching[0].id);
+                        }
+                      }}
+                      className="h-10 w-full rounded-xl border border-sage-300 bg-sage-50/40 px-3.5 text-xs font-bold text-emerald-deep focus:border-emerald-brand focus:bg-white focus:outline-none"
+                    >
+                      <option value="all">
+                        كل الأقسام المسندة ({workspace.children.length} طفل)
+                      </option>
+                      {assignedClassesList.map((cls) => {
+                        const cnt = workspace.children.filter((c) => c.classId === cls.classId).length;
+                        return (
+                          <option key={cls.classId} value={cls.classId}>
+                            {cls.classCode} — {cls.levelNameFr} ({cnt})
+                          </option>
+                        );
+                      })}
+                    </select>
+                  </div>
+                )}
+
                 <div className="sm:col-span-2">
                   <label
                     htmlFor="child-select"
@@ -573,15 +660,40 @@ export function EducatorFormPage() {
                   <select
                     id="child-select"
                     value={selectedChildId}
-                    onChange={(e) => setSelectedChildId(e.target.value)}
+                    onChange={(e) => {
+                      const nextId = e.target.value;
+                      setSelectedChildId(nextId);
+                      if (alreadyEvaluatedChildIds.has(nextId)) {
+                        notify('هذا التلميذ تم اختياره مسبقاً في هذه الدورة.', 'warning');
+                      }
+                    }}
                     className="h-11 w-full rounded-xl border border-sage-300 bg-white px-3.5 text-sm font-semibold text-slate-900 focus:border-emerald-brand focus:ring-2 focus:ring-emerald-brand/15 focus:outline-none"
                   >
-                    {workspace.children.map((ch) => (
-                      <option key={ch.id} value={ch.id}>
-                        {ch.fullName} — ({ch.classCode})
-                      </option>
+                    {visibleChildrenByClass.map((grp) => (
+                      <optgroup
+                        key={grp.classCode}
+                        label={`${grp.classCode} (${grp.levelCode}) — ${grp.children.length}`}
+                      >
+                        {grp.children.map((ch) => {
+                          const alreadyDone = alreadyEvaluatedChildIds.has(ch.id);
+                          return (
+                            <option key={ch.id} value={ch.id}>
+                              {ch.fullName} — ({ch.classCode})
+                              {alreadyDone ? ' ✓ تم اختياره مسبقاً' : ''}
+                            </option>
+                          );
+                        })}
+                      </optgroup>
                     ))}
                   </select>
+                  {isSelectedChildAlreadyEvaluated && (
+                    <div className="mt-2 flex items-center gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs font-semibold text-amber-900">
+                      <AlertCircle className="h-4 w-4 shrink-0 text-amber-600" />
+                      <span>
+                        هذا التلميذ تم اختياره مسبقاً في هذه الفترة (يمكنك تعديل استمارته الحالية دون إنشاء استمارة مكررة).
+                      </span>
+                    </div>
+                  )}
                 </div>
 
                 <div>

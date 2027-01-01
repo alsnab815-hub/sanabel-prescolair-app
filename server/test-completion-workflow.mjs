@@ -161,6 +161,21 @@ try {
   assert.ok(partial1.json.formProgress.formCompletionPercent < 100);
   assert.equal(partial1.json.formProgress.totalAssignedParts, 1, 'Unassigned specialties must NOT be counted');
 
+  // محاولة إنشاء استمارة ثانية مكررة لنفس الطفل في نفس الدورة (createOnly: true) -> رفض 409 بالرسالة المطلوبة
+  const dupCreate = await api('/api/teacher/assessments', {
+    method: 'POST',
+    token: eng1Token,
+    body: {
+      childId: ch1.json.id,
+      periodId: p1.id,
+      specialty: 'Anglais',
+      results: { [eng1Keys[0]]: 'acquired' },
+      createOnly: true,
+    },
+  });
+  assert.equal(dupCreate.status, 409);
+  assert.equal(dupCreate.json.error, 'هذا التلميذ تم اختياره مسبقاً');
+
   // محاولة المصادقة قبل 100% -> مرفوضة 400
   const valPartial1 = await api(`/api/admin/assessments/${partial1.json.assessment.id}/validate`, {
     method: 'POST',

@@ -4076,6 +4076,9 @@ export function createSanabelRequestHandler(dbOrRaw, options = {}) {
           let nextVersion = 1;
 
           if (existing) {
+            if (b.createOnly === true) {
+              throw new HttpError(409, 'هذا التلميذ تم اختياره مسبقاً');
+            }
             if (
               user.role === 'teacher' &&
               ['validated', 'sent_to_parent', 'viewed_by_parent'].includes(existing.validation_status)
