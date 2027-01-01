@@ -20,8 +20,8 @@ export function SanabelLogo({
   const auth = useAuth();
   const inst = institutionOverride || auth.institution;
   const primarySrc = forReport
-    ? inst.logoDataUrl || inst.logoUrl || null
-    : inst.logoUrl || inst.logoDataUrl || null;
+    ? inst.logoDataUrl || inst.logoUrl || '/api/institution/logo'
+    : inst.logoUrl || inst.logoDataUrl || '/api/institution/logo';
   const fallbackSrc =
     !forReport && inst.logoUrl && inst.logoDataUrl ? inst.logoDataUrl : null;
   const [srcStage, setSrcStage] = useState<'primary' | 'fallback' | 'svg'>('primary');

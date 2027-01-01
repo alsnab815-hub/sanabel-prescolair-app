@@ -834,7 +834,11 @@ export function createSanabelRequestHandler(dbOrRaw, options = {}) {
       }
 
       if (pathname === '/api/institution' && method === 'GET') {
-        sendJson(res, 200, { institution: await getInstitutionSettings(db) });
+        const inst = await getInstitutionSettings(db);
+        const includeData = url.searchParams.get('includeDataUrl') === '1';
+        sendJson(res, 200, {
+          institution: includeData ? inst : { ...inst, logoDataUrl: null },
+        });
         return;
       }
 
