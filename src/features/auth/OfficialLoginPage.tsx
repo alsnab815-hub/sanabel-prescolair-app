@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Lock, LogIn, Mail, MapPin } from 'lucide-react';
+import { Eye, EyeOff, Lock, LogIn, Mail, MapPin, ShieldCheck } from 'lucide-react';
 import { useAuth } from '../../application/AuthContext';
 import { SanabelLogo } from '../../components/brand/SanabelLogo';
 import { Button, Card } from '../../components/ui/Primitives';
@@ -8,6 +8,7 @@ export function OfficialLoginPage() {
   const { login, institution } = useAuth();
   const [identifier, setIdentifier] = useState('');
   const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -29,36 +30,51 @@ export function OfficialLoginPage() {
   };
 
   return (
-    <div className="flex min-h-screen flex-col items-center justify-center bg-gradient-to-b from-sage-50 via-white to-ivory px-4 py-8 sm:py-12">
-      <div className="w-full max-w-md">
-        <div className="mb-6 flex flex-col items-center text-center">
-          <SanabelLogo size={72} />
-          <h1 className="mt-4 text-xl font-bold text-emerald-deep sm:text-2xl">
-            {institution.nameAr}
-          </h1>
-          <p
-            className="mt-1 text-xs font-semibold text-sage-600"
-            dir="ltr"
-          >
-            {institution.nameFr}
-          </p>
-          {institution.address && (
-            <div className="mt-2.5 inline-flex max-w-full items-center gap-1.5 rounded-full border border-sage-200 bg-sage-50 px-3.5 py-1.5 text-[11px] font-medium text-sage-700">
-              <MapPin className="h-3.5 w-3.5 shrink-0 text-emerald-brand" />
-              <span className="leading-snug">{institution.address}</span>
-            </div>
-          )}
-        </div>
+    <div className="relative flex min-h-screen flex-col items-center justify-center overflow-hidden bg-gradient-to-br from-[#F8FAFC] via-[#FFFDF9] to-[#E0F2FE]/55 px-4 py-8 sm:py-12">
+      {/* لمسات خلفية هادئة بهوية المؤسسة */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute -top-24 -right-24 h-72 w-72 rounded-full bg-[#7A1C32]/6 blur-3xl"
+      />
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute -bottom-24 -left-24 h-72 w-72 rounded-full bg-[#0284C7]/10 blur-3xl"
+      />
 
-        <Card className="overflow-hidden border-sage-200 p-0 shadow-md">
-          <div className="h-1.5 bg-gradient-to-l from-emerald-brand via-emerald-deep to-gold-brand" />
-          <div className="p-6">
-            <div className="mb-5 border-b border-sage-100 pb-4 text-center">
+      <div className="relative z-10 w-full max-w-md">
+        <Card className="overflow-hidden border-sage-200/90 bg-white/95 p-0 shadow-xl shadow-slate-900/5 backdrop-blur-sm">
+          {/* الشريط العلوي بهوية المؤسسة */}
+          <div className="bg-gradient-to-l from-[#7A1C32] via-[#68162A] to-[#4F1020] px-6 pt-7 pb-6 text-center text-white">
+            <div className="mx-auto inline-flex items-center justify-center rounded-3xl bg-white p-2 shadow-lg ring-4 ring-white/20">
+              <SanabelLogo size={96} />
+            </div>
+
+            <h1 className="mt-4 text-lg font-extrabold tracking-tight text-white sm:text-xl">
+              {institution.nameAr}
+            </h1>
+            <p
+              className="mt-1 text-xs font-medium text-sky-100/95"
+              dir="ltr"
+            >
+              {institution.nameFr}
+            </p>
+
+            {institution.address && (
+              <div className="mt-3 inline-flex max-w-full items-center gap-1.5 rounded-full border border-white/20 bg-white/10 px-3.5 py-1 text-[11px] font-medium text-sky-50 backdrop-blur-xs">
+                <MapPin className="h-3.5 w-3.5 shrink-0 text-sky-200" />
+                <span className="leading-snug">{institution.address}</span>
+              </div>
+            )}
+          </div>
+
+          {/* نموذج تسجيل الدخول */}
+          <div className="p-6 sm:p-7">
+            <div className="mb-5 text-center">
               <h2 className="text-base font-bold text-emerald-deep">
                 تسجيل الدخول — Connexion
               </h2>
               <p className="mt-1 text-xs text-slate-500">
-                الإدارة • المربية / الأستاذ • ولي الأمر
+                منصة تقويم مكتسبات الطفل • الإدارة • المربية / الأستاذ • ولي الأمر
               </p>
             </div>
 
@@ -77,16 +93,16 @@ export function OfficialLoginPage() {
                   اسم المستخدم أو البريد الإلكتروني (Identifiant / Email)
                 </label>
                 <div className="relative">
-                  <Mail className="pointer-events-none absolute top-1/2 right-3 h-4 w-4 -translate-y-1/2 text-sage-600" />
+                  <Mail className="pointer-events-none absolute top-1/2 right-3.5 h-4 w-4 -translate-y-1/2 text-slate-400" />
                   <input
                     id="login-identifier"
                     type="text"
                     autoComplete="username"
                     value={identifier}
                     onChange={(e) => setIdentifier(e.target.value)}
-                    placeholder="sanabel-12345"
+                    placeholder="admin@alsanabel.ma"
                     dir="ltr"
-                    className="h-11 w-full rounded-xl border border-sage-200 bg-sage-50/40 pr-9 pl-3 text-left text-sm focus:border-emerald-brand focus:bg-white focus:outline-none"
+                    className="h-11 w-full rounded-xl border border-sage-200 bg-sage-50/40 pr-10 pl-3.5 text-left text-sm text-slate-800 transition focus:border-emerald-brand focus:bg-white focus:ring-2 focus:ring-emerald-brand/15 focus:outline-none"
                     required
                   />
                 </div>
@@ -100,26 +116,39 @@ export function OfficialLoginPage() {
                   كلمة المرور (Mot de passe)
                 </label>
                 <div className="relative">
-                  <Lock className="pointer-events-none absolute top-1/2 right-3 h-4 w-4 -translate-y-1/2 text-sage-600" />
+                  <Lock className="pointer-events-none absolute top-1/2 right-3.5 h-4 w-4 -translate-y-1/2 text-slate-400" />
                   <input
                     id="login-password"
-                    type="password"
+                    type={showPassword ? 'text' : 'password'}
                     autoComplete="current-password"
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
                     placeholder="••••••••"
                     dir="ltr"
-                    className="h-11 w-full rounded-xl border border-sage-200 bg-sage-50/40 pr-9 pl-3 text-left text-sm focus:border-emerald-brand focus:bg-white focus:outline-none"
+                    className="h-11 w-full rounded-xl border border-sage-200 bg-sage-50/40 pr-10 pl-10 text-left text-sm text-slate-800 transition focus:border-emerald-brand focus:bg-white focus:ring-2 focus:ring-emerald-brand/15 focus:outline-none"
                     required
                   />
+                  <button
+                    type="button"
+                    onClick={() => setShowPassword((v) => !v)}
+                    aria-label={showPassword ? 'إخفاء كلمة المرور' : 'إظهار كلمة المرور'}
+                    className="absolute top-1/2 left-3 -translate-y-1/2 cursor-pointer text-slate-400 transition hover:text-emerald-deep"
+                  >
+                    {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                  </button>
                 </div>
               </div>
 
-              <Button type="submit" size="lg" className="w-full" disabled={busy}>
+              <Button type="submit" size="lg" className="mt-2 w-full shadow-sm" disabled={busy}>
                 <LogIn className="h-4 w-4" />
                 {busy ? 'جاري التحقق...' : 'دخول — Se connecter'}
               </Button>
             </form>
+
+            <div className="mt-5 flex items-center justify-center gap-1.5 border-t border-sage-100 pt-4 text-[11px] text-slate-400">
+              <ShieldCheck className="h-3.5 w-3.5 text-emerald-brand" />
+              <span>بوابة تربوية مؤمّنة — Institution Al-Sanabel</span>
+            </div>
           </div>
         </Card>
       </div>

@@ -19,31 +19,48 @@ export function SanabelLogo({
 }) {
   const auth = useAuth();
   const inst = institutionOverride || auth.institution;
-  const logoSrc = forReport
+  const primarySrc = forReport
     ? inst.logoDataUrl || inst.logoUrl || null
     : inst.logoUrl || inst.logoDataUrl || null;
-  const [imgFailed, setImgFailed] = useState(false);
+  const fallbackSrc =
+    !forReport && inst.logoUrl && inst.logoDataUrl ? inst.logoDataUrl : null;
+  const [srcStage, setSrcStage] = useState<'primary' | 'fallback' | 'svg'>('primary');
 
   useEffect(() => {
-    setImgFailed(false);
-  }, [logoSrc]);
+    setSrcStage('primary');
+  }, [primarySrc, fallbackSrc]);
+
+  const activeImgSrc =
+    srcStage === 'primary'
+      ? primarySrc
+      : srcStage === 'fallback'
+        ? fallbackSrc
+        : null;
+
+  const handleImgError = () => {
+    if (srcStage === 'primary' && fallbackSrc) {
+      setSrcStage('fallback');
+    } else {
+      setSrcStage('svg');
+    }
+  };
 
   return (
     <div className="inline-flex items-center gap-3 select-none">
       <div
-        className={`shrink-0 overflow-hidden rounded-xl shadow-sm ring-1 ${
+        className={`shrink-0 overflow-hidden rounded-2xl shadow-sm ring-1 ${
           inverted
             ? 'bg-white/95 ring-white/40'
             : 'bg-white ring-sage-200'
         }`}
         style={{ width: size, height: size }}
       >
-        {logoSrc && !imgFailed ? (
+        {activeImgSrc ? (
           <img
-            src={logoSrc}
+            src={activeImgSrc}
             alt={inst.nameAr}
-            onError={() => setImgFailed(true)}
-            className="h-full w-full object-contain p-0.5"
+            onError={handleImgError}
+            className="h-full w-full object-contain p-1"
           />
         ) : (
           <svg
