@@ -10,7 +10,6 @@ import {
   CheckCircle2,
   CheckSquare,
   ClipboardList,
-  Clock,
   Copy,
   Download,
   Edit3,
@@ -163,6 +162,15 @@ export function AdministrationPage() {
   const [selectedAssessmentIds, setSelectedAssessmentIds] = useState<string[]>([]);
   const [sendConfirmOpen, setSendConfirmOpen] = useState(false);
   const [sendingBatch, setSendingBatch] = useState(false);
+  const [editingAssessment, setEditingAssessment] = useState<{
+    summary: AssessmentSummaryDto;
+    generalNotes: string;
+    difficulties: string;
+    supportNeeded: string;
+    recommendations: string;
+    shareWithParent: boolean;
+  } | null>(null);
+  const [savingAdminEdit, setSavingAdminEdit] = useState(false);
   const [detailModal, setDetailModal] = useState<{
     summary: AssessmentSummaryDto;
     results: Array<{
@@ -234,19 +242,6 @@ export function AdministrationPage() {
       return 'لا يوجد حساب ولي أمر مرتبط بالطفل';
     }
     return null;
-  };
-
-  const handleReviewAssessment = async (a: AssessmentSummaryDto) => {
-    try {
-      setBusyActionId(a.id);
-      await apiRequest(`/api/admin/assessments/${a.id}/review`, { method: 'POST' });
-      notify('تم نقل الاستمارة إلى حالة «قيد المراجعة لدى الإدارة».');
-      await reload();
-    } catch (err) {
-      notify(err instanceof Error ? err.message : 'تعذّر تحديث حالة الاستمارة.', 'error');
-    } finally {
-      setBusyActionId(null);
-    }
   };
 
   const handleValidateAssessment = async (a: AssessmentSummaryDto) => {
@@ -389,14 +384,55 @@ export function AdministrationPage() {
     }
   };
 
+  const openEditAssessmentModal = (a: AssessmentSummaryDto) => {
+    setEditingAssessment({
+      summary: a,
+      generalNotes: a.generalNotes || '',
+      difficulties: a.difficulties || '',
+      supportNeeded: a.supportNeeded || '',
+      recommendations: a.recommendations || '',
+      shareWithParent: a.shareWithParent,
+    });
+  };
+
+  const handleSaveAdminEdit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingAssessment) return;
+    try {
+      setSavingAdminEdit(true);
+      await apiRequest(`/api/admin/assessments/${editingAssessment.summary.id}`, {
+        method: 'PUT',
+        body: JSON.stringify({
+          generalNotes: editingAssessment.generalNotes,
+          difficulties: editingAssessment.difficulties,
+          supportNeeded: editingAssessment.supportNeeded,
+          recommendations: editingAssessment.recommendations,
+          shareWithParent: editingAssessment.shareWithParent,
+        }),
+      });
+      notify('تم حفظ تعديلات الإدارة على الاستمارة بنجاح.');
+      setEditingAssessment(null);
+      await reload();
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'تعذّر حفظ تعديلات الاستمارة.', 'error');
+    } finally {
+      setSavingAdminEdit(false);
+    }
+  };
+
   const handleDeleteAssessment = async (a: AssessmentSummaryDto) => {
-    if (!window.confirm(`هل تريد حذف استمارة "${a.childName}" (${a.specialty}) نهائياً؟`)) {
+    if (
+      !window.confirm(
+        `تحذير: سيتم حذف استمارة "${a.childName}" (${a.specialty}) نهائياً من قاعدة البيانات وستختفي من واجهة الإدارة والمربية وولي الأمر. هل تؤكد الحذف؟`
+      )
+    ) {
       return;
     }
     try {
       setBusyActionId(a.id);
       await apiRequest(`/api/admin/assessments/${a.id}`, { method: 'DELETE' });
-      notify('تم حذف الاستمارة بنجاح.');
+      setSelectedAssessmentIds((prev) => prev.filter((id) => id !== a.id));
+      notify('تم حذف الاستمارة نهائياً من قاعدة البيانات وجميع الواجهات.');
       await reload();
     } catch (err) {
       notify(err instanceof Error ? err.message : 'تعذّر حذف الاستمارة.', 'error');
@@ -2144,18 +2180,15 @@ export function AdministrationPage() {
                             >
                               <Eye className="h-3.5 w-3.5" />
                             </Button>
-                            {a.validationStatus === 'submitted' && (
-                              <Button
-                                size="sm"
-                                variant="outline"
-                                disabled={isRowBusy}
-                                onClick={() => void handleReviewAssessment(a)}
-                                title="وضع الاستمارة قيد المراجعة"
-                              >
-                                <Clock className="h-3.5 w-3.5 text-indigo-600" />
-                                مراجعة
-                              </Button>
-                            )}
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              disabled={isRowBusy}
+                              onClick={() => openEditAssessmentModal(a)}
+                              title="تعديل الاستمارة وملاحظاتها"
+                            >
+                              <Edit3 className="h-3.5 w-3.5 text-emerald-deep" />
+                            </Button>
                             {!isSent && a.validationStatus !== 'validated' && (
                               <Button
                                 size="sm"
@@ -2308,6 +2341,114 @@ export function AdministrationPage() {
                 </Button>
               </div>
             </div>
+          </Modal>
+
+          {/* نافذة تعديل الاستمارة من طرف الإدارة */}
+          <Modal
+            open={Boolean(editingAssessment)}
+            onClose={() => !savingAdminEdit && setEditingAssessment(null)}
+            title={
+              editingAssessment
+                ? `تعديل استمارة: ${editingAssessment.summary.childName} (${editingAssessment.summary.specialty})`
+                : 'تعديل الاستمارة'
+            }
+            size="md"
+          >
+            {editingAssessment && (
+              <form onSubmit={handleSaveAdminEdit} className="space-y-3 text-xs">
+                <div className="rounded-xl border border-sage-200 bg-sage-50/50 p-3 text-slate-700">
+                  القسم: <strong>{editingAssessment.summary.classCode}</strong> • الفترة:{' '}
+                  <strong dir="ltr">{editingAssessment.summary.periodNameFr}</strong> • المربية:{' '}
+                  <strong>{editingAssessment.summary.teacherName}</strong>
+                </div>
+                <div>
+                  <label className="mb-1 block font-semibold text-emerald-deep">
+                    الملاحظات العامة
+                  </label>
+                  <textarea
+                    rows={2}
+                    value={editingAssessment.generalNotes}
+                    onChange={(e) =>
+                      setEditingAssessment((prev) =>
+                        prev ? { ...prev, generalNotes: e.target.value } : prev
+                      )
+                    }
+                    className="w-full rounded-xl border border-sage-200 p-2.5 text-xs focus:border-emerald-brand focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block font-semibold text-emerald-deep">
+                    الصعوبات الملاحظة
+                  </label>
+                  <textarea
+                    rows={2}
+                    value={editingAssessment.difficulties}
+                    onChange={(e) =>
+                      setEditingAssessment((prev) =>
+                        prev ? { ...prev, difficulties: e.target.value } : prev
+                      )
+                    }
+                    className="w-full rounded-xl border border-sage-200 p-2.5 text-xs focus:border-emerald-brand focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block font-semibold text-emerald-deep">
+                    الدعم المطلوب
+                  </label>
+                  <textarea
+                    rows={2}
+                    value={editingAssessment.supportNeeded}
+                    onChange={(e) =>
+                      setEditingAssessment((prev) =>
+                        prev ? { ...prev, supportNeeded: e.target.value } : prev
+                      )
+                    }
+                    className="w-full rounded-xl border border-sage-200 p-2.5 text-xs focus:border-emerald-brand focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block font-semibold text-emerald-deep">
+                    التوصيات للأسرة
+                  </label>
+                  <textarea
+                    rows={2}
+                    value={editingAssessment.recommendations}
+                    onChange={(e) =>
+                      setEditingAssessment((prev) =>
+                        prev ? { ...prev, recommendations: e.target.value } : prev
+                      )
+                    }
+                    className="w-full rounded-xl border border-sage-200 p-2.5 text-xs focus:border-emerald-brand focus:outline-none"
+                  />
+                </div>
+                <label className="inline-flex cursor-pointer items-center gap-2 font-medium text-slate-700">
+                  <input
+                    type="checkbox"
+                    checked={editingAssessment.shareWithParent}
+                    onChange={(e) =>
+                      setEditingAssessment((prev) =>
+                        prev ? { ...prev, shareWithParent: e.target.checked } : prev
+                      )
+                    }
+                    className="h-4 w-4 rounded border-sage-300 accent-emerald-brand"
+                  />
+                  <span>مشاركة الملاحظات مع ولي الأمر</span>
+                </label>
+                <div className="flex justify-end gap-2 pt-2">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    disabled={savingAdminEdit}
+                    onClick={() => setEditingAssessment(null)}
+                  >
+                    إلغاء
+                  </Button>
+                  <Button type="submit" variant="primary" disabled={savingAdminEdit}>
+                    {savingAdminEdit ? 'جاري الحفظ...' : 'حفظ التعديلات'}
+                  </Button>
+                </div>
+              </form>
+            )}
           </Modal>
         </div>
       )}

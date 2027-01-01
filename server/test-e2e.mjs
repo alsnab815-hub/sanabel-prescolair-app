@@ -585,7 +585,7 @@ try {
     token: adminToken,
   });
 
-  // منع المربية من تعديل أو حذف استمارة مصادق عليها نهائياً (403)
+  // منع المربية من تعديل استمارة مصادق عليها نهائياً (403)
   const firstAsm = allSavedForChild1[0];
   const editLocked = await api('/api/teacher/assessments', {
     method: 'POST',
@@ -593,11 +593,6 @@ try {
     body: { childId: ch1Res.json.id, periodId: p1.id, specialty: firstAsm.specialty, results: {} },
   });
   assert.equal(editLocked.status, 403, 'Teacher cannot edit a validated assessment');
-  const delLocked = await api(`/api/teacher/assessments/${firstAsm.id}`, {
-    method: 'DELETE',
-    token: teacherToken,
-  });
-  assert.equal(delLocked.status, 403, 'Teacher cannot delete a validated assessment');
 
   // إعادة الفتح من الإدارة + اختبار تعارض التزامن (409 Conflict) + إعادة المصادقة
   const reopenRes = await api(`/api/admin/assessments/${firstAsm.id}/reopen`, {

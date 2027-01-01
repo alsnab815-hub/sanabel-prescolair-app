@@ -2135,12 +2135,90 @@ export function createSanabelRequestHandler(dbOrRaw, options = {}) {
       }
 
       const adminAssessMatch = pathname.match(/^\/api\/admin\/assessments\/([^/]+)$/);
+      if (adminAssessMatch && method === 'PUT') {
+        const { row: adminUser } = await requireRole(req, 'admin');
+        const assessmentId = adminAssessMatch[1];
+        const existing = await db.get('SELECT * FROM assessments WHERE id = ?', assessmentId);
+        if (!existing) throw new HttpError(404, 'الاستمارة غير موجودة.');
+        const b = await readJsonBody(req);
+        const now = new Date().toISOString();
+        const nextVersion = Number(existing.version || 1) + 1;
+
+        const generalNotes =
+          b.generalNotes !== undefined ? String(b.generalNotes).trim() : existing.general_notes;
+        const difficulties =
+          b.difficulties !== undefined ? String(b.difficulties).trim() : existing.difficulties;
+        const supportNeeded =
+          b.supportNeeded !== undefined ? String(b.supportNeeded).trim() : existing.support_needed;
+        const recommendations =
+          b.recommendations !== undefined
+            ? String(b.recommendations).trim()
+            : existing.recommendations;
+        const shareWithParent =
+          b.shareWithParent !== undefined
+            ? Boolean(b.shareWithParent)
+            : Boolean(existing.share_with_parent);
+
+        await runInTransaction(db, async () => {
+          await db.run(
+            `UPDATE assessments
+             SET general_notes = ?, difficulties = ?, support_needed = ?,
+                 recommendations = ?, share_with_parent = ?,
+                 updated_at = ?, version = ?
+             WHERE id = ?`,
+            generalNotes,
+            difficulties,
+            supportNeeded,
+            recommendations,
+            shareWithParent,
+            now,
+            nextVersion,
+            assessmentId
+          );
+
+          if (b.results && typeof b.results === 'object') {
+            for (const [skillId, status] of Object.entries(b.results)) {
+              if (!VALID_STATUSES.includes(status)) {
+                throw new HttpError(400, 'قيمة التقويم المختارة غير معتمدة.');
+              }
+              await db.run(
+                `UPDATE assessment_results
+                 SET status = ?
+                 WHERE assessment_id = ? AND skill_id = ?`,
+                status,
+                assessmentId,
+                skillId
+              );
+            }
+          }
+        });
+
+        await logActivity(db, {
+          userId: adminUser.id,
+          role: 'admin',
+          eventType: 'assessment_edited_by_admin',
+          childId: existing.child_id,
+          periodId: existing.period_id,
+          specialty: existing.specialty,
+          metadata: { assessmentId, version: nextVersion },
+        });
+        sendJson(res, 200, {
+          ok: true,
+          id: assessmentId,
+          updatedAt: now,
+          version: nextVersion,
+        });
+        return;
+      }
       if (adminAssessMatch && method === 'DELETE') {
         const { row: adminUser } = await requireRole(req, 'admin');
         const assessmentId = adminAssessMatch[1];
         const existing = await db.get('SELECT * FROM assessments WHERE id = ?', assessmentId);
         if (!existing) throw new HttpError(404, 'الاستمارة غير موجودة.');
-        await db.run('DELETE FROM assessments WHERE id = ?', assessmentId);
+        await runInTransaction(db, async () => {
+          await db.run('DELETE FROM assessment_results WHERE assessment_id = ?', assessmentId);
+          await db.run('DELETE FROM assessments WHERE id = ?', assessmentId);
+        });
         await logActivity(db, {
           userId: adminUser.id,
           role: 'admin',
@@ -2150,7 +2228,7 @@ export function createSanabelRequestHandler(dbOrRaw, options = {}) {
           specialty: existing.specialty,
           metadata: { assessmentId },
         });
-        sendJson(res, 200, { ok: true });
+        sendJson(res, 200, { ok: true, deletedId: assessmentId });
         return;
       }
       if (adminAssessMatch && method === 'GET') {
@@ -3736,7 +3814,84 @@ export function createSanabelRequestHandler(dbOrRaw, options = {}) {
         return;
       }
 
-      // حذف مسودة استمارة غير مصادق عليها (للمربية المالكة أو الإدارة فقط)
+      // مصادقة المربية على الاستمارة بعد اكتمال جميع الأجزاء المطلوبة (100%) وإرسالها للإدارة
+      const teacherValidateMatch = pathname.match(/^\/api\/teacher\/assessments\/([^/]+)\/validate$/);
+      if (teacherValidateMatch && method === 'POST') {
+        const { row: user } = await requireRole(req, 'teacher', 'admin');
+        const assessmentId = teacherValidateMatch[1];
+        const existing = await db.get(
+          `SELECT a.*, l.code AS level_code
+           FROM assessments a
+           JOIN levels l ON l.id = a.level_id
+           WHERE a.id = ?`,
+          assessmentId
+        );
+        if (!existing) throw new HttpError(404, 'الاستمارة غير موجودة.');
+        if (user.role === 'teacher') {
+          if (!isTeacherAuthorizedForSpecialty(user, existing.specialty, existing.level_code)) {
+            throw new HttpError(403, 'غير مصرح لك بالمصادقة على هذا التخصص.');
+          }
+          const allowed = await db.get(
+            'SELECT id FROM teacher_assignments WHERE teacher_id = ? AND class_id = ? AND specialty = ?',
+            user.id,
+            existing.class_id,
+            existing.specialty
+          );
+          if (!allowed) {
+            throw new HttpError(403, 'غير مصرح لك بالمصادقة على استمارة خارج أقسامك المسندة.');
+          }
+          if (['validated', 'sent_to_parent', 'viewed_by_parent'].includes(existing.validation_status)) {
+            throw new HttpError(409, 'الاستمارة مصادق عليها أو مرسلة بالفعل من طرف الإدارة.');
+          }
+        }
+
+        const formProgress = await computeSafeTeacherFormProgress(db, {
+          childId: existing.child_id,
+          classId: existing.class_id,
+          levelCode: existing.level_code,
+          schoolYearId: existing.school_year_id,
+          periodId: existing.period_id,
+          specialty: existing.specialty,
+        });
+        if (!formProgress.isFormComplete || formProgress.formCompletionPercent < 100) {
+          throw new HttpError(
+            400,
+            `لا يمكن المصادقة على الاستمارة قبل اكتمال جميع الأجزاء المطلوبة من طرف جميع المربيات والأساتذة (نسبة الاكتمال الحالية: ${formProgress.formCompletionPercent}% — ${formProgress.completedPartsCount}/${formProgress.totalAssignedParts} أجزاء مكتملة).`
+          );
+        }
+
+        const now = new Date().toISOString();
+        const nextVersion = Number(existing.version || 1) + 1;
+        await db.run(
+          `UPDATE assessments
+           SET validation_status = 'submitted', submitted_at = COALESCE(submitted_at, ?), updated_at = ?, version = ?
+           WHERE id = ?`,
+          now,
+          now,
+          nextVersion,
+          assessmentId
+        );
+        await logActivity(db, {
+          userId: user.id,
+          role: user.role,
+          eventType: 'assessment_teacher_validated',
+          childId: existing.child_id,
+          periodId: existing.period_id,
+          specialty: existing.specialty,
+          metadata: { assessmentId, version: nextVersion, formCompletionPercent: 100 },
+        });
+        sendJson(res, 200, {
+          ok: true,
+          id: assessmentId,
+          validationStatus: 'submitted',
+          submittedAt: now,
+          version: nextVersion,
+          formProgress,
+        });
+        return;
+      }
+
+      // حذف نهائي للاستمارة من قاعدة البيانات (للمربية المخوّلة أو الإدارة فقط) مع تنظيف النتائج المرتبطة دون سجلات يتيمة
       const teacherDelMatch = pathname.match(/^\/api\/teacher\/assessments\/([^/]+)$/);
       if (teacherDelMatch && method === 'DELETE') {
         const { row: user } = await requireRole(req, 'teacher', 'admin');
@@ -3750,9 +3905,6 @@ export function createSanabelRequestHandler(dbOrRaw, options = {}) {
         );
         if (!existing) throw new HttpError(404, 'الاستمارة غير موجودة.');
         if (user.role === 'teacher') {
-          if (['validated', 'sent_to_parent', 'viewed_by_parent'].includes(existing.validation_status)) {
-            throw new HttpError(403, 'لا يمكن حذف استمارة مصادق عليها أو مرسلة من طرف الإدارة.');
-          }
           if (!isTeacherAuthorizedForSpecialty(user, existing.specialty, existing.level_code)) {
             throw new HttpError(403, 'غير مصرح لك بحذف استمارة خارج تخصصك.');
           }
@@ -3766,7 +3918,10 @@ export function createSanabelRequestHandler(dbOrRaw, options = {}) {
             throw new HttpError(403, 'غير مصرح لك بحذف استمارة خارج أقسامك المسندة.');
           }
         }
-        await db.run('DELETE FROM assessments WHERE id = ?', assessmentId);
+        await runInTransaction(db, async () => {
+          await db.run('DELETE FROM assessment_results WHERE assessment_id = ?', assessmentId);
+          await db.run('DELETE FROM assessments WHERE id = ?', assessmentId);
+        });
         await logActivity(db, {
           userId: user.id,
           role: user.role,
@@ -3776,7 +3931,7 @@ export function createSanabelRequestHandler(dbOrRaw, options = {}) {
           specialty: existing.specialty,
           metadata: { assessmentId },
         });
-        sendJson(res, 200, { ok: true });
+        sendJson(res, 200, { ok: true, deletedId: assessmentId });
         return;
       }
 

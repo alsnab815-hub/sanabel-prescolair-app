@@ -5,6 +5,7 @@ import {
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
+  Edit3,
   Lock,
   Save,
   Send,
@@ -401,9 +402,53 @@ export function EducatorFormPage() {
     }
   };
 
-  const handleDeleteDraft = async () => {
+  const handleValidateCompleted = async () => {
     if (!assessmentId || isLockedValidated) return;
-    if (!window.confirm('هل تريد حذف هذه المسودة نهائياً؟ لا يمكن التراجع عن هذا الإجراء.')) {
+    if (formProgress && (!formProgress.isFormComplete || formProgress.formCompletionPercent < 100)) {
+      notify(
+        `لا يمكن المصادقة قبل اكتمال جميع الأجزاء المطلوبة من جميع المربيات والأساتذة (الاكتمال الحالي: ${formProgress.formCompletionPercent}%).`,
+        'warning'
+      );
+      return;
+    }
+    if (
+      !window.confirm(
+        'الاستمارة مكتملة 100%. هل تؤكد المصادقة عليها وإرسالها إلى الإدارة للمصادقة النهائية؟'
+      )
+    ) {
+      return;
+    }
+    try {
+      setSaving(true);
+      const res = await apiRequest<{
+        ok: boolean;
+        validationStatus: ValidationStatus;
+        version?: number;
+        formProgress?: TeacherFormProgressSummaryDto;
+      }>(`/api/teacher/assessments/${assessmentId}/validate`, { method: 'POST' });
+      setValidationStatus(res.validationStatus);
+      if (res.version !== undefined) setAssessmentVersion(res.version);
+      if (res.formProgress) setFormProgress(res.formProgress);
+      const msg = 'تمت المصادقة على الاستمارة المكتملة وإرسالها إلى الإدارة بنجاح.';
+      setSaveBanner({ tone: 'success', text: msg });
+      notify(msg);
+      await loadWorkspace();
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'تعذّرت المصادقة على الاستمارة.';
+      setSaveBanner({ tone: 'error', text: msg });
+      notify(msg, 'error');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleDeleteAssessment = async () => {
+    if (!assessmentId) return;
+    if (
+      !window.confirm(
+        'تحذير: سيتم حذف هذه الاستمارة نهائياً من قاعدة البيانات وستختفي من واجهة المربية والإدارة وولي الأمر. هل تؤكد الحذف النهائي؟'
+      )
+    ) {
       return;
     }
     try {
@@ -418,10 +463,11 @@ export function EducatorFormPage() {
       setSupportNeeded('');
       setRecommendations('');
       setLastUpdatedAt(null);
-      notify('تم حذف المسودة بنجاح.');
+      setSaveBanner({ tone: 'success', text: 'تم حذف الاستمارة نهائياً من قاعدة البيانات.' });
+      notify('تم حذف الاستمارة نهائياً من جميع الواجهات.');
       await loadWorkspace();
     } catch (err) {
-      notify(err instanceof Error ? err.message : 'تعذّر حذف المسودة.', 'error');
+      notify(err instanceof Error ? err.message : 'تعذّر حذف الاستمارة.', 'error');
     } finally {
       setSaving(false);
     }
@@ -933,15 +979,16 @@ export function EducatorFormPage() {
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2">
-                  {assessmentId && !isLockedValidated && (
+                  {assessmentId && (
                     <Button
                       variant="outline"
                       size="md"
-                      onClick={() => void handleDeleteDraft()}
+                      onClick={() => void handleDeleteAssessment()}
                       disabled={saving}
-                      title="حذف المسودة"
+                      title="حذف الاستمارة نهائياً من قاعدة البيانات وجميع الواجهات"
                     >
                       <Trash2 className="h-4 w-4 text-red-600" />
+                      <span className="text-red-700">حذف</span>
                     </Button>
                   )}
                   {workspace.children.length > 1 && (
@@ -965,10 +1012,36 @@ export function EducatorFormPage() {
                         size="md"
                         onClick={() => void handleSave(false)}
                         disabled={saving}
+                        title="تعديل وحفظ الجزء المكلف به"
                       >
-                        <Save className="h-4 w-4" />
-                        <span>{saving ? loc.savingLabel : loc.saveButtonLabel}</span>
+                        {assessmentId ? <Edit3 className="h-4 w-4" /> : <Save className="h-4 w-4" />}
+                        <span>
+                          {saving
+                            ? loc.savingLabel
+                            : assessmentId
+                              ? 'تعديل وحفظ'
+                              : loc.saveButtonLabel}
+                        </span>
                       </Button>
+                      {assessmentId && (
+                        <Button
+                          variant="outline"
+                          size="md"
+                          onClick={() => void handleValidateCompleted()}
+                          disabled={saving}
+                          className={
+                            formProgress && !formProgress.isFormComplete ? 'opacity-65' : ''
+                          }
+                          title={
+                            formProgress && !formProgress.isFormComplete
+                              ? `المصادقة متاحة فقط عند اكتمال 100% من جميع الأجزاء (الحالي: ${formProgress.formCompletionPercent}%)`
+                              : 'المصادقة على الاستمارة المكتملة'
+                          }
+                        >
+                          <CheckCircle2 className="h-4 w-4 text-emerald-700" />
+                          <span>مصادقة</span>
+                        </Button>
+                      )}
                       <Button
                         variant="primary"
                         size="md"

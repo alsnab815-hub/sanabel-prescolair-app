@@ -498,7 +498,98 @@ try {
   assert.equal(rCor3.json.formProgress.isFormComplete, true);
   assert.equal(rCor3.json.formProgress.formCompletionPercent, 100);
 
-  console.log(`✓ [3/3] حالة عدة أساتذة (4 أجزاء): تدرّج دقيق (${pct1}% -> ${pct2}% -> ${pct3}% -> 100%) واكتمال فعلي عند إنهاء الجميع`);
+  // اختبار مصادقة المربية على الاستمارة بعد 100% -> ينجح، وتعديل الإدارة -> ينجح
+  const tValOk = await api(`/api/teacher/assessments/${rCor3.json.assessment.id}/validate`, {
+    method: 'POST',
+    token: ar3Tok,
+  });
+  assert.equal(tValOk.status, 200, 'Educator can validate completed (100%) assessment to Admin');
+
+  const adminEdit = await api(`/api/admin/assessments/${rCor3.json.assessment.id}`, {
+    method: 'PUT',
+    token: adminToken,
+    body: {
+      generalNotes: 'ملاحظة معدّلة من طرف الإدارة.',
+      recommendations: 'توصية تربوية من الإدارة.',
+    },
+  });
+  assert.equal(adminEdit.status, 200, 'Admin can edit assessment notes');
+
+  // المصادقة النهائية والإرسال لولي الأمر ثم اختبار الحذف النهائي وانعكاسه على جميع الواجهات دون سجلات يتيمة
+  const p3Cred = ch3.json.generatedCredentials;
+  const p3Tok = (
+    await api('/api/auth/login', {
+      method: 'POST',
+      body: { identifier: p3Cred.username, password: p3Cred.temporaryPassword },
+    })
+  ).json.token;
+
+  // منع ولي الأمر من التعديل أو المصادقة أو الحذف (403)
+  assert.equal(
+    (await api(`/api/admin/assessments/${rCor3.json.assessment.id}`, { method: 'PUT', token: p3Tok, body: { generalNotes: 'hack' } })).status,
+    403
+  );
+  assert.equal(
+    (await api(`/api/teacher/assessments/${rCor3.json.assessment.id}`, { method: 'DELETE', token: p3Tok })).status,
+    403
+  );
+
+  assert.equal(
+    (await api(`/api/admin/assessments/${rCor3.json.assessment.id}/validate`, { method: 'POST', token: adminToken })).status,
+    200
+  );
+  assert.equal(
+    (await api(`/api/admin/assessments/${rCor3.json.assessment.id}/send-to-parent`, { method: 'POST', token: adminToken })).status,
+    200
+  );
+
+  const p3BeforeDel = await api('/api/parent/portal', { token: p3Tok });
+  assert.equal(p3BeforeDel.status, 200);
+  assert.equal(
+    p3BeforeDel.json.sections.find((s) => s.specialty === 'Coran').evaluated,
+    true
+  );
+
+  // حذف الاستمارة نهائياً من حساب المربية -> تختفي من قاعدة البيانات (0 سجلات يتيمة) ومن الإدارة والمربية وولي الأمر، مع بقاء الطفل وولي الأمر
+  const delCor3 = await api(`/api/teacher/assessments/${rCor3.json.assessment.id}`, {
+    method: 'DELETE',
+    token: ar3Tok,
+  });
+  assert.equal(delCor3.status, 200);
+
+  const orphanResults = db
+    .prepare('SELECT COUNT(*) AS c FROM assessment_results WHERE assessment_id = ?')
+    .get(rCor3.json.assessment.id).c;
+  assert.equal(orphanResults, 0, 'No orphan assessment_results after permanent delete');
+
+  const p3AfterDel = await api('/api/parent/portal', { token: p3Tok });
+  assert.equal(p3AfterDel.status, 200);
+  assert.equal(p3AfterDel.json.selectedChild.id, ch3.json.id, 'Child and parent link must be preserved');
+  assert.equal(
+    p3AfterDel.json.sections.find((s) => s.specialty === 'Coran').evaluated,
+    false,
+    'Deleted assessment must disappear immediately from Parent portal'
+  );
+
+  const adminAfterDel = await api('/api/admin/bootstrap', { token: adminToken });
+  assert.equal(
+    adminAfterDel.json.assessments.some((a) => a.id === rCor3.json.assessment.id),
+    false,
+    'Deleted assessment must disappear immediately from Admin panel'
+  );
+
+  // وحذف من حساب الإدارة أيضاً
+  const delFr3ByAdmin = await api(`/api/admin/assessments/${rFr3.json.assessment.id}`, {
+    method: 'DELETE',
+    token: adminToken,
+  });
+  assert.equal(delFr3ByAdmin.status, 200);
+  const orphanFr3 = db
+    .prepare('SELECT COUNT(*) AS c FROM assessment_results WHERE assessment_id = ?')
+    .get(rFr3.json.assessment.id).c;
+  assert.equal(orphanFr3, 0);
+
+  console.log(`✓ [3/3] حالة عدة أساتذة (4 أجزاء): تدرّج دقيق (${pct1}% -> ${pct2}% -> ${pct3}% -> 100%)، تعديل الإدارة، مصادقة المربية، وحذف نهائي نظيف`);
   console.log('\n==========================================================');
   console.log('ALL MULTI-EDUCATOR COMPLETION WORKFLOW TESTS PASSED (3/3)');
   console.log('==========================================================');
