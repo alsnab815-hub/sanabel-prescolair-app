@@ -213,6 +213,10 @@ export function createPostgresPool(connectionString, extraOptions = {}) {
         ? { rejectUnauthorized: false }
         : false;
 
+  const isServerless = Boolean(process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME);
+  const defaultMax = isServerless ? 2 : 4;
+  const defaultIdleMs = isServerless ? 5_000 : 10_000;
+
   const pool = new Pool({
     host: cfg.host,
     port: cfg.port,
@@ -220,8 +224,8 @@ export function createPostgresPool(connectionString, extraOptions = {}) {
     password: cfg.password,
     database: cfg.database,
     ssl: useSsl,
-    max: Number(extraOptions.max || process.env.PG_POOL_MAX || 10),
-    idleTimeoutMillis: Number(extraOptions.idleTimeoutMillis || 20_000),
+    max: Number(extraOptions.max || process.env.PG_POOL_MAX || defaultMax),
+    idleTimeoutMillis: Number(extraOptions.idleTimeoutMillis || defaultIdleMs),
     connectionTimeoutMillis: Number(extraOptions.connectionTimeoutMillis || 15_000),
     allowExitOnIdle: true,
   });
