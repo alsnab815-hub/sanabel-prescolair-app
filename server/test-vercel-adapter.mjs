@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { Readable } from 'node:stream';
 import vercelHandler, { closeVercelPoolForTests } from '../api/index.mjs';
+import { classifyPostgresError, parseSafePostgresConfig } from './pgAdapter.mjs';
 
 function loadDotEnvIfPresent() {
   const envPath = path.resolve(process.cwd(), '.env');
@@ -79,6 +80,32 @@ async function main() {
   }
 
   console.log('=== Vercel Serverless Adapter Live Verification (Supabase PostgreSQL) ===');
+
+  // 0. اختبار تحليل DATABASE_URL المرن (علامات تنصيص، بادئة DATABASE_URL=، ?sslmode=require، @ داخل كلمة المرور)
+  const c1 = parseSafePostgresConfig(
+    '  "DATABASE_URL=postgresql://postgres.ref:MyP@ss#123@aws-1-eu-west-1.pooler.supabase.com:5432/postgres?sslmode=require"  '
+  );
+  assert.equal(c1.host, 'aws-1-eu-west-1.pooler.supabase.com');
+  assert.equal(c1.port, 5432);
+  assert.equal(c1.user, 'postgres.ref');
+  assert.equal(c1.password, 'MyP@ss#123');
+  assert.equal(c1.database, 'postgres');
+
+  // اختبار التشخيص الآمن عند غياب DATABASE_URL دون كشف أي أسرار
+  const savedDbUrl = process.env.DATABASE_URL;
+  try {
+    delete process.env.DATABASE_URL;
+    const missingHealth = await invokeVercel({ url: '/api/index.mjs?__path=health' });
+    assert.equal(missingHealth.status, 503);
+    assert.equal(missingHealth.json.diagnosticCode, 'MISSING_DATABASE_URL');
+    assert.equal(missingHealth.json.env.hasDatabaseUrl, false);
+    assert.ok(!JSON.stringify(missingHealth.json).includes('password'));
+  } finally {
+    process.env.DATABASE_URL = savedDbUrl;
+  }
+  const authDiag = classifyPostgresError({ code: '28P01', message: 'password authentication failed' });
+  assert.equal(authDiag.diagnosticCode, 'AUTH_FAILED');
+  console.log('✓ [0/6] تحليل DATABASE_URL المرن (sslmode/quotes/@) والتشخيص الآمن يعملان بدقة');
 
   try {
     // 1. GET /api/health عبر إعادة توجيه vercel.json

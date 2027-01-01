@@ -42,6 +42,135 @@ export function redactConnectionString(url) {
 }
 
 /**
+ * تنظيف وتحليل DATABASE_URL بأمان (يعالج المسافات، علامات التنصيص، بادئة DATABASE_URL= العرضية،
+ * الرموز الخاصة غير المرمّزة في كلمة المرور مثل @، ويمنع تعارض sslmode=require في pg v8.20+).
+ * لا يكشف كلمة المرور في أي رسالة خطأ.
+ */
+export function parseSafePostgresConfig(rawUrl) {
+  let cleaned = String(rawUrl || '').trim();
+  const stripQuotes = (s) =>
+    (s.startsWith('"') && s.endsWith('"')) || (s.startsWith("'") && s.endsWith("'"))
+      ? s.slice(1, -1).trim()
+      : s;
+  cleaned = stripQuotes(cleaned);
+  if (/^DATABASE_URL\s*=/i.test(cleaned)) {
+    cleaned = cleaned.replace(/^DATABASE_URL\s*=\s*/i, '').trim();
+  }
+  cleaned = stripQuotes(cleaned);
+  if (!cleaned) {
+    const err = new Error('متغير البيئة DATABASE_URL غير محدد.');
+    err.diagnosticCode = 'MISSING_DATABASE_URL';
+    throw err;
+  }
+
+  // تحليل آمن يتحمل وجود @ داخل كلمة المرور (باستخدام آخر @ قبل اسم المضيف)
+  const m = cleaned.match(/^(postgresql?:\/\/)([^:@\s]+):(.*)@([^@/?#\s]+)(\/[^?#\s]*)?(\?[^#\s]*)?$/i);
+  if (!m) {
+    const err = new Error('صيغة DATABASE_URL غير صالحة.');
+    err.diagnosticCode = 'INVALID_URL_FORMAT';
+    throw err;
+  }
+
+  const [, , rawUser, rawPass, hostPort, rawDbPath = '/postgres'] = m;
+  const colonIdx = hostPort.lastIndexOf(':');
+  const host = colonIdx > 0 ? hostPort.slice(0, colonIdx) : hostPort;
+  const port = colonIdx > 0 ? Number(hostPort.slice(colonIdx + 1)) || 5432 : 5432;
+  const database = rawDbPath.replace(/^\/+/, '') || 'postgres';
+
+  let user = rawUser;
+  let password = rawPass;
+  try {
+    user = decodeURIComponent(rawUser);
+  } catch {
+    // keep rawUser
+  }
+  try {
+    password = decodeURIComponent(rawPass);
+  } catch {
+    // keep rawPass if it has literal %
+  }
+
+  const isLocal = /^(localhost|127\.0\.0\.1)$/i.test(host);
+
+  return {
+    host,
+    port,
+    user,
+    password,
+    database,
+    isLocal,
+    safeTarget: `${host}:${port}/${database}`,
+  };
+}
+
+/**
+ * تصنيف أخطاء الاتصال بـ PostgreSQL بشكل آمن تماماً دون كشف أي أسرار أو كلمات مرور.
+ */
+export function classifyPostgresError(err) {
+  const msg = String(err?.message || err || '');
+  const code = String(err?.code || '');
+  const existingDiag = err?.diagnosticCode;
+
+  if (existingDiag) {
+    return {
+      diagnosticCode: existingDiag,
+      pgCode: code || null,
+      safeHint:
+        existingDiag === 'MISSING_DATABASE_URL'
+          ? 'متغير DATABASE_URL غير مضبوط في إعدادات البيئة.'
+          : 'صيغة DATABASE_URL غير صحيحة (تحقق من عدم وجود مسافات أو نص زائد).',
+    };
+  }
+  if (code === '28P01' || /password authentication failed/i.test(msg)) {
+    return {
+      diagnosticCode: 'AUTH_FAILED',
+      pgCode: code || '28P01',
+      safeHint: 'فشلت مصادقة قاعدة البيانات (تحقق من كلمة المرور أو اسم مستخدم Session Pooler).',
+    };
+  }
+  if (/SELF_SIGNED_CERT|unable to verify|certificate/i.test(msg) || code === 'SELF_SIGNED_CERT_IN_CHAIN') {
+    return {
+      diagnosticCode: 'SSL_ERROR',
+      pgCode: code || 'SSL',
+      safeHint: 'خطأ في شهادة SSL مع خادم PostgreSQL.',
+    };
+  }
+  if (/timeout|ETIMEDOUT/i.test(msg) || code === 'ETIMEDOUT') {
+    return {
+      diagnosticCode: 'CONNECTION_TIMEOUT',
+      pgCode: code || 'ETIMEDOUT',
+      safeHint: 'انتهت مهلة الاتصال بخادم Supabase (تحقق من استخدام Session Pooler منفذ 5432).',
+    };
+  }
+  if (/ENOTFOUND|ECONNREFUSED|EHOSTUNREACH|EAI_AGAIN/i.test(msg) || ['ENOTFOUND', 'ECONNREFUSED', 'EAI_AGAIN'].includes(code)) {
+    return {
+      diagnosticCode: 'HOST_UNREACHABLE',
+      pgCode: code || 'ENOTFOUND',
+      safeHint: 'تعذّر الوصول إلى عنوان خادم Supabase (تحقق من اسم المضيف والمنفذ 5432).',
+    };
+  }
+  if (/غير مهيأة بالكامل|الجداول الناقصة/i.test(msg)) {
+    return {
+      diagnosticCode: 'SCHEMA_MISSING',
+      pgCode: code || null,
+      safeHint: 'بعض الجداول المطلوبة غير موجودة في مخطط public.',
+    };
+  }
+  if (code === 'XX000' || /Tenant or user not found/i.test(msg)) {
+    return {
+      diagnosticCode: 'TENANT_OR_USER_NOT_FOUND',
+      pgCode: code || 'XX000',
+      safeHint: 'اسم مستخدم Supabase Pooler غير مطابق (يجب أن يكون بصيغة postgres.<project_ref>).',
+    };
+  }
+  return {
+    diagnosticCode: 'DB_CONNECTION_ERROR',
+    pgCode: code || null,
+    safeHint: 'تعذّر الاتصال بقاعدة البيانات السحابية.',
+  };
+}
+
+/**
  * تحويل معاملات SQL من نمط SQLite (?) إلى نمط PostgreSQL ($1, $2, ...)
  * مع تجاهل أي علامة استفهام داخل النصوص المقتبسة ('...').
  */
@@ -71,29 +200,39 @@ export function convertSqlitePlaceholdersToPg(sql) {
 }
 
 /**
- * إنشاء مجمع اتصالات PostgreSQL مهيأ لـ Supabase (مع SSL وتجميع اتصالات آمن).
+ * إنشاء مجمع اتصالات PostgreSQL مهيأ لـ Supabase وبيئات Serverless (Vercel / Render / SKYHOST).
+ * يمرر إعدادات host/port/user/password/database/ssl صراحةً لتفادي تعارض sslmode=require في pg v8.20+.
  */
 export function createPostgresPool(connectionString, extraOptions = {}) {
-  if (!connectionString || !String(connectionString).trim()) {
-    throw new Error(
-      'فشل الاتصال بـ PostgreSQL: متغير البيئة DATABASE_URL غير محدد.'
-    );
-  }
+  const cfg = parseSafePostgresConfig(connectionString);
 
   const useSsl =
     extraOptions.ssl !== undefined
       ? extraOptions.ssl
-      : !/localhost|127\.0\.0\.1/i.test(connectionString)
+      : !cfg.isLocal
         ? { rejectUnauthorized: false }
         : false;
 
-  return new Pool({
-    connectionString,
+  const pool = new Pool({
+    host: cfg.host,
+    port: cfg.port,
+    user: cfg.user,
+    password: cfg.password,
+    database: cfg.database,
     ssl: useSsl,
-    max: Number(process.env.PG_POOL_MAX || 10),
-    idleTimeoutMillis: 30_000,
-    connectionTimeoutMillis: Number(extraOptions.connectionTimeoutMillis || 8_000),
+    max: Number(extraOptions.max || process.env.PG_POOL_MAX || 10),
+    idleTimeoutMillis: Number(extraOptions.idleTimeoutMillis || 20_000),
+    connectionTimeoutMillis: Number(extraOptions.connectionTimeoutMillis || 15_000),
+    allowExitOnIdle: true,
   });
+
+  // منع تعطل العملية السحابية عند إغلاق اتصال خامل من طرف Supabase Supavisor
+  pool.on('error', (err) => {
+    const info = classifyPostgresError(err);
+    console.error(`[SANABEL PG POOL IDLE ERROR] ${info.diagnosticCode} (${info.pgCode || 'no-code'})`);
+  });
+
+  return pool;
 }
 
 /**
@@ -112,9 +251,11 @@ export async function verifyPostgresConnectionAndSchema(pool, { requireTables = 
     const missingTables = REQUIRED_SANABEL_TABLES.filter((t) => !existing.has(t));
 
     if (requireTables && missingTables.length > 0) {
-      throw new Error(
+      const err = new Error(
         `قاعدة PostgreSQL متصلة لكنها غير مهيأة بالكامل — الجداول الناقصة (${missingTables.length}): ${missingTables.join(', ')}`
       );
+      err.diagnosticCode = 'SCHEMA_MISSING';
+      throw err;
     }
 
     return {
@@ -126,7 +267,10 @@ export async function verifyPostgresConnectionAndSchema(pool, { requireTables = 
     };
   } catch (err) {
     const safeMsg = String(err?.message || err).replace(/:([^:@/\s]+)@/g, ':***@');
-    throw new Error(`تعذّر التحقق من قاعدة PostgreSQL: ${safeMsg}`);
+    const wrapped = new Error(`تعذّر التحقق من قاعدة PostgreSQL: ${safeMsg}`);
+    wrapped.code = err?.code;
+    wrapped.diagnosticCode = err?.diagnosticCode;
+    throw wrapped;
   } finally {
     if (client) client.release();
   }
@@ -141,7 +285,6 @@ export async function withPgUserContext(pool, { userId, role }, fn) {
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
-    // خفض الامتياز مؤقتاً داخل المعاملة إلى الدور authenticated الخاضع لـ RLS إن كان متاحاً
     await client.query(`
       DO $$
       BEGIN

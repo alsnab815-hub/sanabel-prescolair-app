@@ -1,6 +1,7 @@
 import { URL } from 'node:url';
 import { openConfiguredDatabase } from '../server/database.mjs';
 import { createSanabelRequestHandler } from '../server/app.mjs';
+import { classifyPostgresError, parseSafePostgresConfig } from '../server/pgAdapter.mjs';
 import { sanitizeErrorForLog } from '../server/security.mjs';
 
 export const config = {
@@ -13,13 +14,11 @@ let cachedContextPromise = null;
 
 async function getServerlessHandler() {
   if (!cachedContextPromise) {
-    // حجم مجمع اتصالات متوازن لبيئة Vercel Serverless + Supabase Session Pooler
-    if (!process.env.PG_POOL_MAX) {
-      process.env.PG_POOL_MAX = '5';
-    }
     cachedContextPromise = openConfiguredDatabase({
       driver: 'postgres',
       requireTables: true,
+      pgPoolMax: Number(process.env.PG_POOL_MAX || 5),
+      connectionTimeoutMillis: 15_000,
     })
       .then((configured) => ({
         configured,
@@ -53,13 +52,79 @@ function normalizeVercelApiUrl(rawUrl) {
   return rawUrl || '/api';
 }
 
+/**
+ * فحص تشخيصي آمن لإعدادات البيئة دون كشف أي كلمة مرور أو اسم مستخدم أو رابط سري.
+ */
+function buildSafeEnvDiagnostics() {
+  const hasDatabaseUrl = Boolean(String(process.env.DATABASE_URL || '').trim());
+  const dbDriver = String(process.env.DB_DRIVER || 'postgres').trim().toLowerCase();
+  let urlFormatValid = false;
+  let targetHost = null;
+  let targetPort = null;
+  if (hasDatabaseUrl) {
+    try {
+      const cfg = parseSafePostgresConfig(process.env.DATABASE_URL);
+      urlFormatValid = true;
+      targetHost = cfg.host;
+      targetPort = cfg.port;
+    } catch {
+      urlFormatValid = false;
+    }
+  }
+  return {
+    hasDatabaseUrl,
+    urlFormatValid,
+    dbDriver,
+    targetHost,
+    targetPort,
+    vercelRegion: process.env.VERCEL_REGION || null,
+  };
+}
+
 export default async function handler(req, res) {
+  const normalizedUrl = normalizeVercelApiUrl(req.url);
+  req.url = normalizedUrl;
+
+  // فحص صحة وتشخيص آمن على /api/health حتى لو تعذّر اتصال قاعدة البيانات (دون كشف أي أسرار)
+  if (
+    (req.method || 'GET').toUpperCase() === 'GET' &&
+    normalizedUrl.split('?')[0] === '/api/health'
+  ) {
+    const envDiag = buildSafeEnvDiagnostics();
+    try {
+      const { handle } = await getServerlessHandler();
+      await handle(req, res);
+      return;
+    } catch (err) {
+      const diag = classifyPostgresError(err);
+      console.error('[SANABEL VERCEL HEALTH ERROR]', diag.diagnosticCode, sanitizeErrorForLog(err));
+      if (!res.headersSent) {
+        res.writeHead(503, {
+          'Content-Type': 'application/json; charset=utf-8',
+          'Cache-Control': 'no-store',
+        });
+        res.end(
+          JSON.stringify({
+            ok: false,
+            institution: 'Institution Al-Sanabel',
+            dbConnected: false,
+            diagnosticCode: diag.diagnosticCode,
+            pgCode: diag.pgCode,
+            hint: diag.safeHint,
+            env: envDiag,
+          })
+        );
+      }
+      return;
+    }
+  }
+
   try {
-    req.url = normalizeVercelApiUrl(req.url);
     const { handle } = await getServerlessHandler();
     await handle(req, res);
   } catch (err) {
-    console.error('[SANABEL VERCEL API ERROR]', sanitizeErrorForLog(err));
+    const diag = classifyPostgresError(err);
+    console.error('[SANABEL VERCEL API ERROR]', diag.diagnosticCode, sanitizeErrorForLog(err));
     if (!res.headersSent) {
       res.writeHead(500, {
         'Content-Type': 'application/json; charset=utf-8',
@@ -67,8 +132,9 @@ export default async function handler(req, res) {
       });
       res.end(
         JSON.stringify({
-          error:
-            'تعذّر الاتصال بخادم قاعدة البيانات السحابية. يرجى التحقق من متغيرات البيئة DATABASE_URL في Vercel.',
+          error: `${diag.safeHint} (${diag.diagnosticCode})`,
+          diagnosticCode: diag.diagnosticCode,
+          pgCode: diag.pgCode,
         })
       );
     }

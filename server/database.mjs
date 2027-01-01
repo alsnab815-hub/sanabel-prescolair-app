@@ -43,15 +43,18 @@ export async function openConfiguredDatabase(options = {}) {
   }
 
   if (driver === 'postgres' || driver === 'postgresql') {
-    const databaseUrl = options.databaseUrl ?? process.env.DATABASE_URL ?? '';
+    const databaseUrl = String(options.databaseUrl ?? process.env.DATABASE_URL ?? '').trim();
     if (!databaseUrl) {
-      throw new Error(
+      const err = new Error(
         'تم طلب التشغيل بقاعدة PostgreSQL (DB_DRIVER=postgres) لكن متغير DATABASE_URL غير مضبوط. لن يتم الانتقال تلقائياً إلى قاعدة أخرى.'
       );
+      err.diagnosticCode = 'MISSING_DATABASE_URL';
+      throw err;
     }
 
     const pgPool = createPostgresPool(databaseUrl, {
       connectionTimeoutMillis: options.connectionTimeoutMillis,
+      max: options.pgPoolMax,
     });
     try {
       const check = await verifyPostgresConnectionAndSchema(pgPool, {
