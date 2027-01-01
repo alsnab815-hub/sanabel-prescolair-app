@@ -132,6 +132,91 @@ try {
     200
   );
 
+  // التحقق من قاعدة اسم المستخدم من كلمة واحدة للأطفال ومعالجة التكرار (بدون مسافات)
+  assert.ok(!/\s/.test(childCred.username), `Child username must be a single word without spaces: ${childCred.username}`);
+  const childDup = await req(inst.baseUrl, '/api/admin/children', {
+    method: 'POST',
+    token: adminToken,
+    body: { fullName: 'سلمى بنعلي', classId: clsPS.id },
+  });
+  assert.equal(childDup.status, 201);
+  assert.equal(childDup.json.generatedCredentials.username, `${childCred.username}2`);
+
+  // اختبار طباعة بيانات دخول الأساتذة جماعياً (بدون تغيير كلمات المرور) + تعديل اسم المستخدم + تجديد كلمة المرور
+  const teacherBatchPrint = await req(inst.baseUrl, '/api/admin/teachers/credentials/reset', {
+    method: 'POST',
+    token: adminToken,
+    body: { teacherIds: [teacherRes.json.id], resetPasswords: false },
+  });
+  assert.equal(teacherBatchPrint.status, 200);
+  assert.equal(
+    teacherBatchPrint.json.credentials[0].temporaryPassword,
+    teacherCred.temporaryPassword,
+    'Teacher batch print must return existing PIN without changing password'
+  );
+
+  // تعديل اسم مستخدم الأستاذة مع الاحتفاظ بكلمة المرور الحالية
+  const renameTeacher = await req(inst.baseUrl, `/api/admin/teachers/${teacherRes.json.id}`, {
+    method: 'PUT',
+    token: adminToken,
+    body: {
+      fullName: 'أ. فاطمة الزهراء',
+      username: 'fatima.renamed',
+      specialties: ['Arabe'],
+      levels: ['PS', 'MS'],
+    },
+  });
+  assert.equal(renameTeacher.status, 200);
+  assert.equal(
+    (
+      await req(inst.baseUrl, '/api/auth/login', {
+        method: 'POST',
+        body: { identifier: 'fatima.renamed', password: teacherCred.temporaryPassword },
+      })
+    ).status,
+    200,
+    'Teacher must be able to login with new username and old password'
+  );
+  // إعادة الاسم الأصلي لمتابعة باقي الاختبارات
+  await req(inst.baseUrl, `/api/admin/teachers/${teacherRes.json.id}`, {
+    method: 'PUT',
+    token: adminToken,
+    body: {
+      fullName: 'أ. فاطمة الزهراء',
+      username: teacherCred.username,
+      specialties: ['Arabe'],
+      levels: ['PS', 'MS'],
+    },
+  });
+
+  // منع غير المدير (ولي أمر أو أستاذ) من استخدام نقاط إدارة بيانات الدخول (403)
+  const parentTokTmp = (
+    await req(inst.baseUrl, '/api/auth/login', {
+      method: 'POST',
+      body: { identifier: childCred.username, password: childCred.temporaryPassword },
+    })
+  ).json.token;
+  assert.equal(
+    (
+      await req(inst.baseUrl, '/api/admin/teachers/credentials/reset', {
+        method: 'POST',
+        token: parentTokTmp,
+        body: { resetPasswords: false },
+      })
+    ).status,
+    403
+  );
+  assert.equal(
+    (
+      await req(inst.baseUrl, `/api/admin/teachers/${teacherRes.json.id}/reset-password`, {
+        method: 'POST',
+        token: parentTokTmp,
+        body: {},
+      })
+    ).status,
+    403
+  );
+
   // تعديل بيانات الطفل (تغيير الاسم والقسم والمستوى) -> لا تتغير بيانات الدخول
   const editChild = await req(inst.baseUrl, `/api/admin/children/${childRes.json.id}`, {
     method: 'PUT',

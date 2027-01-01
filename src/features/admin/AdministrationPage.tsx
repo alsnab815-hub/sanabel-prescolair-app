@@ -683,6 +683,38 @@ export function AdministrationPage() {
     }
   };
 
+  const handlePrintAllTeachersCredentials = async (list: TeacherDto[]) => {
+    if (!data || list.length === 0) return;
+    try {
+      setBusyActionId('print_all_teachers');
+      const res = await apiRequest<{
+        ok: boolean;
+        institution: AdminBootstrapResponse['institution'];
+        credentials: TeacherGeneratedCredentialDto[];
+      }>('/api/admin/teachers/credentials/reset', {
+        method: 'POST',
+        body: JSON.stringify({
+          teacherIds: list.map((t) => t.id),
+          resetPasswords: false,
+        }),
+      });
+      const enriched = res.credentials.map((c) => ({
+        ...c,
+        temporaryPassword: c.temporaryPassword || teacherSessionPasswords[c.teacherId] || null,
+      }));
+      const opened = printTeacherCredentialsBatch(res.institution, enriched);
+      if (!opened) {
+        notify('يرجى السماح بالنوافذ المنبثقة لفتح وثيقة الطباعة A4.', 'warning');
+      } else {
+        notify(`تم تجهيز وثيقة بيانات الدخول لـ ${enriched.length} مربية/أستاذ للطباعة على ورق A4 (دون تغيير أي كلمة مرور).`);
+      }
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'تعذّر تجهيز وثيقة طباعة بيانات الدخول.', 'error');
+    } finally {
+      setBusyActionId(null);
+    }
+  };
+
   const handlePrintSingleTeacherCredentials = async (t: TeacherDto) => {
     if (!data) return;
     const knownPin = teacherSessionPasswords[t.id] || t.savedPin || null;
@@ -1401,6 +1433,14 @@ export function AdministrationPage() {
               </select>
             </div>
             <div className="flex flex-wrap items-center gap-2">
+              <Button
+                variant="outline"
+                disabled={busyActionId === 'print_all_teachers' || filteredTeachers.length === 0}
+                onClick={() => void handlePrintAllTeachersCredentials(filteredTeachers)}
+              >
+                <KeyRound className="h-4 w-4 text-emerald-brand" />
+                طباعة جميع بيانات الدخول (A4)
+              </Button>
               <Button
                 variant="outline"
                 onClick={() => {
@@ -2453,14 +2493,17 @@ export function AdministrationPage() {
         </div>
       )}
 
-      {/* نافذة عرض تفاصيل حساب المربية / الأستاذ */}
+      {/* نافذة معاينة بيانات الدخول وتفاصيل حساب المربية / الأستاذ */}
       <Modal
         open={Boolean(viewingTeacher)}
         onClose={() => setViewingTeacher(null)}
-        title="تفاصيل حساب المربية / الأستاذ"
+        title="معاينة بيانات الدخول وتفاصيل المربية / الأستاذ"
         size="md"
       >
-        {viewingTeacher && (
+        {viewingTeacher && (() => {
+          const currentPin =
+            teacherSessionPasswords[viewingTeacher.id] || viewingTeacher.savedPin || null;
+          return (
           <div className="space-y-3 text-xs">
             <div className="grid grid-cols-2 gap-3 rounded-xl border border-sage-200 bg-sage-50/50 p-3.5">
               <div>
@@ -2472,6 +2515,59 @@ export function AdministrationPage() {
                 <div className="font-mono font-bold text-slate-800" dir="ltr">
                   {viewingTeacher.username || '—'}
                 </div>
+              </div>
+              <div className="col-span-2 rounded-lg border border-emerald-200 bg-white p-2.5">
+                <div className="text-[10px] text-slate-500">كلمة المرور الحالية (5 أرقام)</div>
+                {currentPin ? (
+                  <div className="mt-1 flex items-center justify-between gap-2">
+                    <span className="font-mono text-base font-extrabold tracking-widest text-emerald-deep" dir="ltr">
+                      {currentPin}
+                    </span>
+                    <div className="flex flex-wrap gap-1.5">
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        onClick={async () => {
+                          try {
+                            await navigator.clipboard.writeText(
+                              `الاسم: ${viewingTeacher.fullName}\nاسم المستخدم: ${viewingTeacher.username || ''}\nكلمة المرور: ${currentPin}`
+                            );
+                            notify('تم نسخ بيانات الدخول بنجاح.');
+                          } catch {
+                            notify('تعذّر النسخ التلقائي.', 'warning');
+                          }
+                        }}
+                      >
+                        <Copy className="h-3.5 w-3.5" />
+                        نسخ
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        onClick={() => {
+                          downloadCredentialsTextFile(
+                            `بيانات_دخول_${viewingTeacher.fullName.replace(/\s+/g, '_')}.txt`,
+                            [
+                              data.institution.nameAr,
+                              '----------------------------------------',
+                              `الاسم الكامل: ${viewingTeacher.fullName}`,
+                              `اسم المستخدم: ${viewingTeacher.username || ''}`,
+                              `كلمة المرور: ${currentPin}`,
+                            ]
+                          );
+                          notify('تم تنزيل ملف بيانات الدخول بنجاح.');
+                        }}
+                      >
+                        <Download className="h-3.5 w-3.5" />
+                        تنزيل
+                      </Button>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="mt-1 flex items-center justify-between gap-2 text-[11px] text-amber-800">
+                    <span>مشفّرة بنظام Hash آمن — اضغط «تجديد كلمة المرور» لتوليد رمز جديد من 5 أرقام.</span>
+                  </div>
+                )}
               </div>
               <div>
                 <div className="text-[10px] text-slate-500">البريد الإلكتروني</div>
@@ -2502,13 +2598,44 @@ export function AdministrationPage() {
                 </div>
               </div>
             </div>
-            <div className="flex justify-end gap-2 pt-2">
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-2">
+              <div className="flex flex-wrap gap-1.5">
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => {
+                    const target = viewingTeacher;
+                    setViewingTeacher(null);
+                    openEditTeacher(target);
+                  }}
+                >
+                  <Edit3 className="h-3.5 w-3.5" />
+                  تعديل اسم المستخدم / البيانات
+                </Button>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => void handleResetTeacherPassword(viewingTeacher)}
+                >
+                  <KeyRound className="h-3.5 w-3.5 text-amber-700" />
+                  تجديد كلمة المرور (5 أرقام)
+                </Button>
+                <Button
+                  size="sm"
+                  variant="primary"
+                  onClick={() => void handlePrintSingleTeacherCredentials(viewingTeacher)}
+                >
+                  <Printer className="h-3.5 w-3.5" />
+                  طباعة A4
+                </Button>
+              </div>
               <Button variant="outline" onClick={() => setViewingTeacher(null)}>
                 إغلاق
               </Button>
             </div>
           </div>
-        )}
+          );
+        })()}
       </Modal>
 
       {/* ==================== النوافذ المنبثقة (Modals) ==================== */}

@@ -146,12 +146,66 @@ async function generateUniqueNameUsername(db, rawName, fallbackPrefix) {
   return `${fallbackPrefix}-${crypto.randomBytes(3).toString('hex')}`;
 }
 
+const NAME_PARTICLES = new Set(['el', 'al', 'ben', 'ait', 'ed', 'oulad', 'nait', 'de', 'la', 'le']);
+
 /**
- * توليد اسم مستخدم تلقائي لولي الأمر يكون اسم الطفل نفسه مع معالجة بسيطة للتكرار.
+ * استخراج كلمة واحدة فقط من اسم الطفل لتكون أساس اسم المستخدم (بدون مسافات أو أسماء مركبة).
+ * مثال: "EL ABDI GHITA" -> "GHITA" ، "AHMED EL AMRANI" -> "AMRANI" أو "AHMED".
  */
-export async function generateParentUsername(dbOrRaw, childFullName = '') {
+export function extractSingleWordFromChildName(rawName) {
+  const cleaned = cleanNameBase(rawName);
+  if (!cleaned) return '';
+  const tokens = cleaned
+    .split(/[\s\-_.'’]+/)
+    .map((t) => t.replace(/[^\p{L}\p{N}]/gu, ''))
+    .filter(Boolean);
+  if (tokens.length === 0) return '';
+  // نختار الكلمة الأخيرة غير الأداة (غالباً الاسم الشخصي في اللوائح) أو أول كلمة متاحة
+  for (let i = tokens.length - 1; i >= 0; i--) {
+    if (!NAME_PARTICLES.has(tokens[i].toLowerCase()) && tokens[i].length >= 2) {
+      return tokens[i];
+    }
+  }
+  return tokens[tokens.length - 1];
+}
+
+/**
+ * توليد اسم مستخدم تلقائي للطفل/ولي الأمر يتكون من كلمة واحدة فقط مع معالجة التكرار
+ * بإضافة أرقام بسيطة مباشرة بدون مسافات (مثال: AHMED, AHMED2, AHMED3).
+ */
+export async function generateParentUsername(dbOrRaw, childFullName = '', excludeUserId = null) {
   const db = ensureDbClient(dbOrRaw);
-  return generateUniqueNameUsername(db, childFullName, 'sanabel');
+  const base = extractSingleWordFromChildName(childFullName);
+  if (base) {
+    for (let suffix = 1; suffix <= 9999; suffix++) {
+      const candidate = suffix === 1 ? base : `${base}${suffix}`;
+      const norm = candidate.toLowerCase();
+      const exists = excludeUserId
+        ? await db.get(
+            'SELECT id FROM users WHERE id != ? AND (LOWER(username) = ? OR LOWER(email) = ?)',
+            excludeUserId,
+            norm,
+            norm
+          )
+        : await db.get(
+            'SELECT id FROM users WHERE LOWER(username) = ? OR LOWER(email) = ?',
+            norm,
+            norm
+          );
+      if (!exists) return candidate;
+    }
+  }
+  for (let attempt = 0; attempt < 30; attempt++) {
+    const num = crypto.randomInt(1000, 9999);
+    const candidate = `sanabel${num}`;
+    const exists = await db.get(
+      'SELECT id FROM users WHERE LOWER(username) = ? OR LOWER(email) = ?',
+      candidate,
+      candidate
+    );
+    if (!exists) return candidate;
+  }
+  return `sanabel${crypto.randomBytes(3).toString('hex')}`;
 }
 
 /**

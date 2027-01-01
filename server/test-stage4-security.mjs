@@ -282,7 +282,7 @@ async function main() {
       body: { fullName: 'آدم العلوي', classId: firstClassId, autoGenerateParent: true },
     });
     assert.equal(ch1.status, 201);
-    assert.equal(ch1.json.generatedCredentials.username, 'آدم العلوي');
+    assert.equal(ch1.json.generatedCredentials.username, 'العلوي');
     assert.match(ch1.json.generatedCredentials.temporaryPassword, /^\d{4}$/, 'Child PIN must be exactly 4 digits');
 
     const ch2 = await reqRaw(baseUrl, 'POST', '/api/admin/children', {
@@ -290,7 +290,7 @@ async function main() {
       body: { fullName: 'آدم العلوي', classId: firstClassId, autoGenerateParent: true },
     });
     assert.equal(ch2.status, 201);
-    assert.equal(ch2.json.generatedCredentials.username, 'آدم العلوي 2');
+    assert.equal(ch2.json.generatedCredentials.username, 'العلوي2');
     assert.match(ch2.json.generatedCredentials.temporaryPassword, /^\d{4}$/, 'Duplicate child PIN must be exactly 4 digits');
 
     const ch1Login = await reqRaw(baseUrl, 'POST', '/api/auth/login', {
