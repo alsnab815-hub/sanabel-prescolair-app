@@ -1,0 +1,15 @@
+# استبعاد الملفات الحساسة والمحلية من سياق البناء Docker
+.git
+.gitignore
+node_modules
+dist
+backups
+data
+env
+.env
+.env.*
+!.env.example
+*.sqlite*
+*.db
+*.log
+*.tsbuildinfo

@@ -1,0 +1,15 @@
+# إصلاح خطأ Nixpacks: EBUSY rmdir '/app/node_modules/.cache'
+# نقل مجلد الكاش من /app/node_modules/.cache إلى /root/.npm حتى يعمل npm ci دون قفل المجلد
+
+[phases.setup]
+nixPkgs = ["nodejs_22"]
+
+[phases.install]
+cmds = ["npm ci --no-audit --no-fund"]
+cacheDirectories = ["/root/.npm"]
+
+[phases.build]
+cmds = ["npm run build"]
+
+[start]
+cmd = "npm run start"
