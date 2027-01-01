@@ -300,7 +300,7 @@ export function getLocalizedScaleOptions(
         ? 'Not evaluated'
         : specialty === 'Français'
           ? 'Non évalué'
-          : 'غير مقوّم';
+          : 'لم يتم تقييمه بعد';
     return [
       all[0], // Acquis
       all[2], // Non acquis

@@ -163,7 +163,7 @@ export function getScaleOptions(scaleType: ScaleType): ScaleOptionMeta[] {
       threeOptions[1],
       {
         value: 'not_evaluated',
-        labelAr: 'غير مقوّم',
+        labelAr: 'لم يتم تقييمه بعد',
         labelFr: 'Non évalué',
         activeClass: 'bg-[#475569] text-white border-[#475569] shadow-xs',
         badgeClass: 'bg-slate-100 text-slate-700 border-slate-300',
