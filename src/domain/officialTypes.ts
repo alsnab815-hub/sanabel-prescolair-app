@@ -560,11 +560,13 @@ export interface ChildDto {
     fullName: string;
     email: string | null;
     username: string | null;
+    savedPin?: string | null;
   }>;
   allowedSpecialties?: Specialty[];
 }
 
 export interface TeacherDto extends AuthUser {
+  savedPin?: string | null;
   lastLogin?: string | null;
   assignments: AssignmentDto[];
 }

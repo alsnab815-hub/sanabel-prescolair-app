@@ -332,6 +332,9 @@ function ensureColumnUpgrades(db) {
   if (!hasColumn(db, 'assessments', 'viewed_by_parent_at')) {
     db.exec('ALTER TABLE assessments ADD COLUMN viewed_by_parent_at TEXT;');
   }
+  if (!hasColumn(db, 'users', 'pin_encrypted')) {
+    db.exec('ALTER TABLE users ADD COLUMN pin_encrypted TEXT;');
+  }
 
   // ملء لقطة اسم المربية للاستمارات الموجودة مسبقاً دون المساس بأي بيانات أخرى
   db.exec(`

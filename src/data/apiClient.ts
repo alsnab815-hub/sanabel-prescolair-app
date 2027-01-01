@@ -10,8 +10,13 @@ export function getStoredToken(): string | null {
 
 export function setStoredToken(token: string | null): void {
   try {
-    if (token) window.sessionStorage.setItem(TOKEN_STORAGE_KEY, token);
-    else window.sessionStorage.removeItem(TOKEN_STORAGE_KEY);
+    if (token) {
+      window.sessionStorage.setItem(TOKEN_STORAGE_KEY, token);
+    } else {
+      window.sessionStorage.removeItem(TOKEN_STORAGE_KEY);
+    }
+    // عدم تخزين أي رمز أو كلمة مرور كنص واضح في localStorage
+    window.localStorage.removeItem(TOKEN_STORAGE_KEY);
   } catch {
     // ignore storage restriction
   }

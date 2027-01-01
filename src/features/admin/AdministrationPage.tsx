@@ -685,7 +685,7 @@ export function AdministrationPage() {
 
   const handlePrintSingleTeacherCredentials = async (t: TeacherDto) => {
     if (!data) return;
-    const knownPin = teacherSessionPasswords[t.id];
+    const knownPin = teacherSessionPasswords[t.id] || t.savedPin || null;
     if (knownPin) {
       const cred: TeacherGeneratedCredentialDto = {
         teacherId: t.id,

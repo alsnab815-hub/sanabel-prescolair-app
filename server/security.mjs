@@ -32,6 +32,47 @@ export function hashSessionToken(token) {
   return crypto.createHash('sha256').update(String(token)).digest('hex');
 }
 
+function getPinVaultKey() {
+  const seed =
+    String(process.env.SANABEL_PIN_VAULT_KEY || '').trim() ||
+    String(process.env.SANABEL_ADMIN_PASSWORD || '').trim() ||
+    'sanabel-preschool-pin-vault-v1';
+  return crypto.createHash('sha256').update(`sanabel_vault_v1:${seed}`).digest();
+}
+
+/**
+ * تشفير رمز الدخول بـ AES-256-GCM لحفظه مشفراً (غير مكشوف) وإتاحة معاينته/طباعته
+ * للإدارة فقط دون الحاجة لتغيير كلمة المرور عند كل طباعة أو تحديث.
+ */
+export function encryptPinForVault(plainPin) {
+  if (!plainPin) return null;
+  const key = getPinVaultKey();
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
+  const encrypted = Buffer.concat([cipher.update(String(plainPin), 'utf8'), cipher.final()]);
+  const tag = cipher.getAuthTag();
+  return `aes256gcm$${iv.toString('hex')}$${tag.toString('hex')}$${encrypted.toString('hex')}`;
+}
+
+export function decryptPinFromVault(stored) {
+  if (!stored || typeof stored !== 'string' || !stored.startsWith('aes256gcm$')) return null;
+  try {
+    const parts = stored.split('$');
+    if (parts.length !== 4) return null;
+    const [, ivHex, tagHex, dataHex] = parts;
+    const key = getPinVaultKey();
+    const decipher = crypto.createDecipheriv('aes-256-gcm', key, Buffer.from(ivHex, 'hex'));
+    decipher.setAuthTag(Buffer.from(tagHex, 'hex'));
+    const dec = Buffer.concat([
+      decipher.update(Buffer.from(dataHex, 'hex')),
+      decipher.final(),
+    ]);
+    return dec.toString('utf8');
+  } catch {
+    return null;
+  }
+}
+
 /**
  * توليد كلمة مرور مؤقتة قوية وعشوائية (لا تُحفظ كنص مكشوف في قاعدة البيانات إطلاقاً).
  */
@@ -152,16 +193,21 @@ export function isHttpsRequest(req) {
 
 /**
  * بناء كوكي الجلسة الآمن مع تفعيل Secure تلقائياً عند العمل عبر HTTPS.
+ * - عند maxAge === null: كوكي جلسة مؤقتة ينتهي تلقائياً عند إغلاق المتصفح (خيار التذكر غير مفعّل).
+ * - عند maxAge > 0: كوكي دائم آمن HttpOnly لمدة الجلسة (خيار "تذكر بيانات تسجيل الدخول" مفعّل).
+ * - عند maxAge === 0: حذف الكوكي فوراً عند تسجيل الخروج.
  */
-export function buildSessionCookie(token, { isHttps = false, maxAge = 7 * 24 * 3600 } = {}) {
+export function buildSessionCookie(token, { isHttps = false, maxAge = null } = {}) {
   const value = token ? encodeURIComponent(token) : '';
   const parts = [
     `sanabel_sid=${value}`,
     'Path=/',
     'HttpOnly',
     'SameSite=Lax',
-    `Max-Age=${maxAge}`,
   ];
+  if (typeof maxAge === 'number' && Number.isFinite(maxAge)) {
+    parts.push(`Max-Age=${Math.max(0, Math.floor(maxAge))}`);
+  }
   if (isHttps) {
     parts.push('Secure');
   }

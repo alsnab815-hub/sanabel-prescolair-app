@@ -46,7 +46,9 @@ export function CredentialsPrintPanel({
       .map((ch) => {
         const parent = ch.parents?.[0];
         const username = parent?.username || parent?.email || '';
-        const tempPwd = parent ? sessionPasswords[parent.id] || null : null;
+        const tempPwd = parent
+          ? sessionPasswords[parent.id] || parent.savedPin || null
+          : null;
         return {
           childId: ch.id,
           childName: ch.fullName,

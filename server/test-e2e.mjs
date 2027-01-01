@@ -867,7 +867,7 @@ try {
   const bulkReset = await api('/api/admin/credentials/reset', {
     method: 'POST',
     token: adminToken,
-    body: { childIds: [autoChildRes.json.id], resetPasswords: true },
+    body: { childIds: [autoChildRes.json.id], resetPasswords: true, forceReset: true },
   });
   assert.equal(bulkReset.status, 200);
   assert.equal(bulkReset.json.credentials.length, 1);

@@ -217,9 +217,17 @@ export function createPostgresPool(connectionString, extraOptions = {}) {
   const defaultMax = isServerless ? 2 : 4;
   const defaultIdleMs = isServerless ? 5_000 : 10_000;
 
+  // استخدام Supabase Transaction Pooler (المنفذ 6543) تلقائياً لتفادي حد 15 جلسة في Session Pooler
+  // لأن جميع معاملاتنا تستعمل SET LOCAL داخل BEGIN/COMMIT (متوافقة 100% مع Transaction Pooler)
+  const useTransactionPooler =
+    String(process.env.PG_USE_SESSION_POOLER || '').trim().toLowerCase() !== 'true' &&
+    cfg.host.includes('pooler.supabase.com') &&
+    cfg.port === 5432;
+  const effectivePort = useTransactionPooler ? 6543 : cfg.port;
+
   const pool = new Pool({
     host: cfg.host,
-    port: cfg.port,
+    port: effectivePort,
     user: cfg.user,
     password: cfg.password,
     database: cfg.database,

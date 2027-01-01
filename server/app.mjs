@@ -11,6 +11,8 @@ import {
   buildSecurityHeaders,
   buildSessionCookie,
   createLoginRateLimiter,
+  decryptPinFromVault,
+  encryptPinForVault,
   generateChildPin,
   generateParentUsername,
   generateSessionToken,
@@ -1108,9 +1110,11 @@ export function createSanabelRequestHandler(dbOrRaw, options = {}) {
 
         loginRateLimiter.recordSuccess(clientIp, identifier);
 
+        const rememberMe = Boolean(body.rememberMe);
+        const sessionTtlSec = rememberMe ? 30 * 24 * 3600 : 12 * 3600;
         const token = generateSessionToken();
         const tokenHash = hashSessionToken(token);
-        const expiresAt = new Date(Date.now() + 7 * 24 * 3600 * 1000).toISOString();
+        const expiresAt = new Date(Date.now() + sessionTtlSec * 1000).toISOString();
 
         await db.run(
           'INSERT INTO sessions (token_hash, user_id, expires_at) VALUES (?, ?, ?)'
@@ -1120,17 +1124,18 @@ export function createSanabelRequestHandler(dbOrRaw, options = {}) {
           userId: userRow.id,
           role: userRow.role,
           eventType: 'login',
+          metadata: { rememberMe },
         });
 
         const cookie = buildSessionCookie(token, {
           isHttps,
-          maxAge: 7 * 24 * 3600,
+          maxAge: rememberMe ? sessionTtlSec : null,
         });
 
         sendJson(
           res,
           200,
-          { token, user: sanitizeUser(userRow) },
+          { token, rememberMe, expiresAt, user: sanitizeUser(userRow) },
           { 'Set-Cookie': cookie }
         );
         return;
@@ -1308,7 +1313,7 @@ export function createSanabelRequestHandler(dbOrRaw, options = {}) {
         const children = [];
         for (const ch of childRows) {
           const chParents = await db.all(
-            `SELECT u.id, u.full_name, u.email, u.username
+            `SELECT u.id, u.full_name, u.email, u.username, u.pin_encrypted
              FROM parent_child_relationships pcr
              JOIN users u ON u.id = pcr.parent_id
              WHERE pcr.child_id = ?`,
@@ -1330,6 +1335,7 @@ export function createSanabelRequestHandler(dbOrRaw, options = {}) {
               fullName: p.full_name,
               email: p.email,
               username: p.username || p.email,
+              savedPin: decryptPinFromVault(p.pin_encrypted),
             })),
           });
         }
@@ -1342,6 +1348,7 @@ export function createSanabelRequestHandler(dbOrRaw, options = {}) {
         const teachers = (await db.all("SELECT * FROM users WHERE role = 'teacher' ORDER BY full_name ASC"))
           .map((t) => ({
             ...sanitizeUser(t),
+            savedPin: decryptPinFromVault(t.pin_encrypted),
             lastLogin: lastLoginByUser.get(t.id) || null,
             assignments: assignments.filter((a) => a.teacherId === t.id),
           }));
@@ -1669,7 +1676,7 @@ export function createSanabelRequestHandler(dbOrRaw, options = {}) {
           const out = [];
           for (const ch of filtered) {
             let parent = await db.get(
-                `SELECT u.id, u.full_name, u.username, u.email
+                `SELECT u.id, u.full_name, u.username, u.email, u.pin_encrypted
                  FROM parent_child_relationships pcr
                  JOIN users u ON u.id = pcr.parent_id
                  WHERE pcr.child_id = ?
@@ -1685,18 +1692,28 @@ export function createSanabelRequestHandler(dbOrRaw, options = {}) {
               temporaryPassword = generateChildPin();
               const parentFullName = `ولي أمر ${ch.full_name}`;
               await db.run(
-                `INSERT INTO users (id, email, username, password_hash, full_name, role)
-                 VALUES (?, NULL, ?, ?, ?, 'parent')`
-              , parentId, username, hashPassword(temporaryPassword), parentFullName);
+                `INSERT INTO users (id, email, username, password_hash, pin_encrypted, full_name, role)
+                 VALUES (?, NULL, ?, ?, ?, ?, 'parent')`
+              , parentId, username, hashPassword(temporaryPassword), encryptPinForVault(temporaryPassword), parentFullName);
               await db.run(
                 'INSERT INTO parent_child_relationships (parent_id, child_id) VALUES (?, ?) ON CONFLICT (parent_id, child_id) DO NOTHING'
               , parentId, ch.id);
               parent = { id: parentId, full_name: parentFullName, username, email: null };
-            } else if (resetPasswords) {
-              temporaryPassword = generateChildPin();
-              await db.run('UPDATE users SET password_hash = ?, is_active = TRUE WHERE id = ?', hashPassword(temporaryPassword),
-                parent.id);
-              await db.run('DELETE FROM sessions WHERE user_id = ?', parent.id);
+            } else {
+              const existingPin = decryptPinFromVault(parent.pin_encrypted);
+              if (existingPin && !b.forceReset) {
+                // الحفاظ التام على كلمة المرور الحالية دون تغييرها أبداً عند الطباعة
+                temporaryPassword = existingPin;
+              } else if (resetPasswords) {
+                temporaryPassword = generateChildPin();
+                await db.run(
+                  'UPDATE users SET password_hash = ?, pin_encrypted = ?, is_active = TRUE WHERE id = ?',
+                  hashPassword(temporaryPassword),
+                  encryptPinForVault(temporaryPassword),
+                  parent.id
+                );
+                await db.run('DELETE FROM sessions WHERE user_id = ?', parent.id);
+              }
             }
 
             out.push({
@@ -1738,8 +1755,12 @@ export function createSanabelRequestHandler(dbOrRaw, options = {}) {
             : generateChildPin();
 
         await runInTransaction(db, async () => {
-          await db.run('UPDATE users SET password_hash = ?, is_active = TRUE WHERE id = ?', hashPassword(tempPwd),
-            id);
+          await db.run(
+            'UPDATE users SET password_hash = ?, pin_encrypted = ?, is_active = TRUE WHERE id = ?',
+            hashPassword(tempPwd),
+            encryptPinForVault(tempPwd),
+            id
+          );
           await db.run('DELETE FROM sessions WHERE user_id = ?', id);
         });
         await logActivity(db, {
@@ -2406,9 +2427,9 @@ export function createSanabelRequestHandler(dbOrRaw, options = {}) {
             } else {
               parentId = uid('usr');
               await db.run(
-                `INSERT INTO users (id, email, username, password_hash, full_name, role)
-                 VALUES (?, ?, ?, ?, ?, 'parent')`
-              , parentId, parentEmail, parentEmail, hashPassword(parentPassword), parentFullName);
+                `INSERT INTO users (id, email, username, password_hash, pin_encrypted, full_name, role)
+                 VALUES (?, ?, ?, ?, ?, ?, 'parent')`
+              , parentId, parentEmail, parentEmail, hashPassword(parentPassword), encryptPinForVault(parentPassword), parentFullName);
             }
 
             await db.run(
@@ -2432,9 +2453,9 @@ export function createSanabelRequestHandler(dbOrRaw, options = {}) {
             const username = await generateParentUsername(db, fullName);
             const tempPwd = generateChildPin();
             await db.run(
-              `INSERT INTO users (id, email, username, password_hash, full_name, role)
-               VALUES (?, NULL, ?, ?, ?, 'parent')`
-            , parentId, username, hashPassword(tempPwd), parentFullName);
+              `INSERT INTO users (id, email, username, password_hash, pin_encrypted, full_name, role)
+               VALUES (?, NULL, ?, ?, ?, ?, 'parent')`
+            , parentId, username, hashPassword(tempPwd), encryptPinForVault(tempPwd), parentFullName);
 
             await db.run(
               'INSERT INTO parent_child_relationships (parent_id, child_id) VALUES (?, ?) ON CONFLICT (parent_id, child_id) DO NOTHING'
@@ -2547,11 +2568,15 @@ export function createSanabelRequestHandler(dbOrRaw, options = {}) {
         const credentials = await runInTransaction(db, async () => {
           const out = [];
           for (const t of teachers) {
-            let temporaryPassword = null;
-            if (resetPasswords) {
+            let temporaryPassword = decryptPinFromVault(t.pin_encrypted);
+            if ((!temporaryPassword || b.forceReset) && resetPasswords) {
               temporaryPassword = generateTeacherPin();
-              await db.run('UPDATE users SET password_hash = ?, is_active = TRUE WHERE id = ?', hashPassword(temporaryPassword),
-                t.id);
+              await db.run(
+                'UPDATE users SET password_hash = ?, pin_encrypted = ?, is_active = TRUE WHERE id = ?',
+                hashPassword(temporaryPassword),
+                encryptPinForVault(temporaryPassword),
+                t.id
+              );
               await db.run('DELETE FROM sessions WHERE user_id = ?', t.id);
             }
             const classes = (await db.all(
@@ -2590,8 +2615,12 @@ export function createSanabelRequestHandler(dbOrRaw, options = {}) {
             ? String(b.password).trim()
             : generateTeacherPin();
         await runInTransaction(db, async () => {
-          await db.run('UPDATE users SET password_hash = ?, is_active = TRUE WHERE id = ?', hashPassword(tempPwd),
-            id);
+          await db.run(
+            'UPDATE users SET password_hash = ?, pin_encrypted = ?, is_active = TRUE WHERE id = ?',
+            hashPassword(tempPwd),
+            encryptPinForVault(tempPwd),
+            id
+          );
           await db.run('DELETE FROM sessions WHERE user_id = ?', id);
         });
         await logActivity(db, {
@@ -2651,12 +2680,13 @@ export function createSanabelRequestHandler(dbOrRaw, options = {}) {
         const created = await runInTransaction(db, async () => {
           const teacherId = uid('usr');
           await db.run(
-            `INSERT INTO users (id, email, username, password_hash, full_name, role, specialties_json, levels_json)
-             VALUES (?, ?, ?, ?, ?, 'teacher', ?, ?)`
+            `INSERT INTO users (id, email, username, password_hash, pin_encrypted, full_name, role, specialties_json, levels_json)
+             VALUES (?, ?, ?, ?, ?, ?, 'teacher', ?, ?)`
           , teacherId,
             email,
             username,
             hashPassword(password),
+            encryptPinForVault(password),
             fullName,
             JSON.stringify(specialties),
             JSON.stringify(levels));

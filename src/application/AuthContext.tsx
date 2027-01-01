@@ -28,7 +28,7 @@ interface AuthContextValue {
   institution: InstitutionSettingsDto;
   refreshInstitution: () => Promise<void>;
   setInstitutionDirect: (inst: InstitutionSettingsDto) => void;
-  login: (identifier: string, password: string) => Promise<AuthUser>;
+  login: (identifier: string, password: string, rememberMe?: boolean) => Promise<AuthUser>;
   logout: () => Promise<void>;
   changePassword: (currentPassword: string, newPassword: string) => Promise<void>;
   toasts: ToastNotice[];
@@ -102,12 +102,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const login = useCallback(
-    async (identifier: string, password: string) => {
+    async (identifier: string, password: string, rememberMe = false) => {
       const res = await apiRequest<{ token: string; user: AuthUser }>(
         '/api/auth/login',
         {
           method: 'POST',
-          body: JSON.stringify({ identifier, password }),
+          body: JSON.stringify({ identifier, password, rememberMe }),
         }
       );
       setStoredToken(res.token);

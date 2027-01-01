@@ -8,6 +8,7 @@ export function OfficialLoginPage() {
   const { login, institution } = useAuth();
   const [identifier, setIdentifier] = useState('');
   const [password, setPassword] = useState('');
+  const [rememberMe, setRememberMe] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -21,7 +22,7 @@ export function OfficialLoginPage() {
     }
     try {
       setBusy(true);
-      await login(identifier.trim(), password);
+      await login(identifier.trim(), password, rememberMe);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'تعذّر تسجيل الدخول.');
     } finally {
@@ -137,6 +138,27 @@ export function OfficialLoginPage() {
                     {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
                   </button>
                 </div>
+              </div>
+
+              <div className="space-y-1.5 pt-0.5">
+                <label
+                  htmlFor="login-remember-me"
+                  className="inline-flex cursor-pointer items-center gap-2 text-xs font-semibold text-slate-700 select-none"
+                >
+                  <input
+                    id="login-remember-me"
+                    type="checkbox"
+                    checked={rememberMe}
+                    onChange={(e) => setRememberMe(e.target.checked)}
+                    className="h-4 w-4 cursor-pointer rounded border-sage-300 accent-emerald-brand"
+                  />
+                  <span>تذكر بيانات تسجيل الدخول</span>
+                </label>
+                {rememberMe && (
+                  <p className="pr-6 text-[11px] leading-relaxed text-emerald-deep/85">
+                    سيُحفظ تسجيل دخولك بأمان عبر جلسة مشفّرة محمية (HttpOnly) لمدة 30 يوماً دون تخزين كلمة المرور، ويمكنك تسجيل الخروج في أي وقت.
+                  </p>
+                )}
               </div>
 
               <Button type="submit" size="lg" className="mt-2 w-full shadow-sm" disabled={busy}>

@@ -15,6 +15,7 @@
     "typecheck": "tsc --noEmit",
     "test:e2e": "node server/test-e2e.mjs",
     "test:completion": "node server/test-completion-workflow.mjs",
+    "test:credentials": "node server/test-credentials-and-remember.mjs",
     "test:stage2": "node server/test-stage2-pg.mjs",
     "test:stage4": "node server/test-stage4-security.mjs",
     "test:vercel": "node server/test-vercel-adapter.mjs",
