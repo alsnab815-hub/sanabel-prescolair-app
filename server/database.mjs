@@ -1,0 +1,74 @@
+import { openSanabelDatabase } from './db.mjs';
+import { createPostgresClient, createSqliteClient } from './dbClient.mjs';
+import {
+  createPostgresPool,
+  redactConnectionString,
+  verifyPostgresConnectionAndSchema,
+} from './pgAdapter.mjs';
+
+/**
+ * طبقة الاتصال المزدوجة الآمنة:
+ * - الافتراضي محلياً: SQLite (data/sanabel.sqlite) دون أي تغيير.
+ * - خيار PostgreSQL: يُفعّل فقط عند ضبط DB_DRIVER=postgres مع DATABASE_URL.
+ * - ممنوع السقوط الصامت: إذا فشل اتصال PostgreSQL أو كانت القاعدة فارغة، يتوقف التشغيل برسالة واضحة.
+ */
+export async function openConfiguredDatabase(options = {}) {
+  const driver = String(
+    options.driver || process.env.DB_DRIVER || 'sqlite'
+  )
+    .trim()
+    .toLowerCase();
+
+  if (driver === 'sqlite') {
+    const sqlite = openSanabelDatabase(options.sqlitePath);
+    const db = createSqliteClient(sqlite);
+    return {
+      driver: 'sqlite',
+      db,
+      sqlite,
+      pgPool: null,
+      close: async () => {
+        await db.close();
+      },
+    };
+  }
+
+  if (driver === 'postgres' || driver === 'postgresql') {
+    const databaseUrl = options.databaseUrl ?? process.env.DATABASE_URL ?? '';
+    if (!databaseUrl) {
+      throw new Error(
+        'تم طلب التشغيل بقاعدة PostgreSQL (DB_DRIVER=postgres) لكن متغير DATABASE_URL غير مضبوط. لن يتم الانتقال تلقائياً إلى قاعدة أخرى.'
+      );
+    }
+
+    const pgPool = createPostgresPool(databaseUrl, {
+      connectionTimeoutMillis: options.connectionTimeoutMillis,
+    });
+    try {
+      const check = await verifyPostgresConnectionAndSchema(pgPool, {
+        requireTables: options.requireTables !== false,
+      });
+      const db = createPostgresClient(pgPool);
+      return {
+        driver: 'postgres',
+        db,
+        sqlite: null,
+        pgPool,
+        info: {
+          ...check,
+          connection: redactConnectionString(databaseUrl),
+        },
+        close: async () => {
+          await db.close();
+        },
+      };
+    } catch (err) {
+      await pgPool.end().catch(() => {});
+      throw err;
+    }
+  }
+
+  throw new Error(
+    `قيمة DB_DRIVER غير مدعومة: "${driver}". القيم المسموحة: sqlite أو postgres.`
+  );
+}

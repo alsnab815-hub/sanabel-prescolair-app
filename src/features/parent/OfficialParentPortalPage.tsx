@@ -1,0 +1,752 @@
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  BookOpen,
+  Calendar,
+  Download,
+  GraduationCap,
+  Heart,
+  Lightbulb,
+  Printer,
+  Send,
+  Sparkles,
+  TrendingUp,
+  UserCheck,
+  Users,
+  X,
+} from 'lucide-react';
+import { apiRequest } from '../../data/apiClient';
+import { useAuth } from '../../application/AuthContext';
+import {
+  SPECIALTIES,
+  type ParentPortalResponse,
+  type ParentReaction,
+} from '../../domain/officialTypes';
+import {
+  getLocalizedStatusMeta,
+  getSpecialtyLocale,
+  pickDomainTitle,
+  pickSkillTitle,
+} from '../../domain/specialtyLocale';
+import { printOfficialChildReport } from '../reports/officialPdfBuilder';
+import { Button } from '../../components/ui/Primitives';
+
+const WELCOME_QUOTES = [
+  'إن متابعة خطوات طفلك الصغيرة اليوم هي استثمار في نجاحه الكبير غداً. معاً نرافق طفلك في رحلة التعلم والنمو والتميز.',
+  'حضورك واهتمامك بمسار طفلك يمنحانه الثقة والطمأنينة ليتألق في كل مرحلة من مراحله التعليمية.',
+  'الشراكة الصادقة بين الأسرة والمؤسسة هي أجمل هدية نقدمها لأطفالنا لبناء شخصية متوازنة ومحبّة للتعلم.',
+];
+
+const REACTION_OPTIONS: Array<{
+  value: ParentReaction;
+  emoji: string;
+  label: string;
+}> = [
+  { value: 'happy', emoji: '😊', label: 'سعيد وراضٍ' },
+  { value: 'grateful', emoji: '❤️', label: 'أشكركم على مجهوداتكم' },
+  { value: 'neutral', emoji: '😐', label: 'محايد' },
+  { value: 'concerned', emoji: '😟', label: 'قلق بشأن النتائج' },
+];
+
+export function OfficialParentPortalPage() {
+  const { user, notify } = useAuth();
+  const [data, setData] = useState<ParentPortalResponse | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [childId, setChildId] = useState('');
+  const [schoolYearId, setSchoolYearId] = useState('');
+  const [periodId, setPeriodId] = useState('');
+
+  // رسالة ترحيبية شخصية تظهر عند الدخول ويمكن إغلاقها دون تكرار مزعج
+  const welcomeStorageKey = `sanabel_welcome_dismissed_${user?.id || 'parent'}`;
+  const [showWelcome, setShowWelcome] = useState(() => {
+    try {
+      return window.sessionStorage.getItem(welcomeStorageKey) !== '1';
+    } catch {
+      return true;
+    }
+  });
+  const quoteIndex = useMemo(() => {
+    const seed = (user?.id || 'a').charCodeAt(0) + new Date().getDate();
+    return seed % WELCOME_QUOTES.length;
+  }, [user?.id]);
+
+  // تفاعل ولي الأمر الاختياري مع الاستمارة
+  const [reaction, setReaction] = useState<ParentReaction | ''>('');
+  const [comment, setComment] = useState('');
+  const [savingFeedback, setSavingFeedback] = useState(false);
+
+  const dismissWelcome = () => {
+    setShowWelcome(false);
+    try {
+      window.sessionStorage.setItem(welcomeStorageKey, '1');
+    } catch {
+      // ignore
+    }
+  };
+
+  const fetchPortal = useCallback(
+    async (c?: string, y?: string, p?: string) => {
+      try {
+        setLoading(true);
+        setError(null);
+        const params = new URLSearchParams();
+        if (c) params.set('childId', c);
+        if (y) params.set('schoolYearId', y);
+        if (p) params.set('periodId', p);
+        const qs = params.toString();
+        const res = await apiRequest<ParentPortalResponse>(
+          `/api/parent/portal${qs ? `?${qs}` : ''}`
+        );
+        setData(res);
+        if (res.selectedChild) setChildId(res.selectedChild.id);
+        if (res.selectedSchoolYearId) setSchoolYearId(res.selectedSchoolYearId);
+        if (res.selectedPeriodId) setPeriodId(res.selectedPeriodId);
+        setReaction(res.feedback?.reaction || '');
+        setComment(res.feedback?.comment || '');
+      } catch (err) {
+        setError(err instanceof Error ? err.message : 'تعذّر تحميل الاستمارة.');
+      } finally {
+        setLoading(false);
+      }
+    },
+    []
+  );
+
+  useEffect(() => {
+    void fetchPortal();
+  }, [fetchPortal]);
+
+  const handleDownloadPdf = () => {
+    if (!data) return;
+    const opened = printOfficialChildReport(data);
+    if (!opened) {
+      notify('يرجى السماح بالنوافذ المنبثقة لطباعة وتنزيل الاستمارة PDF.', 'warning');
+    }
+  };
+
+  const handleSaveFeedback = async (nextReaction?: ParentReaction) => {
+    const chosen = nextReaction || reaction;
+    if (!chosen || !data?.selectedChild || !data.selectedPeriodId) return;
+    try {
+      setSavingFeedback(true);
+      await apiRequest('/api/parent/feedback', {
+        method: 'POST',
+        body: JSON.stringify({
+          childId: data.selectedChild.id,
+          schoolYearId: data.selectedSchoolYearId,
+          periodId: data.selectedPeriodId,
+          reaction: chosen,
+          comment,
+        }),
+      });
+      setReaction(chosen);
+      notify('شكراً لمشاركتنا انطباعكم — تم حفظ تفاعلكم بنجاح.');
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'تعذّر حفظ التفاعل.', 'error');
+    } finally {
+      setSavingFeedback(false);
+    }
+  };
+
+  if (loading && !data) {
+    return (
+      <div className="px-4 py-12 text-center text-sm text-sage-700">
+        جاري تحميل استمارة تقييم مكتسبات الطفل...
+      </div>
+    );
+  }
+  if (error || !data) {
+    return (
+      <div className="mx-auto max-w-xl px-4 py-12">
+        <div className="rounded-2xl border border-red-200 bg-red-50 p-6 text-center">
+          <p className="text-sm font-bold text-red-800">{error || 'حدث خطأ.'}</p>
+          <Button className="mt-4" onClick={() => fetchPortal()}>
+            إعادة المحاولة
+          </Button>
+        </div>
+      </div>
+    );
+  }
+  if (!data.selectedChild) {
+    return (
+      <div className="mx-auto max-w-xl px-4 py-12 text-center text-sm text-sage-700">
+        لم يتم ربط أي طفل بهذا الحساب بعد. يرجى التواصل مع إدارة المؤسسة.
+      </div>
+    );
+  }
+
+  const child = data.selectedChild;
+  const sum = data.generalSummary;
+  const comp = data.periodComparison;
+  const hasMultiPeriod =
+    comp && comp.periodSnapshots.filter((s) => s.evaluatedCount > 0).length >= 2;
+  const initials = child.fullName
+    .split(' ')
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((x) => x[0])
+    .join('');
+
+  return (
+    <main className="mx-auto max-w-4xl px-3 py-6 sm:px-6">
+      {/* رسالة ترحيبية شخصية أنيقة قابلة للإغلاق */}
+      {showWelcome && (
+        <section className="no-print relative mb-5 overflow-hidden rounded-2xl border border-sage-200 bg-gradient-to-l from-emerald-soft via-white to-sage-50 p-5 shadow-xs">
+          <button
+            type="button"
+            onClick={dismissWelcome}
+            aria-label="إغلاق الرسالة الترحيبية"
+            className="absolute top-3 left-3 cursor-pointer rounded-lg p-1.5 text-slate-400 transition hover:bg-white hover:text-emerald-deep"
+          >
+            <X className="h-4 w-4" />
+          </button>
+          <div className="flex items-start gap-3">
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-emerald-brand text-white shadow-xs">
+              <Heart className="h-5 w-5" />
+            </div>
+            <div className="pl-6">
+              <h2 className="text-sm font-bold text-emerald-deep sm:text-base">
+                مرحباً بك، {user?.fullName}!
+              </h2>
+              <p className="mt-1 text-xs leading-relaxed text-slate-700">
+                يسعدنا وجودك معنا لمتابعة مسار طفلك{' '}
+                <strong className="text-emerald-brand">{child.fullName}</strong>.{' '}
+                {WELCOME_QUOTES[quoteIndex]}
+              </p>
+            </div>
+          </div>
+        </section>
+      )}
+
+      {data.children.length > 1 && (
+        <div className="no-print mb-4 flex flex-wrap gap-2">
+          {data.children.map((c) => (
+            <button
+              key={c.id}
+              type="button"
+              onClick={() => fetchPortal(c.id, schoolYearId, periodId)}
+              className={`cursor-pointer rounded-xl border px-3.5 py-1.5 text-xs font-bold ${
+                c.id === child.id
+                  ? 'border-emerald-brand bg-emerald-brand text-white'
+                  : 'border-sage-200 bg-white text-emerald-deep'
+              }`}
+            >
+              {c.fullName} ({c.classCode})
+            </button>
+          ))}
+        </div>
+      )}
+
+      <section className="overflow-hidden rounded-2xl border border-sage-200 bg-white shadow-xs">
+        <div className="h-2 bg-gradient-to-l from-emerald-brand via-emerald-deep to-gold-brand" />
+        <div className="flex flex-col justify-between gap-4 p-5 sm:flex-row sm:items-center">
+          <div className="flex items-center gap-4">
+            {child.photoUrl ? (
+              <img
+                src={child.photoUrl}
+                alt={child.fullName}
+                className="h-16 w-16 rounded-2xl border border-sage-200 object-cover"
+              />
+            ) : (
+              <div className="flex h-16 w-16 items-center justify-center rounded-2xl border border-sage-200 bg-emerald-soft text-lg font-bold text-emerald-deep">
+                {initials || 'ط'}
+              </div>
+            )}
+            <div>
+              <div className="text-[11px] font-semibold text-sage-600">
+                استمارة تقييم مكتسبات الطفل • Fiche d&apos;évaluation des acquis de l&apos;enfant
+              </div>
+              <h1 className="text-xl font-bold text-emerald-deep">
+                {child.fullName}
+              </h1>
+              <div className="mt-1.5 flex flex-wrap gap-2 text-xs">
+                <span
+                  className="inline-flex items-center gap-1 rounded-lg bg-sage-100 px-2.5 py-1 font-semibold text-sage-700"
+                  dir="ltr"
+                >
+                  <GraduationCap className="h-3.5 w-3.5" />
+                  {child.levelNameFr}
+                </span>
+                <span
+                  className="rounded-lg border border-sage-200 bg-ivory px-2.5 py-1 font-bold text-emerald-deep"
+                  dir="ltr"
+                >
+                  Classe : {child.classCode}
+                </span>
+                <span
+                  className="inline-flex items-center gap-1 rounded-lg border border-emerald-brand/20 bg-emerald-soft px-2.5 py-1 font-semibold text-emerald-deep"
+                  dir="ltr"
+                >
+                  <Calendar className="h-3.5 w-3.5" />
+                  {data.activeSchoolYear.label}
+                </span>
+              </div>
+            </div>
+          </div>
+
+          <div className="no-print flex flex-wrap items-center gap-2">
+            <Button variant="primary" size="sm" onClick={handleDownloadPdf}>
+              <Download className="h-3.5 w-3.5" />
+              <span>تحميل الاستمارة PDF</span>
+            </Button>
+            <Button variant="outline" size="sm" onClick={handleDownloadPdf}>
+              <Printer className="h-3.5 w-3.5" />
+              <span>طباعة</span>
+            </Button>
+          </div>
+        </div>
+
+        <div className="no-print space-y-3 border-t border-sage-100 bg-sage-50/40 p-4">
+          {data.schoolYears && data.schoolYears.length > 0 && (
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-xs font-bold text-emerald-deep">
+                السنة الدراسية (Année scolaire):
+              </span>
+              {data.schoolYears.map((sy) => (
+                <button
+                  key={sy.id}
+                  type="button"
+                  onClick={() => fetchPortal(childId, sy.id, undefined)}
+                  className={`cursor-pointer rounded-xl border px-3 py-1 font-mono text-xs font-bold ${
+                    sy.id === data.selectedSchoolYearId
+                      ? 'border-emerald-brand bg-emerald-brand text-white'
+                      : 'border-sage-200 bg-white text-slate-700'
+                  }`}
+                >
+                  {sy.label}
+                </button>
+              ))}
+            </div>
+          )}
+
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+            {data.periods.map((p) => (
+              <button
+                key={p.id}
+                type="button"
+                onClick={() => fetchPortal(childId, schoolYearId, p.id)}
+                className={`cursor-pointer rounded-xl border px-3.5 py-2 text-right transition ${
+                  p.id === data.selectedPeriodId
+                    ? 'border-emerald-brand bg-emerald-brand text-white shadow-xs'
+                    : 'border-sage-200 bg-white text-slate-800 hover:bg-sage-50'
+                }`}
+              >
+                <div className="text-xs font-bold">{p.nameAr}</div>
+                <div className="text-[11px] opacity-85" dir="ltr">
+                  {p.nameFr}
+                </div>
+              </button>
+            ))}
+          </div>
+        </div>
+      </section>
+
+      {/* الملخص العام */}
+      {sum && (
+        <section className="mt-4 rounded-2xl border border-sage-200 bg-sage-50/70 p-5">
+          <h2 className="flex items-center gap-2 text-sm font-bold text-emerald-deep">
+            <Sparkles className="h-4 w-4 text-emerald-brand" />
+            ملخص عام عن مكتسبات طفلكم
+          </h2>
+          {!sum.hasAnyEvaluation ? (
+            <p className="mt-2 text-xs text-slate-600">
+              لم يتم تسجيل تقييم لهذه الفترة بعد.
+            </p>
+          ) : (
+            <div className="mt-3 space-y-3 text-xs text-slate-800">
+              {sum.totalEvaluatedSkills > 0 && (
+                <div className="flex flex-wrap gap-2">
+                  <span className="rounded-full border border-[#86efac] bg-[#dcfce7] px-3 py-1 font-bold text-[#15803d]">
+                    مكتسب: {sum.acquiredCount}
+                  </span>
+                  <span className="rounded-full border border-[#fdba74] bg-[#ffedd5] px-3 py-1 font-bold text-[#c2410c]">
+                    في طور الاكتساب: {sum.inProgressCount}
+                  </span>
+                  <span className="rounded-full border border-[#fca5a5] bg-[#fee2e2] px-3 py-1 font-bold text-[#b91c1c]">
+                    غير مكتسب: {sum.notAcquiredCount}
+                  </span>
+                  <span className="rounded-full border border-sage-200 bg-white px-3 py-1 font-bold text-emerald-deep">
+                    نسبة التقدم: {sum.overallProgressPercent}%
+                  </span>
+                </div>
+              )}
+              {sum.totalEvaluatedSkills > 0 && (
+                <p className="text-[11px] text-slate-500">
+                  {sum.calculationExplanation}
+                </p>
+              )}
+              {sum.progressingDomains.length > 0 && (
+                <div>
+                  <strong className="text-emerald-deep">
+                    مجالات يظهر فيها الطفل تقدماً:
+                  </strong>
+                  <ul className="mt-1 list-disc pr-5">
+                    {sum.progressingDomains.map((d) => (
+                      <li key={d.id}>
+                        {d.titleAr} ({d.acquiredCount} من {d.evaluatedCount} مهارة مكتسبة)
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+              {sum.domainsNeedingSupport.length > 0 && (
+                <div>
+                  <strong className="text-emerald-deep">
+                    مجالات تحتاج إلى دعم:
+                  </strong>
+                  <ul className="mt-1 list-disc pr-5">
+                    {sum.domainsNeedingSupport.map((d) => (
+                      <li key={d.id}>{d.titleAr}</li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+              {sum.quranSummary.evaluatedCount > 0 && (
+                <p>
+                  <strong className="text-emerald-deep">القرآن الكريم:</strong>{' '}
+                  حفظ وأتقن {sum.quranSummary.memorizedCount} سورة، وفي طور حفظ{' '}
+                  {sum.quranSummary.inProgressCount} سورة، ولم يحفظ بعد{' '}
+                  {sum.quranSummary.notMemorizedCount} سورة.
+                </p>
+              )}
+              {sum.familyRecommendations.length > 0 && (
+                <div className="rounded-xl border border-sage-200 bg-white p-3">
+                  <strong className="flex items-center gap-1 text-emerald-deep">
+                    <Lightbulb className="h-3.5 w-3.5 text-sage-600" />
+                    توصيات عملية للأسرة
+                  </strong>
+                  <ul className="mt-1 list-disc pr-5">
+                    {sum.familyRecommendations.map((r, i) => (
+                      <li key={i}>{r}</li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+            </div>
+          )}
+        </section>
+      )}
+
+      {/* مقارنة تطور الطفل عبر الفترات الثلاث عند توفر أكثر من فترة مقوّمة */}
+      {hasMultiPeriod && comp && (
+        <section className="mt-4 rounded-2xl border border-sage-200 bg-white p-5 shadow-xs">
+          <h2 className="flex items-center gap-2 text-sm font-bold text-emerald-deep">
+            <TrendingUp className="h-4 w-4 text-emerald-brand" />
+            تطور مكتسبات الطفل عبر الفترات الدراسية
+          </h2>
+          <div className="mt-3 grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+            {comp.periodSnapshots.map((ps) => (
+              <div
+                key={ps.periodId}
+                className="rounded-xl border border-sage-200 bg-sage-50/50 p-3 text-xs"
+              >
+                <div className="font-bold text-emerald-deep" dir="ltr">
+                  {ps.nameFr}
+                </div>
+                {ps.evaluatedCount === 0 ? (
+                  <p className="mt-1 text-[11px] text-slate-400">لم تُقوَّم بعد</p>
+                ) : (
+                  <div className="mt-1 space-y-0.5">
+                    <div className="font-bold text-sage-700">
+                      التقدم: {ps.progressPercent}%
+                    </div>
+                    <div className="text-[11px] text-slate-600">
+                      مكتسب: {ps.acquiredCount} • في طور: {ps.inProgressCount} • غير مكتسب: {ps.notAcquiredCount}
+                    </div>
+                  </div>
+                )}
+              </div>
+            ))}
+          </div>
+
+          <div className="mt-3 grid grid-cols-1 gap-3 text-xs sm:grid-cols-2">
+            {comp.newlyAcquired.length > 0 && (
+              <div className="rounded-xl border border-[#86efac] bg-[#dcfce7]/50 p-3">
+                <strong className="text-[#15803d]">
+                  مهارات أصبحت مكتسبة ({comp.newlyAcquired.length}):
+                </strong>
+                <ul className="mt-1 list-disc pr-4 text-slate-800">
+                  {comp.newlyAcquired.slice(0, 6).map((s) => (
+                    <li key={s.skillId}>{s.title}</li>
+                  ))}
+                </ul>
+              </div>
+            )}
+            {comp.improvedToInProgress.length > 0 && (
+              <div className="rounded-xl border border-[#fdba74] bg-[#ffedd5]/50 p-3">
+                <strong className="text-[#c2410c]">
+                  مهارات انتقلت إلى طور الاكتساب ({comp.improvedToInProgress.length}):
+                </strong>
+                <ul className="mt-1 list-disc pr-4 text-slate-800">
+                  {comp.improvedToInProgress.slice(0, 6).map((s) => (
+                    <li key={s.skillId}>{s.title}</li>
+                  ))}
+                </ul>
+              </div>
+            )}
+          </div>
+        </section>
+      )}
+
+      {/* المحاور المقوّمة بلغة كل تخصص واتجاهه الصحيح */}
+      <div className="mt-5 space-y-5">
+        {SPECIALTIES.map((sp) => {
+          const section = data.sections.find((s) => s.specialty === sp.code);
+          if (!section || section.domains.length === 0) return null;
+          const loc = getSpecialtyLocale(sp.code);
+          const isPureEnglish = sp.code === 'Anglais';
+
+          return (
+            <section key={sp.code} dir={loc.dir} lang={loc.lang} className="space-y-4">
+              <div className="flex items-center justify-between rounded-xl bg-emerald-brand px-4 py-2.5 text-white">
+                <h2 className="flex items-center gap-2 text-sm font-bold">
+                  <BookOpen className="h-4 w-4" />
+                  {loc.sectionTitle}
+                </h2>
+                {section.teacherName && (
+                  <span className="flex items-center gap-1 rounded-full bg-white/15 px-2.5 py-0.5 text-[11px]">
+                    <UserCheck className="h-3.5 w-3.5" />
+                    {loc.teacherLabel}: {section.teacherName}
+                  </span>
+                )}
+              </div>
+
+              {section.domains.map((dom) => {
+                const domTitle = pickDomainTitle(sp.code, dom.titleAr, dom.titleFr);
+                return (
+                  <div
+                    key={dom.id}
+                    className="avoid-break overflow-hidden rounded-2xl border border-sage-200 bg-white shadow-xs"
+                  >
+                    <div className="border-b border-sage-100 bg-emerald-soft/60 px-5 py-3">
+                      <h3 className="text-sm font-bold text-emerald-deep">
+                        {domTitle}
+                      </h3>
+                      {!isPureEnglish && dom.descriptionAr && (
+                        <p className="mt-0.5 text-[11px] text-slate-600">
+                          {dom.descriptionAr}
+                        </p>
+                      )}
+                    </div>
+
+                    <div className="space-y-4 p-4">
+                      {dom.subdomains.map((sub) => {
+                        const subTitle = pickDomainTitle(
+                          sp.code,
+                          sub.titleAr,
+                          sub.titleFr
+                        );
+                        return (
+                          <div key={sub.id}>
+                            <div className="mb-1.5 rounded-lg bg-sage-50 px-3 py-1.5">
+                              <h4 className="text-xs font-bold text-sage-700">
+                                {subTitle}
+                              </h4>
+                              {!isPureEnglish && sub.descriptionAr && (
+                                <p className="text-[11px] text-slate-500">
+                                  {sub.descriptionAr}
+                                </p>
+                              )}
+                            </div>
+                            <table
+                              dir={loc.dir}
+                              className={`w-full text-xs ${
+                                loc.dir === 'ltr' ? 'text-left' : 'text-right'
+                              }`}
+                            >
+                              <thead>
+                                <tr className="border-b border-sage-200 text-sage-700">
+                                  <th className="py-1.5 font-semibold">
+                                    {loc.skillColHeader}
+                                  </th>
+                                  <th className="w-40 py-1.5 font-semibold">
+                                    {loc.resultColHeader}
+                                  </th>
+                                </tr>
+                              </thead>
+                              <tbody className="divide-y divide-sage-100">
+                                {sub.skills.map((sk) => {
+                                  const meta = getLocalizedStatusMeta(
+                                    sp.code,
+                                    dom.scaleType,
+                                    sk.status
+                                  );
+                                  const skTitle = pickSkillTitle(
+                                    sp.code,
+                                    sk.titleAr,
+                                    sk.titleFr
+                                  );
+                                  return (
+                                    <tr key={sk.id}>
+                                      <td className="py-2 px-1">
+                                        <div className="font-semibold text-slate-900">
+                                          {skTitle}
+                                        </div>
+                                        {!isPureEnglish && sk.descriptionAr && (
+                                          <div className="text-[11px] text-slate-500">
+                                            {sk.descriptionAr}
+                                          </div>
+                                        )}
+                                        {!isPureEnglish &&
+                                          sk.status !== 'acquired' &&
+                                          sk.supportTipAr && (
+                                            <div className="mt-0.5 text-[11px] text-emerald-deep">
+                                              <Lightbulb className="mx-1 inline h-3 w-3 text-sage-600" />
+                                              {sk.supportTipAr}
+                                            </div>
+                                          )}
+                                      </td>
+                                      <td className="py-2 align-top">
+                                        <span
+                                          className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 font-bold ${meta.badgeClass}`}
+                                        >
+                                          <span
+                                            className="h-2 w-2 rounded-full"
+                                            style={{
+                                              backgroundColor: meta.dotColor,
+                                            }}
+                                          />
+                                          {meta.label}
+                                        </span>
+                                      </td>
+                                    </tr>
+                                  );
+                                })}
+                              </tbody>
+                            </table>
+                          </div>
+                        );
+                      })}
+
+                      <div className="rounded-xl border border-sage-200 bg-sage-50/50 p-3 text-xs">
+                        <div className="font-bold text-emerald-deep">
+                          {loc.domainSummaryTitle}
+                        </div>
+                        <p className="mt-1 font-medium text-slate-800">
+                          {loc.formatDomainSummaryCounts(
+                            dom.summary.acquiredCount,
+                            dom.summary.inProgressCount,
+                            dom.summary.notAcquiredCount,
+                            dom.summary.progressPercent
+                          )}
+                        </p>
+                        <p className="mt-0.5 text-[11px] text-slate-500">
+                          {loc.formatCalculationNote(
+                            dom.summary.evaluatedCount,
+                            dom.scaleType === 'quran_3'
+                          )}
+                        </p>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </section>
+          );
+        })}
+      </div>
+
+      {/* قسم الملاحظات والتوصيات التربوية والفريق المساهم */}
+      {data.contributors && data.contributors.length > 0 && (
+        <section className="mt-6 overflow-hidden rounded-2xl border border-sage-200 bg-white shadow-xs">
+          <div className="flex items-center gap-2 bg-emerald-brand px-5 py-3 text-sm font-bold text-white">
+            <Users className="h-4 w-4" />
+            <span>
+              الملاحظات التربوية والفريق المساهم — Observations &amp; Équipe évaluatrice
+            </span>
+          </div>
+          <div className="grid grid-cols-1 gap-3 p-4 sm:grid-cols-2">
+            {data.contributors.map((c) => {
+              const cLoc = getSpecialtyLocale(c.specialty);
+              return (
+                <div
+                  key={`${c.teacherId}_${c.specialty}`}
+                  dir={cLoc.dir}
+                  className="rounded-xl border border-sage-200 bg-sage-50/40 p-3.5 text-xs"
+                >
+                  <div className="flex items-center justify-between border-b border-sage-200/70 pb-2">
+                    <strong className="text-emerald-deep">{c.teacherName}</strong>
+                    <span className="rounded-full bg-sage-100 px-2.5 py-0.5 font-bold text-sage-700">
+                      {cLoc.sectionTitle}
+                    </span>
+                  </div>
+                  {c.generalNotes && (
+                    <p className="mt-1.5 text-slate-800">
+                      <strong>{cLoc.generalNotesLabel}:</strong> {c.generalNotes}
+                    </p>
+                  )}
+                  {c.difficulties && (
+                    <p className="mt-1 text-slate-800">
+                      <strong>{cLoc.difficultiesLabel}:</strong> {c.difficulties}
+                    </p>
+                  )}
+                  {c.supportNeeded && (
+                    <p className="mt-1 text-slate-800">
+                      <strong>{cLoc.supportNeededLabel}:</strong> {c.supportNeeded}
+                    </p>
+                  )}
+                  {c.recommendations && (
+                    <p className="mt-1 text-emerald-deep">
+                      <strong>{cLoc.recommendationsLabel}:</strong> {c.recommendations}
+                    </p>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      )}
+
+      {/* تفاعل ولي الأمر الاختياري حول الاستمارة */}
+      <section className="no-print mt-6 rounded-2xl border border-sage-200 bg-white p-5 shadow-xs">
+        <h2 className="text-sm font-bold text-emerald-deep">
+          انطباعكم حول استمارة تقييم مكتسبات طفلكم (اختياري)
+        </h2>
+        <p className="mt-1 text-xs text-slate-500">
+          يمكنكم مشاركة إدارة المؤسسة انطباعكم بضغطة زر واحدة، مع إمكانية إضافة ملاحظة اختيارية.
+        </p>
+
+        <div className="mt-3 flex flex-wrap gap-2">
+          {REACTION_OPTIONS.map((opt) => {
+            const active = reaction === opt.value;
+            return (
+              <button
+                key={opt.value}
+                type="button"
+                disabled={savingFeedback}
+                onClick={() => handleSaveFeedback(opt.value)}
+                className={`inline-flex cursor-pointer items-center gap-2 rounded-xl border px-3.5 py-2 text-xs font-bold transition ${
+                  active
+                    ? 'border-emerald-brand bg-emerald-brand text-white shadow-xs'
+                    : 'border-sage-200 bg-sage-50/50 text-slate-700 hover:bg-sage-100'
+                }`}
+              >
+                <span className="text-base">{opt.emoji}</span>
+                <span>{opt.label}</span>
+              </button>
+            );
+          })}
+        </div>
+
+        <div className="mt-3 flex flex-col gap-2 sm:flex-row">
+          <input
+            type="text"
+            value={comment}
+            onChange={(e) => setComment(e.target.value)}
+            placeholder="تعليق أو ملاحظة اختيارية لإدارة المؤسسة..."
+            className="h-10 flex-1 rounded-xl border border-sage-200 bg-ivory/60 px-3 text-xs focus:border-emerald-brand focus:bg-white focus:outline-none"
+          />
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={!reaction || savingFeedback}
+            onClick={() => handleSaveFeedback()}
+          >
+            <Send className="h-3.5 w-3.5" />
+            <span>حفظ التعليق</span>
+          </Button>
+        </div>
+      </section>
+    </main>
+  );
+}

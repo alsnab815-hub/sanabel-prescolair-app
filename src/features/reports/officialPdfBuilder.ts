@@ -1,0 +1,612 @@
+import {
+  SPECIALTIES,
+  type AdminAnalyticsResponse,
+  type GeneratedCredentialDto,
+  type InstitutionSettingsDto,
+  type ParentPortalResponse,
+  type TeacherGeneratedCredentialDto,
+} from '../../domain/officialTypes';
+import {
+  getLocalizedStatusMeta,
+  getSpecialtyLocale,
+  pickDomainTitle,
+  pickSkillTitle,
+} from '../../domain/specialtyLocale';
+
+function esc(str: string | null | undefined): string {
+  return String(str ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+function defaultLogoSvg(size = 58): string {
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="${size}" height="${size}" style="border-radius:10px;display:block;">
+    <rect width="64" height="64" rx="14" fill="#7A1C32"/>
+    <rect x="4" y="4" width="56" height="56" rx="11" stroke="#BAE6FD" stroke-width="1.5" fill="none"/>
+    <path d="M32 50V18" stroke="#E0F2FE" stroke-width="2.2" stroke-linecap="round"/>
+    <path d="M32 15.5C29.4 19 29.4 23 32 26.5C34.6 23 34.6 19 32 15.5Z" fill="#E0F2FE"/>
+    <path d="M31 28C26.4 27.5 23.4 24.4 22.4 20.8C26.1 21.1 29.2 23.9 31 28Z" fill="#7DD3FC"/>
+    <path d="M33 28C37.6 27.5 40.6 24.4 41.6 20.8C37.9 21.1 34.8 23.9 33 28Z" fill="#7DD3FC"/>
+    <path d="M31 36C25.9 35.4 22.7 32 21.5 28C25.6 28.4 29 31.4 31 36Z" fill="#E0F2FE"/>
+    <path d="M33 36C38.1 35.4 41.3 32 42.5 28C38.4 28.4 35 31.4 33 36Z" fill="#E0F2FE"/>
+    <path d="M31 44C26.4 43.4 23.7 40.4 22.7 37C26.2 37.3 29.3 40 31 44Z" fill="#7DD3FC"/>
+    <path d="M33 44C37.6 43.4 40.3 40.4 41.3 37C37.8 37.3 34.7 40 33 44Z" fill="#7DD3FC"/>
+  </svg>`;
+}
+
+function renderLogoHtml(inst: InstitutionSettingsDto, size = 58): string {
+  if (inst.logoDataUrl) {
+    return `<img src="${inst.logoDataUrl}" alt="${esc(inst.nameAr)}" style="width:${size}px;height:${size}px;object-fit:contain;border-radius:10px;border:1px solid #BAE6FD;background:#fff;padding:2px;" />`;
+  }
+  return defaultLogoSvg(size);
+}
+
+function openPrintHtml(html: string): boolean {
+  const win = window.open('', '_blank', 'width=980,height=780');
+  if (!win) return false;
+  win.document.open();
+  win.document.write(html);
+  win.document.close();
+  win.focus();
+  window.setTimeout(() => {
+    try {
+      win.print();
+    } catch {
+      // ignore
+    }
+  }, 450);
+  return true;
+}
+
+/**
+ * استمارة تقييم مكتسبات الطفل الرسمية (Fiche d'évaluation des acquis de l'enfant) بصيغة A4.
+ * تحترم اتجاه RTL للعربية والقرآن، واتجاه LTR الدقيق للفرنسية والإنجليزية وبطاقة البيانات الفرنسية.
+ */
+export function printOfficialChildReport(report: ParentPortalResponse): boolean {
+  const child = report.selectedChild;
+  if (!child) return false;
+  const inst = report.institution;
+  const period = report.periods.find((p) => p.id === report.selectedPeriodId);
+  const sum = report.generalSummary;
+  const footerText = `${inst.nameAr} — ${inst.nameFr}`.replace(/"/g, "'");
+  const safeFileName = `Fiche_Evaluation_Acquis_${child.fullName.replace(/\s+/g, '_')}`;
+
+  const statusPill = (
+    specialty: 'Arabe' | 'Français' | 'Anglais' | 'Coran',
+    scaleType: 'skill_3' | 'value_2' | 'quran_3',
+    status: 'acquired' | 'in_progress' | 'not_acquired'
+  ) => {
+    const meta = getLocalizedStatusMeta(specialty, scaleType, status);
+    const colors =
+      status === 'acquired'
+        ? { bg: '#dcfce7', fg: '#15803d', bd: '#86efac' }
+        : status === 'in_progress'
+          ? { bg: '#ffedd5', fg: '#c2410c', bd: '#fdba74' }
+          : { bg: '#fee2e2', fg: '#b91c1c', bd: '#fca5a5' };
+    return `<span style="display:inline-flex;align-items:center;gap:5px;padding:3px 9px;border-radius:999px;font-weight:700;font-size:8.8pt;background:${colors.bg};color:${colors.fg};border:1px solid ${colors.bd};white-space:nowrap;">
+      <span style="width:7px;height:7px;border-radius:50%;background:${meta.dotColor};display:inline-block;"></span>
+      ${esc(meta.label)}
+    </span>`;
+  };
+
+  const sectionsHtml = SPECIALTIES.map((sp) => {
+    const sec = report.sections.find((s) => s.specialty === sp.code);
+    if (!sec || sec.domains.length === 0) return '';
+
+    const loc = getSpecialtyLocale(sp.code);
+    const isLtr = loc.dir === 'ltr';
+    const align = isLtr ? 'left' : 'right';
+    const borderSide = isLtr ? 'border-left:3px solid #0284C7;' : 'border-right:3px solid #0284C7;';
+    const isPureEnglish = sp.code === 'Anglais';
+
+    const domainsHtml = sec.domains
+      .map((dom) => {
+        const domTitle = pickDomainTitle(sp.code, dom.titleAr, dom.titleFr);
+        const subsHtml = dom.subdomains
+          .map((sub) => {
+            const subTitle = pickDomainTitle(sp.code, sub.titleAr, sub.titleFr);
+            const rowsHtml = sub.skills
+              .map((sk) => {
+                const skTitle = pickSkillTitle(sp.code, sk.titleAr, sk.titleFr);
+                // في القسم الإنجليزي يُمنع ظهور أي عبارة عربية أو فرنسية
+                const showDesc = !isPureEnglish && sk.descriptionAr;
+                const showTip = !isPureEnglish && sk.status !== 'acquired' && sk.supportTipAr;
+                return `<tr>
+                  <td style="padding:6px 8px;border-bottom:1px solid #e2e8f0;vertical-align:top;text-align:${align};">
+                    <div style="font-weight:700;color:#0f172a;font-size:9.3pt;">${esc(skTitle)}</div>
+                    ${showDesc ? `<div style="font-size:8.2pt;color:#475569;margin-top:2px;">${esc(sk.descriptionAr)}</div>` : ''}
+                    ${showTip ? `<div style="font-size:8.1pt;color:#7A1C32;margin-top:2px;">${esc(loc.supportTipPrefix)} ${esc(sk.supportTipAr)}</div>` : ''}
+                  </td>
+                  <td style="padding:6px 8px;border-bottom:1px solid #e2e8f0;text-align:center;vertical-align:top;width:150px;">
+                    ${statusPill(sp.code, dom.scaleType, sk.status)}
+                  </td>
+                </tr>`;
+              })
+              .join('');
+
+            return `<div style="margin-top:8px;">
+              <div style="background:#F0F9FF;${borderSide}padding:5px 9px;font-weight:700;font-size:9.3pt;color:#075985;text-align:${align};">
+                ${esc(subTitle)}
+                ${!isPureEnglish && sub.descriptionAr ? `<div style="font-weight:400;font-size:8.1pt;color:#475569;margin-top:1px;">${esc(sub.descriptionAr)}</div>` : ''}
+              </div>
+              <table dir="${loc.dir}" style="width:100%;border-collapse:collapse;margin-top:2px;">
+                <thead>
+                  <tr style="background:#f8fafc;border-bottom:1.5px solid #cbd5e1;">
+                    <th style="padding:5px 8px;text-align:${align};font-size:8.4pt;color:#334155;">${esc(loc.skillColHeader)}</th>
+                    <th style="padding:5px 8px;text-align:center;font-size:8.4pt;color:#334155;width:150px;">${esc(loc.resultColHeader)}</th>
+                  </tr>
+                </thead>
+                <tbody>${rowsHtml}</tbody>
+              </table>
+            </div>`;
+          })
+          .join('');
+
+        const s = dom.summary;
+        const summaryLine = loc.formatDomainSummaryCounts(
+          s.acquiredCount,
+          s.inProgressCount,
+          s.notAcquiredCount,
+          s.progressPercent
+        );
+        const calcNote = loc.formatCalculationNote(
+          s.evaluatedCount,
+          dom.scaleType === 'quran_3'
+        );
+        const supportList = s.skillsNeedingSupport.length
+          ? `<div style="margin-top:4px;font-size:8.3pt;color:#334155;"><strong>${esc(loc.supportSkillsTitle)}</strong> ${esc(s.skillsNeedingSupport.map((x) => x.titleAr).join(', '))}</div>`
+          : '';
+
+        return `<div dir="${loc.dir}" style="border:1px solid #BAE6FD;border-radius:10px;margin-top:10px;overflow:hidden;text-align:${align};">
+          <div style="background:#FDF2F4;border-bottom:1px solid #F8DCE2;padding:7px 11px;">
+            <div style="font-weight:800;font-size:10.2pt;color:#5C1224;">${esc(domTitle)}</div>
+          </div>
+          <div style="padding:6px 10px 10px 10px;">
+            ${subsHtml}
+            <div class="avoid-break" style="margin-top:8px;padding:7px 10px;background:#F8FAFC;border:1px solid #e2e8f0;border-radius:8px;font-size:8.5pt;">
+              <strong style="color:#5C1224;">${esc(loc.domainSummaryTitle)}:</strong>
+              <span style="margin:0 6px;font-weight:700;color:#0f172a;">${esc(summaryLine)}</span>
+              <div style="font-size:7.9pt;color:#64748b;margin-top:2px;">${esc(calcNote)}</div>
+              ${supportList}
+            </div>
+          </div>
+        </div>`;
+      })
+      .join('');
+
+    const teacherBadge = sec.teacherName
+      ? `<span style="font-size:8.4pt;background:rgba(255,255,255,0.16);padding:2px 8px;border-radius:999px;">${esc(loc.teacherLabel)}: ${esc(sec.teacherName)}</span>`
+      : '';
+
+    return `<section dir="${loc.dir}" style="margin-top:14px;">
+      <div style="background:#7A1C32;color:#ffffff;padding:7px 12px;border-radius:8px;display:flex;justify-content:space-between;align-items:center;">
+        <span style="font-weight:800;font-size:10.5pt;">${esc(loc.sectionTitle)}</span>
+        ${teacherBadge}
+      </div>
+      ${domainsHtml}
+    </section>`;
+  }).join('');
+
+  const contributorsHtml =
+    report.contributors && report.contributors.length > 0
+      ? `<section dir="rtl" class="avoid-break" style="margin-top:16px;border:1px solid #BAE6FD;border-radius:10px;overflow:hidden;">
+          <div style="background:#7A1C32;color:#ffffff;padding:7px 12px;font-weight:800;font-size:10pt;">
+            الملاحظات والتوصيات التربوية والفريق المساهم — Observations pédagogiques &amp; Équipe évaluatrice
+          </div>
+          <div style="padding:10px;">
+            ${report.contributors
+              .map((c) => {
+                const cLoc = getSpecialtyLocale(c.specialty);
+                const cAlign = cLoc.dir === 'ltr' ? 'left' : 'right';
+                return `<div dir="${cLoc.dir}" style="border:1px solid #e2e8f0;background:#F8FAFC;border-radius:8px;padding:8px 10px;margin-bottom:8px;text-align:${cAlign};">
+                  <div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:6px;border-bottom:1px solid #e2e8f0;padding-bottom:4px;margin-bottom:5px;">
+                    <strong style="color:#5C1224;font-size:9.3pt;">${esc(c.teacherName)}</strong>
+                    <span style="font-size:8.4pt;color:#0369A1;font-weight:700;">${esc(cLoc.sectionTitle)}</span>
+                  </div>
+                  ${c.generalNotes ? `<div style="font-size:8.7pt;margin-top:2px;"><strong>${esc(cLoc.generalNotesLabel)}:</strong> ${esc(c.generalNotes)}</div>` : ''}
+                  ${c.difficulties ? `<div style="font-size:8.7pt;margin-top:2px;"><strong>${esc(cLoc.difficultiesLabel)}:</strong> ${esc(c.difficulties)}</div>` : ''}
+                  ${c.supportNeeded ? `<div style="font-size:8.7pt;margin-top:2px;"><strong>${esc(cLoc.supportNeededLabel)}:</strong> ${esc(c.supportNeeded)}</div>` : ''}
+                  ${c.recommendations ? `<div style="font-size:8.7pt;margin-top:2px;"><strong>${esc(cLoc.recommendationsLabel)}:</strong> ${esc(c.recommendations)}</div>` : ''}
+                </div>`;
+              })
+              .join('')}
+          </div>
+        </section>`
+      : '';
+
+  const generalSummaryHtml = sum?.hasAnyEvaluation
+    ? `<section dir="rtl" class="avoid-break" style="margin-top:12px;border:1px solid #BAE6FD;background:#F0F9FF;border-radius:10px;padding:10px 12px;">
+        <div style="font-weight:800;font-size:10pt;color:#5C1224;margin-bottom:6px;">ملخص عام للتقدم التربوي — Synthèse générale des progrès</div>
+        <div style="display:flex;flex-wrap:wrap;gap:8px;font-size:8.6pt;margin-bottom:6px;">
+          <span style="background:#dcfce7;color:#15803d;border:1px solid #86efac;padding:2px 9px;border-radius:999px;font-weight:700;">مكتسب / Acquis: ${sum.acquiredCount}</span>
+          <span style="background:#ffedd5;color:#c2410c;border:1px solid #fdba74;padding:2px 9px;border-radius:999px;font-weight:700;">في طور الاكتساب / En cours: ${sum.inProgressCount}</span>
+          <span style="background:#fee2e2;color:#b91c1c;border:1px solid #fca5a5;padding:2px 9px;border-radius:999px;font-weight:700;">غير مكتسب / Non acquis: ${sum.notAcquiredCount}</span>
+          ${sum.totalEvaluatedSkills > 0 ? `<span style="background:#ffffff;color:#075985;border:1px solid #BAE6FD;padding:2px 9px;border-radius:999px;font-weight:700;">التقدم العام: ${sum.overallProgressPercent}%</span>` : ''}
+          ${sum.quranSummary.evaluatedCount > 0 ? `<span style="background:#ffffff;color:#5C1224;border:1px solid #F8DCE2;padding:2px 9px;border-radius:999px;font-weight:700;">القرآن الكريم: ${sum.quranSummary.memorizedCount} / ${sum.quranSummary.evaluatedCount} سورة متقنة</span>` : ''}
+        </div>
+        ${sum.progressingDomains.length > 0 ? `<div style="font-size:8.5pt;margin-top:3px;"><strong>مجالات يظهر فيها الطفل تقدماً:</strong> ${esc(sum.progressingDomains.map((d) => d.titleAr).join('، '))}</div>` : ''}
+        ${sum.domainsNeedingSupport.length > 0 ? `<div style="font-size:8.5pt;margin-top:3px;"><strong>مجالات تحتاج إلى مواكبة ودعم:</strong> ${esc(sum.domainsNeedingSupport.map((d) => d.titleAr).join('، '))}</div>` : ''}
+      </section>`
+    : '';
+
+  const html = `<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="utf-8" />
+  <title>${esc(safeFileName)}</title>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;800&family=Noto+Sans+Arabic:wght@400;600;700;800&display=swap" rel="stylesheet" />
+  <style>
+    @page {
+      size: A4 portrait;
+      margin: 13mm 12mm 17mm 12mm;
+      @bottom-right {
+        content: "${footerText}";
+        font-family: "Noto Sans Arabic", Tahoma, Arial, sans-serif;
+        font-size: 8pt;
+        color: #64748b;
+      }
+      @bottom-left {
+        content: "Page " counter(page) " / " counter(pages);
+        font-family: "Inter", Arial, sans-serif;
+        font-size: 8pt;
+        color: #64748b;
+      }
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: "Noto Sans Arabic", "Inter", "Segoe UI", Tahoma, Arial, sans-serif;
+      color: #0f172a;
+      background: #ffffff;
+      -webkit-print-color-adjust: exact;
+      print-color-adjust: exact;
+    }
+    [dir="ltr"] { font-family: "Inter", "Noto Sans Arabic", Arial, sans-serif; }
+    .avoid-break { break-inside: avoid; page-break-inside: avoid; }
+    tr { break-inside: avoid; page-break-inside: avoid; }
+    thead { display: table-header-group; }
+    .print-bar {
+      background: #7A1C32; color: #fff; padding: 10px 16px;
+      display: flex; justify-content: space-between; align-items: center;
+      font-size: 12px;
+    }
+    .print-bar button {
+      background: #fff; color: #7A1C32; border: none; border-radius: 8px;
+      padding: 6px 14px; font-weight: 700; cursor: pointer; font-family: inherit;
+    }
+    .sheet { max-width: 210mm; margin: 0 auto; padding: 14px 18px 24px 18px; }
+    @media print {
+      .print-bar { display: none !important; }
+      .sheet { padding: 0; max-width: 100%; }
+    }
+  </style>
+</head>
+<body>
+  <div class="print-bar">
+    <span>استمارة تقييم مكتسبات الطفل — Fiche d'évaluation des acquis de l'enfant (جاهزة للطباعة أو الحفظ PDF)</span>
+    <button onclick="window.print()">طباعة / تنزيل PDF</button>
+  </div>
+
+  <div class="sheet">
+    <!-- رأس الوثيقة الرسمي -->
+    <header dir="rtl" style="border-bottom:3px solid #7A1C32;padding-bottom:10px;display:flex;justify-content:space-between;align-items:center;gap:14px;">
+      <div style="display:flex;align-items:center;gap:12px;">
+        ${renderLogoHtml(inst, 60)}
+        <div>
+          <div style="font-weight:800;font-size:13pt;color:#5C1224;">${esc(inst.nameAr)}</div>
+          <div dir="ltr" style="font-weight:700;font-size:9.3pt;color:#0369A1;text-align:right;">${esc(inst.nameFr)}</div>
+          ${inst.address ? `<div style="font-size:8.2pt;color:#475569;margin-top:2px;">العنوان: ${esc(inst.address)}</div>` : ''}
+        </div>
+      </div>
+      <div dir="ltr" style="text-align:left;background:#F0F9FF;border:1px solid #BAE6FD;border-radius:10px;padding:7px 12px;">
+        <div style="font-size:8pt;color:#475569;">Année scolaire</div>
+        <div style="font-weight:800;font-size:10.5pt;color:#5C1224;">${esc(report.activeSchoolYear.label)}</div>
+        ${period ? `<div style="font-size:8.4pt;color:#0369A1;font-weight:700;margin-top:2px;">${esc(period.nameFr)}</div>` : ''}
+      </div>
+    </header>
+
+    <!-- العنوان الرسمي المعتمد -->
+    <div style="text-align:center;margin:12px 0;padding:8px 12px;background:#FDF2F4;border:1px solid #F8DCE2;border-radius:10px;">
+      <div style="font-weight:800;font-size:12.5pt;color:#5C1224;">استمارة تقييم مكتسبات الطفل</div>
+      <div dir="ltr" style="font-weight:700;font-size:10.5pt;letter-spacing:0.3px;color:#7A1C32;margin-top:2px;">Fiche d'évaluation des acquis de l'enfant</div>
+    </div>
+
+    <!-- بطاقة بيانات الطفل باتجاه LTR دقيق للبيانات الفرنسية مع عرض الاسم العربي باتجاهه السليم -->
+    <table dir="ltr" style="width:100%;border-collapse:collapse;border:1px solid #BAE6FD;font-size:9.2pt;text-align:left;">
+      <tr>
+        <td style="padding:7px 10px;background:#F0F9FF;font-weight:700;color:#075985;width:24%;border:1px solid #BAE6FD;">Nom et prénom de l'enfant :</td>
+        <td style="padding:7px 10px;font-weight:800;color:#5C1224;width:26%;border:1px solid #BAE6FD;"><span dir="auto">${esc(child.fullName)}</span></td>
+        <td style="padding:7px 10px;background:#F0F9FF;font-weight:700;color:#075985;width:20%;border:1px solid #BAE6FD;">Niveau scolaire :</td>
+        <td style="padding:7px 10px;font-weight:700;width:30%;border:1px solid #BAE6FD;">${esc(child.levelNameFr)}</td>
+      </tr>
+      <tr>
+        <td style="padding:7px 10px;background:#F0F9FF;font-weight:700;color:#075985;border:1px solid #BAE6FD;">Classe :</td>
+        <td style="padding:7px 10px;font-weight:800;border:1px solid #BAE6FD;">${esc(child.classCode)}</td>
+        <td style="padding:7px 10px;background:#F0F9FF;font-weight:700;color:#075985;border:1px solid #BAE6FD;">Année / Période :</td>
+        <td style="padding:7px 10px;font-weight:700;border:1px solid #BAE6FD;">${esc(report.activeSchoolYear.label)} — ${esc(period?.nameFr || '')}</td>
+      </tr>
+    </table>
+
+    ${generalSummaryHtml}
+    ${sectionsHtml}
+    ${contributorsHtml}
+
+    <!-- خانات التوقيعات اليدوية الثلاث المعتمدة -->
+    <section dir="rtl" class="avoid-break" style="margin-top:20px;">
+      <div style="display:grid;grid-template-columns:repeat(3, 1fr);gap:12px;">
+        <div style="border:1.5px solid #7A1C32;border-radius:10px;padding:10px;min-height:110px;display:flex;flex-direction:column;justify-content:space-between;">
+          <div style="text-align:center;border-bottom:1px dashed #cbd5e1;padding-bottom:6px;">
+            <div style="font-weight:800;font-size:9.3pt;color:#5C1224;">إمضاء الإدارة</div>
+            <div dir="ltr" style="font-size:8pt;color:#0369A1;">Signature de la direction</div>
+          </div>
+          <div style="height:64px;"></div>
+        </div>
+
+        <div style="border:1.5px solid #0284C7;border-radius:10px;padding:10px;min-height:110px;display:flex;flex-direction:column;justify-content:space-between;">
+          <div style="text-align:center;border-bottom:1px dashed #cbd5e1;padding-bottom:6px;">
+            <div style="font-weight:800;font-size:9.3pt;color:#5C1224;">إمضاء المربية أو الأستاذ</div>
+            <div dir="ltr" style="font-size:8pt;color:#0369A1;">Signature de l'éducatrice / de l'enseignant(e)</div>
+          </div>
+          <div style="height:64px;"></div>
+        </div>
+
+        <div style="border:1.5px solid #64748b;border-radius:10px;padding:10px;min-height:110px;display:flex;flex-direction:column;justify-content:space-between;">
+          <div style="text-align:center;border-bottom:1px dashed #cbd5e1;padding-bottom:6px;">
+            <div style="font-weight:800;font-size:9.3pt;color:#5C1224;">إمضاء ولي الأمر</div>
+            <div dir="ltr" style="font-size:8pt;color:#0369A1;">Signature du parent</div>
+          </div>
+          <div style="height:64px;"></div>
+        </div>
+      </div>
+    </section>
+  </div>
+</body>
+</html>`;
+
+  return openPrintHtml(html);
+}
+
+/**
+ * طباعة بطاقات دخول أولياء الأمور PDF (للإدارة فقط).
+ */
+export function printCredentialsBatch(
+  inst: InstitutionSettingsDto,
+  credentials: GeneratedCredentialDto[]
+): boolean {
+  const footerText = `${inst.nameAr} — بيانات الدخول السرية لأولياء الأمور`.replace(/"/g, "'");
+
+  const cardsHtml = credentials
+    .map(
+      (c) => `<div class="cred-card">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;border-bottom:1.5px solid #7A1C32;padding-bottom:6px;margin-bottom:8px;">
+          <div style="display:flex;align-items:center;gap:8px;">
+            ${renderLogoHtml(inst, 34)}
+            <div>
+              <div style="font-weight:800;font-size:9.5pt;color:#5C1224;">${esc(inst.nameAr)}</div>
+              <div dir="ltr" style="font-size:7.5pt;color:#0369A1;text-align:right;">${esc(inst.nameFr)}</div>
+            </div>
+          </div>
+          <span style="background:#E0F2FE;color:#075985;font-family:monospace;font-weight:800;font-size:9pt;padding:2px 8px;border-radius:6px;">${esc(c.classCode)}</span>
+        </div>
+
+        <div style="font-size:9pt;line-height:1.65;">
+          <div><strong>اسم الطفل:</strong> <span style="color:#5C1224;font-weight:800;">${esc(c.childName)}</span></div>
+          <div><strong>المستوى:</strong> <span dir="ltr">${esc(c.levelNameFr)}</span> — <strong>القسم:</strong> <span dir="ltr">${esc(c.classCode)}</span></div>
+          <div style="margin-top:6px;background:#F0F9FF;border:1px solid #BAE6FD;border-radius:8px;padding:7px 9px;">
+            <div style="display:flex;justify-content:space-between;align-items:center;">
+              <span style="font-size:8.2pt;color:#475569;">اسم المستخدم (Identifiant):</span>
+              <strong dir="ltr" style="font-family:monospace;font-size:10pt;color:#0f172a;">${esc(c.username)}</strong>
+            </div>
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-top:4px;border-top:1px dashed #BAE6FD;padding-top:4px;">
+              <span style="font-size:8.2pt;color:#475569;">كلمة المرور الأولية (Mot de passe):</span>
+              ${
+                c.temporaryPassword
+                  ? `<strong dir="ltr" style="font-family:monospace;font-size:10pt;color:#7A1C32;">${esc(c.temporaryPassword)}</strong>`
+                  : `<span style="font-size:7.8pt;color:#64748b;">مشفّرة — أعد التعيين لإصدار كلمة جديدة</span>`
+              }
+            </div>
+          </div>
+          <div style="margin-top:5px;font-size:7.5pt;color:#64748b;">
+            يرجى الاحتفاظ بهذه البطاقة بسرية وتغيير كلمة المرور بعد أول تسجيل دخول.
+          </div>
+        </div>
+      </div>`
+    )
+    .join('');
+
+  const html = `<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="utf-8" />
+  <title>Impression_Identifiants_Parents</title>
+  <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+Arabic:wght@400;600;700;800&display=swap" rel="stylesheet" />
+  <style>
+    @page {
+      size: A4 portrait;
+      margin: 11mm 10mm 15mm 10mm;
+      @bottom-right { content: "${footerText}"; font-family: "Noto Sans Arabic", Tahoma, Arial, sans-serif; font-size: 8pt; color: #64748b; }
+      @bottom-left { content: "Page " counter(page) " / " counter(pages); font-family: Arial, sans-serif; font-size: 8pt; color: #64748b; }
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; font-family: "Noto Sans Arabic", Tahoma, Arial, sans-serif; color: #0f172a; background: #fff; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+    .print-bar { background: #7A1C32; color: #fff; padding: 10px 16px; display: flex; justify-content: space-between; align-items: center; font-size: 12px; }
+    .print-bar button { background: #fff; color: #7A1C32; border: none; border-radius: 8px; padding: 6px 14px; font-weight: 700; cursor: pointer; font-family: inherit; }
+    .grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; padding: 12px; max-width: 210mm; margin: 0 auto; }
+    .cred-card { border: 1.5px dashed #94a3b8; border-radius: 10px; padding: 10px 12px; background: #fff; break-inside: avoid; page-break-inside: avoid; }
+    @media print { .print-bar { display: none !important; } .grid { padding: 0; max-width: 100%; } }
+  </style>
+</head>
+<body>
+  <div class="print-bar">
+    <span>بطاقات دخول أولياء الأمور (${credentials.length} بطاقة) — قابلة للقص والطباعة PDF</span>
+    <button onclick="window.print()">طباعة / تنزيل PDF</button>
+  </div>
+  <div class="grid">${cardsHtml}</div>
+</body>
+</html>`;
+
+  return openPrintHtml(html);
+}
+
+/**
+ * طباعة بطاقات دخول المربيات والأساتذة PDF (للإدارة فقط).
+ */
+export function printTeacherCredentialsBatch(
+  inst: InstitutionSettingsDto,
+  credentials: TeacherGeneratedCredentialDto[]
+): boolean {
+  const footerText = `${inst.nameAr} — بيانات دخول الأطر التربوية`.replace(/"/g, "'");
+  const cardsHtml = credentials
+    .map(
+      (c) => `<div class="cred-card">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;border-bottom:1.5px solid #7A1C32;padding-bottom:6px;margin-bottom:8px;">
+          <div style="display:flex;align-items:center;gap:8px;">
+            ${renderLogoHtml(inst, 34)}
+            <div>
+              <div style="font-weight:800;font-size:9.5pt;color:#5C1224;">${esc(inst.nameAr)}</div>
+              <div style="font-size:7.8pt;color:#0369A1;">حساب الأطر التربوية — Compte Enseignant</div>
+            </div>
+          </div>
+          <span style="background:#E0F2FE;color:#075985;font-weight:800;font-size:8.5pt;padding:2px 8px;border-radius:6px;">${esc(c.specialties.join(' / '))}</span>
+        </div>
+        <div style="font-size:9pt;line-height:1.65;">
+          <div><strong>الأستاذ(ة) / المربية:</strong> <span style="color:#5C1224;font-weight:800;">${esc(c.fullName)}</span></div>
+          <div><strong>الأقسام المسندة:</strong> <span dir="ltr">${esc(c.classes.join(', ') || '—')}</span></div>
+          <div style="margin-top:6px;background:#F0F9FF;border:1px solid #BAE6FD;border-radius:8px;padding:7px 9px;">
+            <div style="display:flex;justify-content:space-between;">
+              <span style="font-size:8.2pt;color:#475569;">اسم المستخدم (Identifiant):</span>
+              <strong dir="ltr" style="font-family:monospace;font-size:10pt;">${esc(c.username)}</strong>
+            </div>
+            <div style="display:flex;justify-content:space-between;margin-top:4px;border-top:1px dashed #BAE6FD;padding-top:4px;">
+              <span style="font-size:8.2pt;color:#475569;">كلمة المرور الأولية:</span>
+              ${
+                c.temporaryPassword
+                  ? `<strong dir="ltr" style="font-family:monospace;font-size:10pt;color:#7A1C32;">${esc(c.temporaryPassword)}</strong>`
+                  : `<span style="font-size:7.8pt;color:#64748b;">مشفّرة — أعد التعيين لإصدار كلمة جديدة</span>`
+              }
+            </div>
+          </div>
+        </div>
+      </div>`
+    )
+    .join('');
+
+  const html = `<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="utf-8" />
+  <title>Impression_Identifiants_Enseignants</title>
+  <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+Arabic:wght@400;600;700;800&display=swap" rel="stylesheet" />
+  <style>
+    @page {
+      size: A4 portrait;
+      margin: 11mm 10mm 15mm 10mm;
+      @bottom-right { content: "${footerText}"; font-family: "Noto Sans Arabic", Tahoma, Arial, sans-serif; font-size: 8pt; color: #64748b; }
+      @bottom-left { content: "Page " counter(page) " / " counter(pages); font-family: Arial, sans-serif; font-size: 8pt; color: #64748b; }
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; font-family: "Noto Sans Arabic", Tahoma, Arial, sans-serif; color: #0f172a; background: #fff; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+    .print-bar { background: #7A1C32; color: #fff; padding: 10px 16px; display: flex; justify-content: space-between; align-items: center; font-size: 12px; }
+    .print-bar button { background: #fff; color: #7A1C32; border: none; border-radius: 8px; padding: 6px 14px; font-weight: 700; cursor: pointer; font-family: inherit; }
+    .grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; padding: 12px; max-width: 210mm; margin: 0 auto; }
+    .cred-card { border: 1.5px dashed #94a3b8; border-radius: 10px; padding: 10px 12px; background: #fff; break-inside: avoid; page-break-inside: avoid; }
+    @media print { .print-bar { display: none !important; } .grid { padding: 0; max-width: 100%; } }
+  </style>
+</head>
+<body>
+  <div class="print-bar">
+    <span>بطاقات دخول المربيات والأساتذة (${credentials.length} بطاقة)</span>
+    <button onclick="window.print()">طباعة / تنزيل PDF</button>
+  </div>
+  <div class="grid">${cardsHtml}</div>
+</body>
+</html>`;
+
+  return openPrintHtml(html);
+}
+
+/**
+ * طباعة قائمة الأطفال الذين يحتاجون إلى متابعة تربوية بصيغة A4 PDF.
+ */
+export function printFollowUpListPdf(
+  inst: InstitutionSettingsDto,
+  subtitle: string,
+  rows: AdminAnalyticsResponse['followUpList']
+): boolean {
+  const footerText = `${inst.nameAr} — قائمة المتابعة التربوية`.replace(/"/g, "'");
+  const trHtml = rows
+    .map(
+      (r, i) => `<tr>
+        <td style="padding:6px;border:1px solid #cbd5e1;text-align:center;">${i + 1}</td>
+        <td style="padding:6px;border:1px solid #cbd5e1;font-weight:700;color:#5C1224;">${esc(r.childName)}</td>
+        <td style="padding:6px;border:1px solid #cbd5e1;" dir="ltr">${esc(r.classCode)} (${esc(r.levelCode)})</td>
+        <td style="padding:6px;border:1px solid #cbd5e1;">${esc(r.domainTitle)}</td>
+        <td style="padding:6px;border:1px solid #cbd5e1;font-size:8.2pt;">${esc(r.unacquiredSkills.join(' • '))}</td>
+        <td style="padding:6px;border:1px solid #cbd5e1;text-align:center;font-weight:700;color:#b91c1c;">${r.unacquiredCount} / ${r.evaluatedCount}</td>
+        <td style="padding:6px;border:1px solid #cbd5e1;">${esc(r.teacherName)}</td>
+        <td style="padding:6px;border:1px solid #cbd5e1;font-weight:700;">${esc(r.priorityLabelAr)}</td>
+      </tr>`
+    )
+    .join('');
+
+  const html = `<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="utf-8" />
+  <title>Liste_Suivi_Pedagogique</title>
+  <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+Arabic:wght@400;600;700;800&display=swap" rel="stylesheet" />
+  <style>
+    @page {
+      size: A4 landscape;
+      margin: 12mm 10mm 15mm 10mm;
+      @bottom-right { content: "${footerText}"; font-family: "Noto Sans Arabic", Tahoma, Arial, sans-serif; font-size: 8pt; color: #64748b; }
+      @bottom-left { content: "Page " counter(page) " / " counter(pages); font-family: Arial, sans-serif; font-size: 8pt; color: #64748b; }
+    }
+    body { margin: 0; font-family: "Noto Sans Arabic", Tahoma, Arial, sans-serif; color: #0f172a; background: #fff; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+    .print-bar { background: #7A1C32; color: #fff; padding: 10px 16px; display: flex; justify-content: space-between; align-items: center; font-size: 12px; }
+    .print-bar button { background: #fff; color: #7A1C32; border: none; border-radius: 8px; padding: 6px 14px; font-weight: 700; cursor: pointer; font-family: inherit; }
+    .wrap { padding: 14px; }
+    table { width: 100%; border-collapse: collapse; font-size: 8.8pt; margin-top: 10px; }
+    tr { break-inside: avoid; }
+    @media print { .print-bar { display: none !important; } .wrap { padding: 0; } }
+  </style>
+</head>
+<body>
+  <div class="print-bar">
+    <span>قائمة الأطفال الذين يحتاجون إلى متابعة تربوية (${rows.length} حالة)</span>
+    <button onclick="window.print()">طباعة / تنزيل PDF</button>
+  </div>
+  <div class="wrap">
+    <div style="display:flex;align-items:center;justify-content:space-between;border-bottom:2px solid #7A1C32;padding-bottom:8px;">
+      <div style="display:flex;align-items:center;gap:10px;">
+        ${renderLogoHtml(inst, 46)}
+        <div>
+          <div style="font-weight:800;font-size:12pt;color:#5C1224;">${esc(inst.nameAr)}</div>
+          <div style="font-size:9.5pt;font-weight:700;color:#7A1C32;">قائمة الأطفال الذين يحتاجون إلى متابعة تربوية</div>
+        </div>
+      </div>
+      <div style="font-size:8.5pt;color:#475569;">${esc(subtitle)}</div>
+    </div>
+    <table>
+      <thead>
+        <tr style="background:#F0F9FF;color:#075985;">
+          <th style="padding:6px;border:1px solid #BAE6FD;">#</th>
+          <th style="padding:6px;border:1px solid #BAE6FD;">اسم الطفل</th>
+          <th style="padding:6px;border:1px solid #BAE6FD;">القسم والمستوى</th>
+          <th style="padding:6px;border:1px solid #BAE6FD;">المجال</th>
+          <th style="padding:6px;border:1px solid #BAE6FD;">المهارات غير المكتسبة</th>
+          <th style="padding:6px;border:1px solid #BAE6FD;">العدد</th>
+          <th style="padding:6px;border:1px solid #BAE6FD;">الأستاذ(ة)</th>
+          <th style="padding:6px;border:1px solid #BAE6FD;">درجة الأولوية</th>
+        </tr>
+      </thead>
+      <tbody>${trHtml}</tbody>
+    </table>
+  </div>
+</body>
+</html>`;
+
+  return openPrintHtml(html);
+}

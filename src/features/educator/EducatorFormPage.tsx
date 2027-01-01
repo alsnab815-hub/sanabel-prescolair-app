@@ -1,0 +1,782 @@
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  AlertCircle,
+  BookOpenCheck,
+  CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
+  Save,
+  Sparkles,
+} from 'lucide-react';
+import { apiRequest } from '../../data/apiClient';
+import { useAuth } from '../../application/AuthContext';
+import {
+  SPECIALTIES,
+  type EvaluationStatus,
+  type Specialty,
+  type TeacherWorkspaceResponse,
+} from '../../domain/officialTypes';
+import {
+  getLocalizedScaleOptions,
+  getSpecialtyLocale,
+  pickDomainTitle,
+  pickSkillTitle,
+} from '../../domain/specialtyLocale';
+import { Button } from '../../components/ui/Primitives';
+
+interface LoadedAssessmentResponse {
+  assessment: {
+    id: string;
+    childId: string;
+    periodId: string;
+    specialty: Specialty;
+    generalNotes: string;
+    difficulties: string;
+    supportNeeded: string;
+    recommendations: string;
+    shareWithParent: boolean;
+    updatedAt: string;
+  } | null;
+  results: Record<string, EvaluationStatus>;
+}
+
+export function EducatorFormPage() {
+  const { notify } = useAuth();
+  const [workspace, setWorkspace] = useState<TeacherWorkspaceResponse | null>(
+    null
+  );
+  const [loadingWorkspace, setLoadingWorkspace] = useState(true);
+  const [workspaceError, setWorkspaceError] = useState<string | null>(null);
+
+  const [selectedChildId, setSelectedChildId] = useState<string>('');
+  const [selectedPeriodId, setSelectedPeriodId] = useState<string>('');
+  const [selectedSpecialty, setSelectedSpecialty] = useState<Specialty | ''>('');
+
+  const [results, setResults] = useState<Record<string, EvaluationStatus>>({});
+  const [generalNotes, setGeneralNotes] = useState('');
+  const [difficulties, setDifficulties] = useState('');
+  const [supportNeeded, setSupportNeeded] = useState('');
+  const [recommendations, setRecommendations] = useState('');
+  const [shareWithParent, setShareWithParent] = useState(true);
+  const [lastUpdatedAt, setLastUpdatedAt] = useState<string | null>(null);
+
+  const [loadingForm, setLoadingForm] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [saveBanner, setSaveBanner] = useState<{
+    tone: 'success' | 'error';
+    text: string;
+  } | null>(null);
+
+  const loadWorkspace = useCallback(async () => {
+    try {
+      setLoadingWorkspace(true);
+      setWorkspaceError(null);
+      const data = await apiRequest<TeacherWorkspaceResponse>(
+        '/api/teacher/workspace'
+      );
+      setWorkspace(data);
+
+      if (data.children.length > 0) {
+        setSelectedChildId((prev) =>
+          prev && data.children.some((c) => c.id === prev)
+            ? prev
+            : data.children[0].id
+        );
+      } else {
+        setSelectedChildId('');
+      }
+
+      if (data.periods.length > 0) {
+        setSelectedPeriodId((prev) =>
+          prev && data.periods.some((p) => p.id === prev)
+            ? prev
+            : data.periods[0].id
+        );
+      }
+    } catch (err) {
+      setWorkspaceError(
+        err instanceof Error ? err.message : 'Unable to load workspace.'
+      );
+    } finally {
+      setLoadingWorkspace(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadWorkspace();
+  }, [loadWorkspace]);
+
+  const selectedChild = useMemo(
+    () => workspace?.children.find((c) => c.id === selectedChildId) || null,
+    [workspace, selectedChildId]
+  );
+
+  const allowedSpecialtiesForChild = useMemo<Specialty[]>(() => {
+    if (!selectedChild) return [];
+    const list = selectedChild.allowedSpecialties || [];
+    return SPECIALTIES.map((s) => s.code).filter((code) => list.includes(code));
+  }, [selectedChild]);
+
+  useEffect(() => {
+    if (allowedSpecialtiesForChild.length === 0) {
+      setSelectedSpecialty('');
+      return;
+    }
+    setSelectedSpecialty((prev) =>
+      prev && allowedSpecialtiesForChild.includes(prev)
+        ? prev
+        : allowedSpecialtiesForChild[0]
+    );
+  }, [allowedSpecialtiesForChild]);
+
+  const primaryTeacherSpecialty: Specialty | '' =
+    selectedSpecialty || workspace?.teacher.specialties?.[0] || '';
+  const loc = useMemo(
+    () => getSpecialtyLocale(primaryTeacherSpecialty),
+    [primaryTeacherSpecialty]
+  );
+  const isPureEnglish = primaryTeacherSpecialty === 'Anglais';
+
+  useEffect(() => {
+    if (!selectedChildId || !selectedPeriodId || !selectedSpecialty) {
+      setResults({});
+      setGeneralNotes('');
+      setDifficulties('');
+      setSupportNeeded('');
+      setRecommendations('');
+      setShareWithParent(true);
+      setLastUpdatedAt(null);
+      return;
+    }
+
+    let active = true;
+    setSaveBanner(null);
+
+    (async () => {
+      try {
+        setLoadingForm(true);
+        const query = new URLSearchParams({
+          childId: selectedChildId,
+          periodId: selectedPeriodId,
+          specialty: selectedSpecialty,
+        }).toString();
+
+        const data = await apiRequest<LoadedAssessmentResponse>(
+          `/api/teacher/assessments?${query}`
+        );
+        if (!active) return;
+
+        if (data.assessment) {
+          setResults(data.results || {});
+          setGeneralNotes(data.assessment.generalNotes || '');
+          setDifficulties(data.assessment.difficulties || '');
+          setSupportNeeded(data.assessment.supportNeeded || '');
+          setRecommendations(data.assessment.recommendations || '');
+          setShareWithParent(data.assessment.shareWithParent);
+          setLastUpdatedAt(data.assessment.updatedAt);
+        } else {
+          setResults({});
+          setGeneralNotes('');
+          setDifficulties('');
+          setSupportNeeded('');
+          setRecommendations('');
+          setShareWithParent(true);
+          setLastUpdatedAt(null);
+        }
+      } catch (err) {
+        if (!active) return;
+        notify(
+          err instanceof Error ? err.message : loc.saveErrorFallback,
+          'error'
+        );
+      } finally {
+        if (active) setLoadingForm(false);
+      }
+    })();
+
+    return () => {
+      active = false;
+    };
+  }, [selectedChildId, selectedPeriodId, selectedSpecialty, notify, loc.saveErrorFallback]);
+
+  const activeDomains = useMemo(() => {
+    if (!workspace || !selectedChild || !selectedSpecialty) return [];
+    return workspace.domains
+      .filter((d) => d.specialty === selectedSpecialty)
+      .map((d) => ({
+        ...d,
+        visibleSkills: (d.subdomains || []).flatMap((sub) =>
+          (sub.skills || [])
+            .filter((sk) => sk.targetLevels.includes(selectedChild.levelCode))
+            .map((sk) => ({
+              ...sk,
+              subTitle: pickDomainTitle(selectedSpecialty, sub.titleAr, sub.titleFr),
+            }))
+        ),
+      }));
+  }, [workspace, selectedChild, selectedSpecialty]);
+
+  const totalVisibleSkills = useMemo(
+    () => activeDomains.reduce((sum, d) => sum + d.visibleSkills.length, 0),
+    [activeDomains]
+  );
+
+  const evaluatedCount = useMemo(() => {
+    const validIds = new Set(
+      activeDomains.flatMap((d) => d.visibleSkills.map((s) => s.id))
+    );
+    return Object.keys(results).filter((id) => validIds.has(id)).length;
+  }, [activeDomains, results]);
+
+  const handleSelectStatus = (skillId: string, status: EvaluationStatus) => {
+    setSaveBanner(null);
+    setResults((prev) => {
+      if (prev[skillId] === status) {
+        const next = { ...prev };
+        delete next[skillId];
+        return next;
+      }
+      return { ...prev, [skillId]: status };
+    });
+  };
+
+  const handleSave = async () => {
+    if (!selectedChildId || !selectedPeriodId || !selectedSpecialty) return;
+    setSaveBanner(null);
+
+    try {
+      setSaving(true);
+      const validIds = new Set(
+        activeDomains.flatMap((d) => d.visibleSkills.map((s) => s.id))
+      );
+      const cleanResults: Record<string, EvaluationStatus> = {};
+      for (const [k, v] of Object.entries(results)) {
+        if (validIds.has(k)) cleanResults[k] = v;
+      }
+
+      const res = await apiRequest<{
+        ok: boolean;
+        assessment: { id: string; updatedAt: string; evaluatedCount: number };
+      }>('/api/teacher/assessments', {
+        method: 'POST',
+        body: JSON.stringify({
+          childId: selectedChildId,
+          periodId: selectedPeriodId,
+          specialty: selectedSpecialty,
+          results: cleanResults,
+          generalNotes,
+          difficulties,
+          supportNeeded,
+          recommendations,
+          shareWithParent,
+        }),
+      });
+
+      setLastUpdatedAt(res.assessment.updatedAt);
+      setWorkspace((prev) => {
+        if (!prev) return prev;
+        const others = prev.savedAssessments.filter(
+          (a) =>
+            !(
+              a.childId === selectedChildId &&
+              a.periodId === selectedPeriodId &&
+              a.specialty === selectedSpecialty
+            )
+        );
+        return {
+          ...prev,
+          savedAssessments: [
+            ...others,
+            {
+              id: res.assessment.id,
+              childId: selectedChildId,
+              periodId: selectedPeriodId,
+              specialty: selectedSpecialty,
+              updatedAt: res.assessment.updatedAt,
+              evaluatedCount: res.assessment.evaluatedCount,
+            },
+          ],
+        };
+      });
+
+      setSaveBanner({ tone: 'success', text: loc.savedSuccessBanner });
+      notify(loc.savedSuccessToast);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : loc.saveErrorFallback;
+      setSaveBanner({ tone: 'error', text: msg });
+      notify(msg, 'error');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleNextChild = () => {
+    if (!workspace || workspace.children.length <= 1) return;
+    const idx = workspace.children.findIndex((c) => c.id === selectedChildId);
+    const nextIdx = (idx + 1) % workspace.children.length;
+    setSelectedChildId(workspace.children[nextIdx].id);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const formatPeriodLabel = (p: { code: string; nameFr: string; nameAr: string }) => {
+    if (isPureEnglish) {
+      if (p.code === 'P1') return 'First Period';
+      if (p.code === 'P2') return 'Second Period';
+      return p.code;
+    }
+    if (primaryTeacherSpecialty === 'Français') return p.nameFr;
+    return p.nameAr;
+  };
+
+  const formatLevelLabel = (ch: { levelCode: string; levelNameFr: string; levelNameAr: string }) => {
+    if (isPureEnglish) {
+      if (ch.levelCode === 'PS') return 'Petite Section (PS)';
+      if (ch.levelCode === 'MS') return 'Moyenne Section (MS)';
+      if (ch.levelCode === 'GS') return 'Grande Section (GS)';
+      return ch.levelCode;
+    }
+    if (primaryTeacherSpecialty === 'Français') return ch.levelNameFr;
+    return ch.levelNameAr;
+  };
+
+  if (loadingWorkspace) {
+    return (
+      <div dir={loc.dir} className="mx-auto max-w-3xl px-4 py-12 text-center text-sm text-sage-700">
+        {loc.loadingWorkspaceMsg}
+      </div>
+    );
+  }
+
+  if (workspaceError || !workspace) {
+    return (
+      <div dir={loc.dir} className="mx-auto max-w-2xl px-4 py-12">
+        <div className="rounded-2xl border border-red-200 bg-red-50 p-6 text-center">
+          <p className="text-sm font-bold text-red-800">
+            {workspaceError || loc.saveErrorFallback}
+          </p>
+          <Button className="mt-4" onClick={loadWorkspace}>
+            {isPureEnglish ? 'Retry' : primaryTeacherSpecialty === 'Français' ? 'Réessayer' : 'إعادة المحاولة'}
+          </Button>
+        </div>
+      </div>
+    );
+  }
+
+  const timeLocale =
+    isPureEnglish ? 'en-US' : primaryTeacherSpecialty === 'Français' ? 'fr-FR' : 'ar-MA';
+
+  return (
+    <main dir={loc.dir} lang={loc.lang} className="mx-auto max-w-3xl px-3 py-6 sm:px-6">
+      <section className="overflow-hidden rounded-2xl border border-sage-200 bg-white shadow-xs">
+        <div className="h-2.5 bg-gradient-to-l from-emerald-brand via-emerald-deep to-gold-brand" />
+        <div className="p-5 sm:p-6">
+          <div className="flex flex-wrap items-start justify-between gap-3 border-b border-sage-100 pb-4">
+            <div>
+              <h1 className="text-lg font-bold text-emerald-deep sm:text-xl">
+                {loc.formTitle}
+              </h1>
+              <p className="mt-0.5 text-xs font-semibold text-sage-600">
+                {loc.sectionTitle}
+              </p>
+            </div>
+            <div className="rounded-xl border border-sage-200 bg-sage-50 px-3 py-1.5 text-xs font-semibold text-emerald-deep">
+              {loc.schoolYearLabel}:{' '}
+              <span dir="ltr" className="font-bold">
+                {workspace.activeSchoolYear.label}
+              </span>
+            </div>
+          </div>
+
+          {workspace.assignments.length === 0 ? (
+            <div className="mt-5 rounded-xl border border-amber-200 bg-amber-50 p-4 text-xs leading-relaxed text-amber-900">
+              {loc.noAssignmentsMsg}
+            </div>
+          ) : workspace.children.length === 0 ? (
+            <div className="mt-5 rounded-xl border border-sage-200 bg-ivory p-5 text-center">
+              <p className="text-sm font-bold text-emerald-deep">
+                {loc.noChildrenMsg}
+              </p>
+            </div>
+          ) : (
+            <div className="mt-5 space-y-4">
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                <div className="sm:col-span-2">
+                  <label
+                    htmlFor="child-select"
+                    className="mb-1.5 block text-xs font-bold text-emerald-deep"
+                  >
+                    {loc.childLabel}
+                  </label>
+                  <select
+                    id="child-select"
+                    value={selectedChildId}
+                    onChange={(e) => setSelectedChildId(e.target.value)}
+                    className="h-11 w-full rounded-xl border border-sage-300 bg-white px-3.5 text-sm font-semibold text-slate-900 focus:border-emerald-brand focus:ring-2 focus:ring-emerald-brand/15 focus:outline-none"
+                  >
+                    {workspace.children.map((ch) => (
+                      <option key={ch.id} value={ch.id}>
+                        {ch.fullName} — ({ch.classCode})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <div className="mb-1 text-[11px] font-semibold text-sage-700">
+                    {loc.levelLabel}
+                  </div>
+                  <div className="flex h-10 items-center rounded-xl border border-sage-200 bg-sage-50/60 px-3.5 text-xs font-bold text-emerald-deep">
+                    {selectedChild ? formatLevelLabel(selectedChild) : '—'}
+                  </div>
+                </div>
+
+                <div>
+                  <div className="mb-1 text-[11px] font-semibold text-sage-700">
+                    {loc.classLabel}
+                  </div>
+                  <div className="flex h-10 items-center rounded-xl border border-sage-200 bg-sage-50/60 px-3.5 font-mono text-xs font-bold text-emerald-deep">
+                    {selectedChild?.classCode || '—'}
+                  </div>
+                </div>
+
+                <div>
+                  <div className="mb-1 text-[11px] font-semibold text-sage-700">
+                    {loc.teacherLabel}
+                  </div>
+                  <div className="flex h-10 items-center rounded-xl border border-sage-200 bg-sage-50/60 px-3.5 text-xs font-bold text-slate-800">
+                    {workspace.teacher.fullName}
+                  </div>
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="period-select"
+                    className="mb-1 block text-[11px] font-bold text-emerald-deep"
+                  >
+                    {loc.periodLabel}
+                  </label>
+                  <select
+                    id="period-select"
+                    value={selectedPeriodId}
+                    onChange={(e) => setSelectedPeriodId(e.target.value)}
+                    className="h-10 w-full rounded-xl border border-sage-300 bg-white px-3 text-xs font-bold text-slate-800 focus:border-emerald-brand focus:outline-none"
+                  >
+                    {workspace.periods.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {formatPeriodLabel(p)}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              {allowedSpecialtiesForChild.length > 1 && (
+                <div className="border-t border-sage-100 pt-4">
+                  <div className="mb-2 text-xs font-bold text-emerald-deep">
+                    {loc.specialtyLabel}
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    {allowedSpecialtiesForChild.map((spCode) => {
+                      const spLoc = getSpecialtyLocale(spCode);
+                      const isSelected = selectedSpecialty === spCode;
+                      const isSaved = workspace.savedAssessments.some(
+                        (a) =>
+                          a.childId === selectedChildId &&
+                          a.periodId === selectedPeriodId &&
+                          a.specialty === spCode
+                      );
+                      return (
+                        <button
+                          key={spCode}
+                          type="button"
+                          onClick={() => setSelectedSpecialty(spCode)}
+                          className={`inline-flex cursor-pointer items-center gap-2 rounded-xl border px-3.5 py-2 text-xs font-bold transition ${
+                            isSelected
+                              ? 'border-emerald-brand bg-emerald-brand text-white shadow-xs'
+                              : 'border-sage-200 bg-ivory text-emerald-deep hover:bg-sage-100'
+                          }`}
+                        >
+                          <BookOpenCheck className="h-3.5 w-3.5" />
+                          <span>{spLoc.sectionTitle}</span>
+                          {isSaved && (
+                            <CheckCircle2
+                              className={`h-3.5 w-3.5 ${
+                                isSelected ? 'text-sky-200' : 'text-[#15803d]'
+                              }`}
+                            />
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      </section>
+
+      {selectedChild && selectedSpecialty && (
+        <div className="mt-5 space-y-4">
+          {loadingForm ? (
+            <div className="rounded-2xl border border-sage-200 bg-white p-8 text-center text-xs text-sage-600">
+              {loc.loadingFormMsg}
+            </div>
+          ) : (
+            <>
+              {activeDomains.map((domain) => {
+                const options = getLocalizedScaleOptions(
+                  selectedSpecialty,
+                  domain.scaleType
+                );
+                const gridCols =
+                  options.length === 2
+                    ? 'grid-cols-2'
+                    : 'grid-cols-1 sm:grid-cols-3';
+                const domTitle = pickDomainTitle(
+                  selectedSpecialty,
+                  domain.titleAr,
+                  domain.titleFr
+                );
+
+                return (
+                  <section
+                    key={domain.id}
+                    className="rounded-2xl border border-sage-200 bg-white p-5 shadow-xs"
+                  >
+                    <div className="border-b border-sage-100 pb-3">
+                      <h2 className="text-sm font-bold text-emerald-deep sm:text-base">
+                        {domTitle}
+                      </h2>
+                    </div>
+
+                    {domain.visibleSkills.length === 0 ? (
+                      <p className="mt-3 rounded-xl bg-ivory px-3.5 py-2.5 text-xs text-sage-600">
+                        {loc.emptyDomainMsg}
+                      </p>
+                    ) : (
+                      <div className="mt-3 divide-y divide-sage-100">
+                        {domain.visibleSkills.map((skill, idx) => {
+                          const currentVal = results[skill.id];
+                          const prevSub =
+                            idx > 0
+                              ? domain.visibleSkills[idx - 1].subTitle
+                              : null;
+                          const skTitle = pickSkillTitle(
+                            selectedSpecialty,
+                            skill.titleAr,
+                            skill.titleFr
+                          );
+
+                          return (
+                            <div
+                              key={skill.id}
+                              className="py-3.5 first:pt-1 last:pb-1"
+                            >
+                              {skill.subTitle &&
+                                skill.subTitle !== prevSub &&
+                                skill.subTitle !== domTitle && (
+                                  <div className="mb-2 rounded-lg bg-sage-50 px-3 py-1.5 text-xs font-bold text-sage-700">
+                                    {skill.subTitle}
+                                  </div>
+                                )}
+                              <div className="mb-2.5 flex items-start gap-2">
+                                <span className="mt-0.5 inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-emerald-soft text-[11px] font-bold text-emerald-deep">
+                                  {idx + 1}
+                                </span>
+                                <div className="min-w-0 flex-1">
+                                  <div className="text-sm font-semibold text-slate-900">
+                                    {skTitle}
+                                  </div>
+                                  {!isPureEnglish && skill.descriptionAr && (
+                                    <div className="mt-0.5 text-xs text-slate-500">
+                                      {skill.descriptionAr}
+                                    </div>
+                                  )}
+                                </div>
+                              </div>
+
+                              <div className={`grid ${gridCols} gap-2`}>
+                                {options.map((opt) => {
+                                  const active = currentVal === opt.value;
+                                  return (
+                                    <button
+                                      key={opt.value}
+                                      type="button"
+                                      onClick={() =>
+                                        handleSelectStatus(skill.id, opt.value)
+                                      }
+                                      aria-pressed={active}
+                                      className={`flex min-h-10 cursor-pointer items-center justify-center gap-2 rounded-xl border px-3 py-2 text-xs font-bold transition ${
+                                        active
+                                          ? opt.activeClass
+                                          : 'border-sage-200 bg-ivory/70 text-slate-700 hover:border-sage-300 hover:bg-sage-100/60'
+                                      }`}
+                                    >
+                                      <span
+                                        className="h-2.5 w-2.5 shrink-0 rounded-full"
+                                        style={{
+                                          backgroundColor: active
+                                            ? '#ffffff'
+                                            : opt.dotColor,
+                                        }}
+                                      />
+                                      <span>{opt.label}</span>
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </section>
+                );
+              })}
+
+              {/* قسم الملاحظات التربوية بلغة التخصص */}
+              <section className="rounded-2xl border border-sage-200 bg-white p-5 shadow-xs">
+                <div className="mb-3 flex items-center justify-between border-b border-sage-100 pb-3">
+                  <h2 className="flex items-center gap-1.5 text-sm font-bold text-emerald-deep sm:text-base">
+                    <Sparkles className="h-4 w-4 text-sage-600" />
+                    <span>{loc.notesTitle}</span>
+                  </h2>
+                  <span className="rounded-full bg-sage-100 px-2.5 py-0.5 text-[11px] font-medium text-sage-700">
+                    {loc.optionalBadge}
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
+                  <div>
+                    <label className="mb-1 block text-xs font-semibold text-slate-700">
+                      {loc.generalNotesLabel}
+                    </label>
+                    <textarea
+                      rows={2}
+                      value={generalNotes}
+                      onChange={(e) => setGeneralNotes(e.target.value)}
+                      placeholder={loc.generalNotesPlaceholder}
+                      className="w-full rounded-xl border border-sage-200 bg-ivory/40 p-2.5 text-xs leading-relaxed text-slate-800 focus:border-emerald-brand focus:bg-white focus:outline-none"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="mb-1 block text-xs font-semibold text-slate-700">
+                      {loc.difficultiesLabel}
+                    </label>
+                    <textarea
+                      rows={2}
+                      value={difficulties}
+                      onChange={(e) => setDifficulties(e.target.value)}
+                      placeholder={loc.difficultiesPlaceholder}
+                      className="w-full rounded-xl border border-sage-200 bg-ivory/40 p-2.5 text-xs leading-relaxed text-slate-800 focus:border-emerald-brand focus:bg-white focus:outline-none"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="mb-1 block text-xs font-semibold text-slate-700">
+                      {loc.supportNeededLabel}
+                    </label>
+                    <textarea
+                      rows={2}
+                      value={supportNeeded}
+                      onChange={(e) => setSupportNeeded(e.target.value)}
+                      placeholder={loc.supportNeededPlaceholder}
+                      className="w-full rounded-xl border border-sage-200 bg-ivory/40 p-2.5 text-xs leading-relaxed text-slate-800 focus:border-emerald-brand focus:bg-white focus:outline-none"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="mb-1 block text-xs font-semibold text-slate-700">
+                      {loc.recommendationsLabel}
+                    </label>
+                    <textarea
+                      rows={2}
+                      value={recommendations}
+                      onChange={(e) => setRecommendations(e.target.value)}
+                      placeholder={loc.recommendationsPlaceholder}
+                      className="w-full rounded-xl border border-sage-200 bg-ivory/40 p-2.5 text-xs leading-relaxed text-slate-800 focus:border-emerald-brand focus:bg-white focus:outline-none"
+                    />
+                  </div>
+                </div>
+
+                <label className="mt-3.5 inline-flex cursor-pointer items-center gap-2 text-xs font-medium text-slate-700">
+                  <input
+                    type="checkbox"
+                    checked={shareWithParent}
+                    onChange={(e) => setShareWithParent(e.target.checked)}
+                    className="h-4 w-4 rounded border-sage-300 accent-emerald-brand"
+                  />
+                  <span>{loc.shareWithParentLabel}</span>
+                </label>
+              </section>
+
+              {saveBanner && (
+                <div
+                  className={`flex items-center gap-2.5 rounded-xl border px-4 py-3 text-xs font-semibold ${
+                    saveBanner.tone === 'success'
+                      ? 'border-[#86efac] bg-[#dcfce7] text-[#15803d]'
+                      : 'border-[#fca5a5] bg-[#fee2e2] text-[#b91c1c]'
+                  }`}
+                >
+                  {saveBanner.tone === 'success' ? (
+                    <CheckCircle2 className="h-4 w-4 shrink-0" />
+                  ) : (
+                    <AlertCircle className="h-4 w-4 shrink-0" />
+                  )}
+                  <span>{saveBanner.text}</span>
+                </div>
+              )}
+
+              <div className="sticky bottom-3 z-20 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-sage-200 bg-white/95 px-4 py-3 shadow-md backdrop-blur">
+                <div className="text-xs text-slate-600">
+                  <span className="font-bold text-emerald-deep">
+                    {loc.progressCounter(evaluatedCount, totalVisibleSkills)}
+                  </span>
+                  {lastUpdatedAt && (
+                    <span className="mx-2 inline-block text-[11px] text-sage-600">
+                      •{' '}
+                      {loc.savedAtLabel(
+                        new Date(lastUpdatedAt).toLocaleTimeString(timeLocale, {
+                          hour: '2-digit',
+                          minute: '2-digit',
+                        })
+                      )}
+                    </span>
+                  )}
+                </div>
+
+                <div className="flex items-center gap-2">
+                  {workspace.children.length > 1 && (
+                    <Button
+                      variant="outline"
+                      size="md"
+                      onClick={handleNextChild}
+                    >
+                      <span>{loc.nextChildLabel}</span>
+                      {loc.dir === 'ltr' ? (
+                        <ChevronRight className="h-4 w-4" />
+                      ) : (
+                        <ChevronLeft className="h-4 w-4" />
+                      )}
+                    </Button>
+                  )}
+                  <Button
+                    variant="primary"
+                    size="md"
+                    onClick={handleSave}
+                    disabled={saving}
+                  >
+                    <Save className="h-4 w-4" />
+                    <span>{saving ? loc.savingLabel : loc.saveButtonLabel}</span>
+                  </Button>
+                </div>
+              </div>
+            </>
+          )}
+        </div>
+      )}
+    </main>
+  );
+}

@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
+  <rect width="64" height="64" rx="16" fill="#0B6B53"/>
+  <rect x="4" y="4" width="56" height="56" rx="13" stroke="#C89B3C" stroke-width="1.5" stroke-opacity="0.7"/>
+  <!-- Central wheat stalk (السنبلة) -->
+  <path d="M32 50V18" stroke="#E5C878" stroke-width="2.2" stroke-linecap="round"/>
+  <path d="M32 16C29.5 19.5 29.5 23.5 32 27C34.5 23.5 34.5 19.5 32 16Z" fill="#E5C878"/>
+  <path d="M31 28C26.5 27.5 23.5 24.5 22.5 21C26.2 21.3 29.3 24 31 28Z" fill="#C89B3C"/>
+  <path d="M33 28C37.5 27.5 40.5 24.5 41.5 21C37.8 21.3 34.7 24 33 28Z" fill="#C89B3C"/>
+  <path d="M31 36C26 35.4 22.8 32 21.5 28C25.6 28.4 29 31.4 31 36Z" fill="#E5C878"/>
+  <path d="M33 36C38 35.4 41.2 32 42.5 28C38.4 28.4 35 31.4 33 36Z" fill="#E5C878"/>
+  <path d="M31 44C26.5 43.4 23.8 40.5 22.8 37C26.3 37.3 29.3 40 31 44Z" fill="#C89B3C"/>
+  <path d="M33 44C37.5 43.4 40.2 40.5 41.2 37C37.7 37.3 34.7 40 33 44Z" fill="#C89B3C"/>
+</svg>

@@ -1,0 +1,45 @@
+# =============================================================================
+# مؤسسة السنابل للتربية والتعليم الأولي — Institution Al-Sanabel
+# ملف النشر الإنتاجي على Render (Blueprint) مع قاعدة PostgreSQL على Supabase
+#
+# تنبيه أمني: لا تضع أي كلمات مرور أو مفاتيح سرية داخل هذا الملف مطلقاً.
+# المتغيرات ذات sync: false تُدخل حصرياً داخل لوحة Render (Environment Variables).
+# =============================================================================
+
+services:
+  - type: web
+    name: sanabel-preschool-app
+    runtime: node
+    region: frankfurt
+    plan: free
+    buildCommand: npm ci && npm run build
+    startCommand: npm run start
+    healthCheckPath: /api/health
+    autoDeploy: true
+    envVars:
+      - key: NODE_VERSION
+        value: 22.14.0
+      - key: NODE_ENV
+        value: production
+      - key: HOST
+        value: 0.0.0.0
+      - key: DB_DRIVER
+        value: postgres
+      - key: COOKIE_SECURE
+        value: "true"
+      - key: LOGIN_RATE_LIMIT_MAX
+        value: "5"
+      - key: LOGIN_RATE_LIMIT_WINDOW_MS
+        value: "900000"
+      - key: LOGIN_RATE_LIMIT_IP_MAX
+        value: "25"
+      - key: PG_POOL_MAX
+        value: "10"
+
+      # --- متغيرات سرية وإعدادات نطاق تُضبط يدوياً داخل لوحة Render فقط ---
+      - key: DATABASE_URL
+        sync: false
+      - key: SANABEL_ADMIN_PASSWORD
+        sync: false
+      - key: CORS_ALLOWED_ORIGINS
+        sync: false

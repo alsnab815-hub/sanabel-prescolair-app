@@ -1,0 +1,3210 @@
+﻿import http from 'node:http';
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import { URL } from 'node:url';
+import { uid } from './db.mjs';
+import { ensureDbClient, parseJsonArray } from './dbClient.mjs';
+import { REQUIRED_SANABEL_TABLES } from './pgAdapter.mjs';
+import {
+  buildCorsHeaders,
+  buildSecurityHeaders,
+  buildSessionCookie,
+  createLoginRateLimiter,
+  generateParentUsername,
+  generateSessionToken,
+  generateStrongTempPassword,
+  generateTeacherUsername,
+  getClientIp,
+  hashPassword,
+  hashSessionToken,
+  isBlockedPublicPath,
+  isHttpsRequest,
+  sanitizeErrorForLog,
+  verifyPassword,
+} from './security.mjs';
+import {
+  buildAdminActivityReport,
+  buildAdminAnalytics,
+  buildChildPeriodComparison,
+  logActivity,
+  updateAlertSettings,
+} from './analytics.mjs';
+
+const VALID_SPECIALTIES = ['Arabe', 'Français', 'Anglais', 'Coran'];
+const VALID_STATUSES = ['acquired', 'in_progress', 'not_acquired'];
+const DEFAULT_LEVEL_CODES = ['PS', 'MS', 'GS'];
+
+class HttpError extends Error {
+  constructor(status, message) {
+    super(message);
+    this.status = status;
+  }
+}
+
+function parseCookies(cookieHeader) {
+  const out = {};
+  if (!cookieHeader) return out;
+  for (const part of cookieHeader.split(';')) {
+    const idx = part.indexOf('=');
+    if (idx === -1) continue;
+    const k = part.slice(0, idx).trim();
+    const v = part.slice(idx + 1).trim();
+    out[k] = decodeURIComponent(v);
+  }
+  return out;
+}
+
+async function readJsonBody(req) {
+  const chunks = [];
+  let total = 0;
+  for await (const chunk of req) {
+    total += chunk.length;
+    if (total > 2 * 1024 * 1024) {
+      throw new HttpError(413, 'حجم الطلب يتجاوز الحد المسموح به.');
+    }
+    chunks.push(chunk);
+  }
+  if (chunks.length === 0) return {};
+  const raw = Buffer.concat(chunks).toString('utf8').trim();
+  if (!raw) return {};
+  try {
+    return JSON.parse(raw);
+  } catch {
+    throw new HttpError(400, 'صيغة البيانات المرسلة (JSON) غير صالحة.');
+  }
+}
+
+function sendJson(res, status, payload, extraHeaders = {}) {
+  const body = JSON.stringify(payload);
+  res.writeHead(status, {
+    'Content-Type': 'application/json; charset=utf-8',
+    'Cache-Control': 'no-store',
+    ...extraHeaders,
+  });
+  res.end(body);
+}
+
+function sanitizeUser(row) {
+  if (!row) return null;
+  return {
+    id: row.id,
+    email: row.email || null,
+    username: row.username || null,
+    fullName: row.full_name,
+    role: row.role,
+    specialties: parseJsonArray(row.specialties_json, []),
+    levels: parseJsonArray(row.levels_json, []),
+    isActive: Boolean(row.is_active),
+    createdAt: row.created_at,
+  };
+}
+
+async function runInTransaction(db, fn) {
+  return db.transaction(fn);
+}
+
+async function getLevelMaps(db) {
+  const rows = await db.all('SELECT id, code FROM levels ORDER BY sort_order ASC');
+  const idToCode = new Map(rows.map((r) => [r.id, r.code]));
+  const codeToId = new Map(rows.map((r) => [r.code, r.id]));
+  const allCodes = rows.map((r) => r.code);
+  return { idToCode, codeToId, allCodes: allCodes.length > 0 ? allCodes : DEFAULT_LEVEL_CODES };
+}
+
+function parseSkillTargetLevels(skillRow, idToCode, fallbackAllCodes) {
+  if (skillRow.level_id && idToCode.has(skillRow.level_id)) {
+    const single = idToCode.get(skillRow.level_id);
+    try {
+      const parsed = parseJsonArray(skillRow.levels_json, []);
+      if (Array.isArray(parsed) && parsed.length > 0 && parsed.length < fallbackAllCodes.length) {
+        return parsed;
+      }
+    } catch {
+      // fall back to level_id
+    }
+    return [single];
+  }
+  try {
+    const parsed = parseJsonArray(skillRow.levels_json, []);
+    if (Array.isArray(parsed) && parsed.length > 0) {
+      return parsed;
+    }
+  } catch {
+    // ignore malformed json
+  }
+  return fallbackAllCodes;
+}
+
+function normalizeIncomingTargetLevels(body, idToCode, allCodes) {
+  if (Array.isArray(body.targetLevels) && body.targetLevels.length > 0) {
+    const cleaned = [...new Set(body.targetLevels.map((c) => String(c).trim().toUpperCase()).filter(Boolean))];
+    if (cleaned.length > 0) return cleaned;
+  }
+  if (body.levelId) {
+    const code = idToCode.get(String(body.levelId));
+    if (code) return [code];
+  }
+  return allCodes;
+}
+
+/**
+ * حساب نسبة التقدم التربوي حصرياً من المهارات التي تم تقييمها فعلاً (دون احتساب غير المقوّمة):
+ * - مكتسب = 100% (1 نقطة)
+ * - في طور الاكتساب = 50% (0.5 نقطة)
+ * - غير مكتسب = 0% (0 نقطة)
+ */
+function computeDomainProgressStats(evaluatedSkills, scaleType) {
+  const evaluatedCount = evaluatedSkills.length;
+  let acquiredCount = 0;
+  let inProgressCount = 0;
+  let notAcquiredCount = 0;
+
+  for (const sk of evaluatedSkills) {
+    if (sk.status === 'acquired') acquiredCount++;
+    else if (sk.status === 'in_progress') inProgressCount++;
+    else if (sk.status === 'not_acquired') notAcquiredCount++;
+  }
+
+  const weightedPoints = acquiredCount * 1 + inProgressCount * 0.5;
+  const progressPercent =
+    evaluatedCount > 0 ? Math.round((weightedPoints / evaluatedCount) * 100) : 0;
+
+  const isQuran = scaleType === 'quran_3';
+  const calculationExplanation =
+    evaluatedCount === 0
+      ? 'لم يتم تقويم أي عنصر في هذا المجال خلال هذه الفترة بعد.'
+      : isQuran
+        ? `احتُسبت نسبة التقدم على أساس السور المقوَّمة فقط (${evaluatedCount} سورة): «حفظها وأتقنها» = 100%، و«في طور الحفظ» = 50%، دون احتساب السور غير المقوَّمة.`
+        : `احتُسبت نسبة التقدم على أساس المهارات المقوَّمة فقط (${evaluatedCount} مهارة): «مكتسب» = 100%، و«في طور الاكتساب» = 50%، دون احتساب المهارات التي لم يتم تقييمها بعد.`;
+
+  const skillsNeedingSupport = evaluatedSkills
+    .filter((s) => s.status === 'not_acquired' || s.status === 'in_progress')
+    .sort((a, b) => (a.status === 'not_acquired' ? -1 : 1) - (b.status === 'not_acquired' ? -1 : 1))
+    .map((s) => ({
+      id: s.id,
+      titleAr: s.titleAr,
+      status: s.status,
+      supportTipAr: s.supportTipAr || '',
+    }));
+
+  return {
+    evaluatedCount,
+    acquiredCount,
+    inProgressCount,
+    notAcquiredCount,
+    progressPercent,
+    calculationExplanation,
+    skillsNeedingSupport,
+  };
+}
+
+async function getInstitutionSettings(db) {
+  const row = await db.get('SELECT * FROM institution_settings WHERE id = 1');
+  if (!row) {
+    return {
+      nameAr: 'مؤسسة السنابل للتربية والتعليم الأولي',
+      nameFr: 'Institution Al-Sanabel – École préscolaire privée',
+      nameEn: 'Al-Sanabel Private Preschool Institution',
+      address: 'الأندلس بوسكورة المجموعة واحد العمارة 2 الطابق الأول',
+      logoDataUrl: null,
+    };
+  }
+  return {
+    nameAr: row.name_ar,
+    nameFr: row.name_fr,
+    nameEn: row.name_en,
+    address: row.address,
+    logoDataUrl: row.logo_data_url || null,
+    updatedAt: row.updated_at,
+  };
+}
+
+async function computeCompletionStatus(db, childId, classId, schoolYearId, periodId) {
+  const slots = await db.all(
+      `SELECT ta.specialty, ta.teacher_id, u.full_name AS teacher_name
+       FROM teacher_assignments ta
+       JOIN users u ON u.id = ta.teacher_id
+       WHERE ta.class_id = ?
+       ORDER BY ta.specialty ASC`
+    , classId);
+
+  const assessRows = await db.all(
+      `SELECT a.specialty, a.updated_at,
+              (SELECT COUNT(*) FROM assessment_results ar WHERE ar.assessment_id = a.id) AS evaluated_count
+       FROM assessments a
+       WHERE a.child_id = ? AND a.school_year_id = ? AND a.period_id = ?`
+    , childId, schoolYearId, periodId);
+
+  const bySp = new Map(assessRows.map((r) => [r.specialty, r]));
+
+  const detailedSlots = slots.map((s) => {
+    const found = bySp.get(s.specialty);
+    const evaluatedCount = found ? found.evaluated_count : 0;
+    return {
+      specialty: s.specialty,
+      teacherId: s.teacher_id,
+      teacherName: s.teacher_name,
+      completed: Boolean(found && evaluatedCount > 0),
+      evaluatedCount,
+      updatedAt: found?.updated_at || null,
+    };
+  });
+
+  const totalAssignedCount = detailedSlots.length;
+  const completedCount = detailedSlots.filter((s) => s.completed).length;
+
+  let status = 'en_cours';
+  let labelFr = 'En cours';
+  let labelAr = 'قيد الإنجاز';
+  if (totalAssignedCount > 0 && completedCount === totalAssignedCount) {
+    status = 'complete';
+    labelFr = 'Complété';
+    labelAr = 'مكتمل';
+  } else if (completedCount > 0) {
+    status = 'partiellement_complete';
+    labelFr = 'Partiellement complété';
+    labelAr = 'مكتمل جزئياً';
+  }
+
+  return {
+    status,
+    labelFr,
+    labelAr,
+    completedCount,
+    totalAssignedCount,
+    slots: detailedSlots,
+  };
+}
+
+async function buildChildReportData(db, selectedChild, schoolYearRow, selectedPeriod, { includePrivateNotes = false } = {}) {
+  const allStandardEvaluatedSkills = [];
+  const allDomainSummaries = [];
+  let quranEvaluatedCount = 0;
+  let quranMemorizedCount = 0;
+  let quranInProgressCount = 0;
+  let quranNotMemorizedCount = 0;
+  const educatorObservations = [];
+  const contributors = [];
+  const familyRecommendationsSet = new Set();
+
+  const sections = [];
+  for (const specialty of VALID_SPECIALTIES) {
+    const assessment = selectedPeriod
+      ? await db.get(
+            `SELECT a.*, u.full_name AS teacher_name
+             FROM assessments a
+             JOIN users u ON u.id = a.teacher_id
+             WHERE a.child_id = ? AND a.school_year_id = ? AND a.period_id = ? AND a.specialty = ?`
+          , selectedChild.id, schoolYearRow.id, selectedPeriod.id, specialty)
+      : null;
+
+    const evaluatedRows = assessment
+      ? await db.all(
+            `SELECT ar.skill_id, ar.status,
+                    ar.skill_title_snapshot, ar.skill_desc_snapshot,
+                    ar.subdomain_title_snapshot, ar.domain_title_snapshot,
+                    s.domain_id, s.subdomain_id, s.title_ar, s.title_fr,
+                    s.description_ar, s.support_tip_ar, s.sort_order AS skill_sort,
+                    d.title_ar AS dom_ar, d.title_fr AS dom_fr, d.description_ar AS dom_desc,
+                    d.scale_type, d.sort_order AS dom_sort,
+                    sd.title_ar AS sub_ar, sd.title_fr AS sub_fr, sd.description_ar AS sub_desc,
+                    sd.sort_order AS sub_sort
+             FROM assessment_results ar
+             JOIN skills s ON s.id = ar.skill_id
+             JOIN assessment_domains d ON d.id = s.domain_id
+             LEFT JOIN assessment_subdomains sd ON sd.id = s.subdomain_id
+             WHERE ar.assessment_id = ?
+             ORDER BY d.sort_order ASC, COALESCE(sd.sort_order, 999) ASC, s.sort_order ASC`
+          , assessment.id)
+      : [];
+
+    const domainMap = new Map();
+    for (const r of evaluatedRows) {
+      if (!domainMap.has(r.domain_id)) {
+        domainMap.set(r.domain_id, {
+          id: r.domain_id,
+          titleAr: r.dom_ar || r.domain_title_snapshot,
+          titleFr: r.dom_fr || '',
+          descriptionAr: r.dom_desc || '',
+          scaleType: r.scale_type || 'skill_3',
+          subdomainMap: new Map(),
+          flatSkills: [],
+        });
+      }
+      const domEntry = domainMap.get(r.domain_id);
+      const subKey = r.subdomain_id || `sub_general_${r.domain_id}`;
+      if (!domEntry.subdomainMap.has(subKey)) {
+        domEntry.subdomainMap.set(subKey, {
+          id: subKey,
+          titleAr: r.sub_ar || r.subdomain_title_snapshot || 'المهارات المقوَّمة',
+          titleFr: r.sub_fr || '',
+          descriptionAr: r.sub_desc || '',
+          skills: [],
+        });
+      }
+
+      const skillItem = {
+        id: r.skill_id,
+        titleAr: r.title_ar || r.skill_title_snapshot,
+        titleFr: r.title_fr || '',
+        descriptionAr: r.description_ar || r.skill_desc_snapshot || '',
+        supportTipAr: r.support_tip_ar || '',
+        status: r.status,
+      };
+
+      domEntry.subdomainMap.get(subKey).skills.push(skillItem);
+      domEntry.flatSkills.push(skillItem);
+
+      if (r.scale_type === 'quran_3') {
+        quranEvaluatedCount++;
+        if (r.status === 'acquired') quranMemorizedCount++;
+        else if (r.status === 'in_progress') quranInProgressCount++;
+        else quranNotMemorizedCount++;
+      } else {
+        allStandardEvaluatedSkills.push({
+          ...skillItem,
+          domainTitleAr: domEntry.titleAr,
+        });
+      }
+    }
+
+    const domains = Array.from(domainMap.values()).map((domEntry) => {
+      const summary = computeDomainProgressStats(domEntry.flatSkills, domEntry.scaleType);
+      if (domEntry.scaleType !== 'quran_3' && summary.evaluatedCount > 0) {
+        allDomainSummaries.push({
+          id: domEntry.id,
+          titleAr: domEntry.titleAr,
+          ...summary,
+        });
+      }
+      return {
+        id: domEntry.id,
+        titleAr: domEntry.titleAr,
+        titleFr: domEntry.titleFr,
+        descriptionAr: domEntry.descriptionAr,
+        scaleType: domEntry.scaleType,
+        subdomains: Array.from(domEntry.subdomainMap.values()),
+        summary,
+      };
+    });
+
+    const canShowNotes = Boolean(assessment && (includePrivateNotes || assessment.share_with_parent));
+    const sharedNotes = canShowNotes
+      ? {
+          generalNotes: assessment.general_notes,
+          difficulties: assessment.difficulties,
+          supportNeeded: assessment.support_needed,
+          recommendations: assessment.recommendations,
+        }
+      : null;
+
+    if (assessment) {
+      contributors.push({
+        teacherId: assessment.teacher_id,
+        teacherName: assessment.teacher_name,
+        specialty,
+        evaluatedDomains: domains.map((d) => d.titleAr),
+        evaluatedCount: evaluatedRows.length,
+        updatedAt: assessment.updated_at,
+        generalNotes: sharedNotes?.generalNotes || '',
+        difficulties: sharedNotes?.difficulties || '',
+        supportNeeded: sharedNotes?.supportNeeded || '',
+        recommendations: sharedNotes?.recommendations || '',
+      });
+    }
+
+    if (
+      sharedNotes &&
+      (sharedNotes.generalNotes ||
+        sharedNotes.difficulties ||
+        sharedNotes.supportNeeded ||
+        sharedNotes.recommendations)
+    ) {
+      educatorObservations.push({
+        specialty,
+        teacherName: assessment.teacher_name,
+        ...sharedNotes,
+      });
+      if (sharedNotes.recommendations) {
+        familyRecommendationsSet.add(sharedNotes.recommendations);
+      }
+    }
+
+    sections.push({
+      specialty,
+      evaluated: Boolean(assessment),
+      teacherName: assessment?.teacher_name || null,
+      updatedAt: assessment?.updated_at || null,
+      domains,
+      notes: sharedNotes,
+    });
+  }
+
+  const overallStats = computeDomainProgressStats(allStandardEvaluatedSkills, 'skill_3');
+
+  const progressingDomains = allDomainSummaries
+    .filter((d) => d.acquiredCount > 0 && d.progressPercent >= 60)
+    .sort((a, b) => b.progressPercent - a.progressPercent)
+    .map((d) => ({
+      id: d.id,
+      titleAr: d.titleAr,
+      progressPercent: d.progressPercent,
+      acquiredCount: d.acquiredCount,
+      evaluatedCount: d.evaluatedCount,
+    }));
+
+  const domainsNeedingSupport = allDomainSummaries
+    .filter((d) => d.notAcquiredCount > 0 || d.progressPercent < 60)
+    .map((d) => ({
+      id: d.id,
+      titleAr: d.titleAr,
+      notAcquiredCount: d.notAcquiredCount,
+      inProgressCount: d.inProgressCount,
+    }));
+
+  const skillsInTraining = allStandardEvaluatedSkills
+    .filter((s) => s.status === 'in_progress')
+    .map((s) => ({
+      id: s.id,
+      titleAr: s.titleAr,
+      domainTitleAr: s.domainTitleAr,
+      supportTipAr: s.supportTipAr,
+    }));
+
+  const skillsNeedingSupport = allStandardEvaluatedSkills
+    .filter((s) => s.status === 'not_acquired')
+    .map((s) => ({
+      id: s.id,
+      titleAr: s.titleAr,
+      domainTitleAr: s.domainTitleAr,
+      supportTipAr: s.supportTipAr,
+    }));
+
+  for (const sk of [...skillsNeedingSupport, ...skillsInTraining]) {
+    if (sk.supportTipAr && familyRecommendationsSet.size < 6) {
+      familyRecommendationsSet.add(sk.supportTipAr);
+    }
+  }
+
+  const hasAnyEvaluation =
+    overallStats.evaluatedCount > 0 ||
+    quranEvaluatedCount > 0 ||
+    educatorObservations.length > 0;
+
+  const generalSummary = {
+    hasAnyEvaluation,
+    totalEvaluatedSkills: overallStats.evaluatedCount,
+    acquiredCount: overallStats.acquiredCount,
+    inProgressCount: overallStats.inProgressCount,
+    notAcquiredCount: overallStats.notAcquiredCount,
+    overallProgressPercent: overallStats.progressPercent,
+    calculationExplanation: overallStats.calculationExplanation,
+    progressingDomains,
+    domainsNeedingSupport,
+    skillsInTraining,
+    skillsNeedingSupport,
+    quranSummary: {
+      evaluatedCount: quranEvaluatedCount,
+      memorizedCount: quranMemorizedCount,
+      inProgressCount: quranInProgressCount,
+      notMemorizedCount: quranNotMemorizedCount,
+    },
+    educatorObservations,
+    familyRecommendations: Array.from(familyRecommendationsSet),
+  };
+
+  const completion = selectedPeriod
+    ? await computeCompletionStatus(db, selectedChild.id, selectedChild.class_id, schoolYearRow.id, selectedPeriod.id)
+    : undefined;
+
+  return {
+    institution: await getInstitutionSettings(db),
+    generalSummary,
+    contributors,
+    completion: completion
+      ? {
+          status: completion.status,
+          labelFr: completion.labelFr,
+          labelAr: completion.labelAr,
+          completedCount: completion.completedCount,
+          totalAssignedCount: completion.totalAssignedCount,
+        }
+      : undefined,
+    sections,
+  };
+}
+
+function isTeacherAuthorizedForSpecialty(teacherRow, specialty, levelCode) {
+  let specs = [];
+  try {
+    specs = parseJsonArray(teacherRow?.specialties_json, []);
+  } catch {
+    specs = [];
+  }
+  if (!Array.isArray(specs) || specs.length === 0) return false;
+  if (specs.includes(specialty)) return true;
+  if (levelCode === 'PS' && specialty === 'Coran' && specs.includes('Arabe')) {
+    return true;
+  }
+  return false;
+}
+
+/**
+ * تطبيق قاعدة إسناد القرآن الكريم في Petite Section (PS):
+ * - في PS: مربية اللغة العربية هي نفسها المكلفة بتقويم القرآن الكريم تلقائياً.
+ * - في MS و GS: يمكن إسناد القرآن الكريم لأستاذ أو مربية متخصصة مستقلة.
+ */
+async function assignTeacherWithPsRule(db, { classId, specialty, teacherId }) {
+  if (!VALID_SPECIALTIES.includes(specialty)) {
+    throw new HttpError(400, 'التخصص غير صالح.');
+  }
+
+  const cls = await db.get(
+      `SELECT c.id, c.code, l.code AS level_code
+       FROM classes c
+       JOIN levels l ON l.id = c.level_id
+       WHERE c.id = ?`
+    , classId);
+
+  if (!cls) throw new HttpError(404, 'القسم المطلوب غير موجود.');
+
+  if (teacherId) {
+    const teacher = await db.get("SELECT id, role, is_active, specialties_json FROM users WHERE id = ? AND role = 'teacher'", teacherId);
+    if (!teacher || !teacher.is_active) {
+      throw new HttpError(400, 'حساب المربية أو الأستاذ غير موجود أو غير مفعل.');
+    }
+    if (!isTeacherAuthorizedForSpecialty(teacher, specialty, cls.level_code)) {
+      throw new HttpError(
+        400,
+        'لا يمكن إسناد هذا التخصص لحساب أستاذ غير مسجل بهذا التخصص.'
+      );
+    }
+  }
+
+  const isPS = cls.level_code === 'PS';
+
+  if (isPS && specialty === 'Coran') {
+    const arabeRow = await db.get(
+        "SELECT teacher_id FROM teacher_assignments WHERE class_id = ? AND specialty = 'Arabe'"
+      , classId);
+
+    if (!teacherId) {
+      if (arabeRow) {
+        throw new HttpError(
+          400,
+          'في Petite Section (PS)، يرتبط تقويم القرآن الكريم تلقائياً بمربية اللغة العربية المسندة للقسم.'
+        );
+      }
+      await db.run(
+        "DELETE FROM teacher_assignments WHERE class_id = ? AND specialty = 'Coran'"
+      , classId);
+      return;
+    }
+
+    if (!arabeRow || arabeRow.teacher_id !== teacherId) {
+      throw new HttpError(
+        400,
+        'قاعدة Petite Section (PS): المربية المكلفة باللغة العربية هي نفسها المكلفة بتقويم القرآن الكريم في هذا المستوى.'
+      );
+    }
+  }
+
+  if (!teacherId) {
+    await db.run(
+      'DELETE FROM teacher_assignments WHERE class_id = ? AND specialty = ?'
+    , classId, specialty);
+
+    if (isPS && specialty === 'Arabe') {
+      await db.run(
+        "DELETE FROM teacher_assignments WHERE class_id = ? AND specialty = 'Coran'"
+      , classId);
+    }
+    return;
+  }
+
+  const upsertSql = `
+    INSERT INTO teacher_assignments (id, teacher_id, class_id, specialty)
+    VALUES (?, ?, ?, ?)
+    ON CONFLICT(class_id, specialty) DO UPDATE SET teacher_id = excluded.teacher_id
+  `;
+
+  await db.run(upsertSql, uid('asgn'), teacherId, classId, specialty);
+
+  if (isPS && specialty === 'Arabe') {
+    await db.run(upsertSql, uid('asgn'), teacherId, classId, 'Coran');
+  }
+}
+
+export function createSanabelServer(dbOrRaw, options = {}) {
+  const db = ensureDbClient(dbOrRaw);
+  const distDir = options.distDir || path.resolve(process.cwd(), 'dist');
+  const allowedOrigins = Array.isArray(options.corsAllowedOrigins)
+    ? options.corsAllowedOrigins
+    : String(process.env.CORS_ALLOWED_ORIGINS || '')
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean);
+  const loginRateLimiter = createLoginRateLimiter(options.loginRateLimit || {});
+
+  async function getAuthUser(req) {
+    const authHeader = req.headers.authorization || '';
+    let token = '';
+    if (authHeader.toLowerCase().startsWith('bearer ')) {
+      token = authHeader.slice(7).trim();
+    } else {
+      const cookies = parseCookies(req.headers.cookie);
+      token = cookies.sanabel_sid || '';
+    }
+    if (!token) return null;
+
+    const tokenHash = hashSessionToken(token);
+    const row = await db.get(
+        `SELECT u.*, s.expires_at
+         FROM sessions s
+         JOIN users u ON u.id = s.user_id
+         WHERE s.token_hash = ?`
+      , tokenHash);
+
+    if (!row) return null;
+    if (!row.is_active || new Date(row.expires_at).getTime() < Date.now()) {
+      await db.run('DELETE FROM sessions WHERE token_hash = ?', tokenHash);
+      return null;
+    }
+    return { row, tokenHash };
+  }
+
+  async function requireAuth(req) {
+    const found = await getAuthUser(req);
+    if (!found) throw new HttpError(401, 'انتهت الجلسة أو لم يتم تسجيل الدخول.');
+    return found;
+  }
+
+  async function requireRole(req, ...roles) {
+    const found = await requireAuth(req);
+    if (!roles.includes(found.row.role)) {
+      throw new HttpError(403, 'غير مصرح لك بالوصول إلى هذه الوظيفة.');
+    }
+    return found;
+  }
+
+  async function getActiveSchoolYear() {
+    const yr =
+      await db.get('SELECT * FROM school_years WHERE is_active = TRUE LIMIT 1') ||
+      await db.get('SELECT * FROM school_years ORDER BY label DESC LIMIT 1');
+    if (!yr) throw new HttpError(500, 'لم يتم تحديد سنة دراسية نشطة.');
+    return yr;
+  }
+
+  const server = http.createServer(async (req, res) => {
+    const isHttps = isHttpsRequest(req);
+    const baseHeaders = {
+      ...buildSecurityHeaders({ isHttps }),
+      ...buildCorsHeaders(req, allowedOrigins),
+    };
+    const sendSecureJson = (status, payload, extraHeaders = {}) =>
+      sendJson(res, status, payload, { ...baseHeaders, ...extraHeaders });
+
+    try {
+      const url = new URL(req.url || '/', 'http://localhost');
+      const pathname = url.pathname;
+      const method = (req.method || 'GET').toUpperCase();
+
+      if (method === 'OPTIONS') {
+        res.writeHead(204, baseHeaders);
+        res.end();
+        return;
+      }
+
+      if (!pathname.startsWith('/api/')) {
+        if (isBlockedPublicPath(pathname)) {
+          sendSecureJson(403, { error: 'الوصول إلى هذا المسار محظور.' });
+          return;
+        }
+        if (fs.existsSync(distDir)) {
+          const safeRel = pathname === '/' ? 'index.html' : pathname.replace(/^\/+/, '');
+          const candidate = path.resolve(distDir, safeRel);
+          if (
+            candidate.startsWith(distDir) &&
+            fs.existsSync(candidate) &&
+            fs.statSync(candidate).isFile()
+          ) {
+            const ext = path.extname(candidate).toLowerCase();
+            const mime =
+              {
+                '.html': 'text/html; charset=utf-8',
+                '.js': 'application/javascript; charset=utf-8',
+                '.css': 'text/css; charset=utf-8',
+                '.svg': 'image/svg+xml',
+                '.png': 'image/png',
+                '.jpg': 'image/jpeg',
+                '.json': 'application/json; charset=utf-8',
+              }[ext] || 'application/octet-stream';
+            res.writeHead(200, { ...baseHeaders, 'Content-Type': mime });
+            fs.createReadStream(candidate).pipe(res);
+            return;
+          }
+          const indexHtml = path.resolve(distDir, 'index.html');
+          if (fs.existsSync(indexHtml)) {
+            res.writeHead(200, { ...baseHeaders, 'Content-Type': 'text/html; charset=utf-8' });
+            fs.createReadStream(indexHtml).pipe(res);
+            return;
+          }
+        }
+        sendSecureJson(404, { error: 'المسار غير موجود.' });
+        return;
+      }
+
+      // تطبيق ترويسات الأمان وCORS على جميع استجابات JSON
+      const origWriteHead = res.writeHead.bind(res);
+      res.writeHead = (statusCode, headersArg) => {
+        if (headersArg && typeof headersArg === 'object' && !Array.isArray(headersArg)) {
+          return origWriteHead(statusCode, { ...baseHeaders, ...headersArg });
+        }
+        return origWriteHead(statusCode, headersArg);
+      };
+
+      // =========================================================================
+      // 1. المصادقة والجلسات (/api/auth/*)
+      // =========================================================================
+      if (pathname === '/api/health' && method === 'GET') {
+        sendJson(res, 200, { ok: true, institution: 'Institution Al-Sanabel' });
+        return;
+      }
+
+      if (pathname === '/api/institution' && method === 'GET') {
+        sendJson(res, 200, { institution: await getInstitutionSettings(db) });
+        return;
+      }
+
+      // تنفيذ جميع الطلبات المصادق عليها داخل سياق مستخدم RLS آمن (SET LOCAL ROLE + app.user_id/role)
+      const isPublicAuthRoute =
+        (pathname === '/api/auth/login' && method === 'POST') ||
+        (pathname === '/api/auth/logout' && method === 'POST');
+      const preAuth = isPublicAuthRoute ? null : await getAuthUser(req);
+
+      const handleAuthenticatedOrAuthRoute = async () => {
+      if (pathname === '/api/admin/institution' && method === 'PUT') {
+        await requireRole(req, 'admin');
+        const b = await readJsonBody(req);
+        const cur = await getInstitutionSettings(db);
+        const nameAr = String(b.nameAr ?? cur.nameAr).trim();
+        const nameFr = String(b.nameFr ?? cur.nameFr).trim();
+        const nameEn = String(b.nameEn ?? cur.nameEn).trim();
+        const address = String(b.address ?? cur.address).trim();
+        let logoDataUrl = cur.logoDataUrl;
+        if (b.logoDataUrl !== undefined) {
+          if (b.logoDataUrl === null || b.logoDataUrl === '') {
+            logoDataUrl = null;
+          } else {
+            const raw = String(b.logoDataUrl);
+            if (!raw.startsWith('data:image/')) {
+              throw new HttpError(400, 'صيغة الشعار غير مدعومة (يرجى رفع صورة PNG / JPG / SVG / WebP).');
+            }
+            if (raw.length > 1_500_000) {
+              throw new HttpError(400, 'حجم صورة الشعار كبير جداً (الحد الأقصى 1 ميغابايت).');
+            }
+            logoDataUrl = raw;
+          }
+        }
+        if (!nameAr || !nameFr) {
+          throw new HttpError(400, 'يرجى إدخال اسم المؤسسة بالعربية والفرنسية.');
+        }
+        await db.run(
+          `UPDATE institution_settings
+           SET name_ar = ?, name_fr = ?, name_en = ?, address = ?, logo_data_url = ?, updated_at = CURRENT_TIMESTAMP
+           WHERE id = 1`
+        , nameAr, nameFr, nameEn, address, logoDataUrl);
+        sendJson(res, 200, { ok: true, institution: await getInstitutionSettings(db) });
+        return;
+      }
+
+      if (pathname === '/api/auth/login' && method === 'POST') {
+        const body = await readJsonBody(req);
+        const identifier = String(body.identifier || body.email || '').trim().toLowerCase();
+        const password = String(body.password || '');
+        const clientIp = getClientIp(req);
+
+        if (!identifier || !password) {
+          throw new HttpError(400, 'يرجى إدخال البريد الإلكتروني / اسم المستخدم وكلمة المرور.');
+        }
+
+        const rateCheck = loginRateLimiter.check(clientIp, identifier);
+        if (!rateCheck.allowed) {
+          sendJson(
+            res,
+            429,
+            {
+              error: `تم تجاوز عدد محاولات تسجيل الدخول المسموح بها. يرجى المحاولة مجدداً بعد ${rateCheck.retryAfterSec} ثانية.`,
+              retryAfterSec: rateCheck.retryAfterSec,
+            },
+            { 'Retry-After': String(rateCheck.retryAfterSec) }
+          );
+          return;
+        }
+
+        const userRow = await db.get(
+            'SELECT * FROM users WHERE LOWER(email) = ? OR LOWER(username) = ? LIMIT 1'
+          , identifier, identifier);
+
+        if (!userRow || !verifyPassword(password, userRow.password_hash)) {
+          loginRateLimiter.recordFailure(clientIp, identifier);
+          throw new HttpError(401, 'بيانات الدخول غير صحيحة.');
+        }
+        if (!userRow.is_active) {
+          loginRateLimiter.recordFailure(clientIp, identifier);
+          throw new HttpError(403, 'هذا الحساب معطّل من طرف الإدارة.');
+        }
+
+        loginRateLimiter.recordSuccess(clientIp, identifier);
+
+        const token = generateSessionToken();
+        const tokenHash = hashSessionToken(token);
+        const expiresAt = new Date(Date.now() + 7 * 24 * 3600 * 1000).toISOString();
+
+        await db.run(
+          'INSERT INTO sessions (token_hash, user_id, expires_at) VALUES (?, ?, ?)'
+        , tokenHash, userRow.id, expiresAt);
+
+        await logActivity(db, {
+          userId: userRow.id,
+          role: userRow.role,
+          eventType: 'login',
+        });
+
+        const cookie = buildSessionCookie(token, {
+          isHttps,
+          maxAge: 7 * 24 * 3600,
+        });
+
+        sendJson(
+          res,
+          200,
+          { token, user: sanitizeUser(userRow) },
+          { 'Set-Cookie': cookie }
+        );
+        return;
+      }
+
+      if (pathname === '/api/auth/me' && method === 'GET') {
+        const found = await requireAuth(req);
+        sendJson(res, 200, { user: sanitizeUser(found.row) });
+        return;
+      }
+
+      if (pathname === '/api/auth/logout' && method === 'POST') {
+        const found = await getAuthUser(req);
+        if (found) {
+          await logActivity(db, {
+            userId: found.row.id,
+            role: found.row.role,
+            eventType: 'logout',
+          });
+          await db.run('DELETE FROM sessions WHERE token_hash = ?', found.tokenHash);
+        }
+        sendJson(
+          res,
+          200,
+          { ok: true },
+          { 'Set-Cookie': buildSessionCookie('', { isHttps, maxAge: 0 }) }
+        );
+        return;
+      }
+
+      if (pathname === '/api/auth/password' && method === 'POST') {
+        const found = await requireAuth(req);
+        const body = await readJsonBody(req);
+        const currentPassword = String(body.currentPassword || '');
+        const newPassword = String(body.newPassword || '');
+        if (!verifyPassword(currentPassword, found.row.password_hash)) {
+          throw new HttpError(400, 'كلمة المرور الحالية غير صحيحة.');
+        }
+        if (newPassword.length < 6) {
+          throw new HttpError(400, 'كلمة المرور الجديدة يجب ألا تقل عن 6 أحرف.');
+        }
+        await db.run('UPDATE users SET password_hash = ? WHERE id = ?', hashPassword(newPassword),
+          found.row.id);
+        sendJson(res, 200, { ok: true });
+        return;
+      }
+
+      // =========================================================================
+      // 2. واجهة الإدارة (/api/admin/*) — محمية حصرياً للمدير
+      // =========================================================================
+      if (pathname === '/api/admin/backup/export' && method === 'GET') {
+        const { row: adminUser } = await requireRole(req, 'admin');
+        const exportedAt = new Date().toISOString();
+        const tables = {};
+        const tableCounts = {};
+
+        for (const tableName of REQUIRED_SANABEL_TABLES) {
+          if (tableName === 'sessions') {
+            // لا تُصدَّر رموز الجلسات النشطة في ملف النسخة الاحتياطية لحماية الجلسات
+            tables[tableName] = [];
+            tableCounts[tableName] = 0;
+            continue;
+          }
+          const rows = await db.all(`SELECT * FROM ${tableName}`);
+          tables[tableName] = rows;
+          tableCounts[tableName] = rows.length;
+        }
+
+        const payloadObj = {
+          meta: {
+            institution: 'Institution Al-Sanabel – École préscolaire privée',
+            exportedAt,
+            driver: db.driver,
+            tableCount: REQUIRED_SANABEL_TABLES.length,
+            sessionsRedacted: true,
+          },
+          tableCounts,
+          tables,
+        };
+        const jsonBody = JSON.stringify(payloadObj, null, 2);
+        const sha256 = crypto.createHash('sha256').update(jsonBody, 'utf8').digest('hex');
+        const stamp = exportedAt.replace(/[:.]/g, '-');
+
+        await logActivity(db, {
+          userId: adminUser.id,
+          role: 'admin',
+          eventType: 'admin_backup_export',
+          metadata: { driver: db.driver, sha256: sha256.slice(0, 16) },
+        });
+
+        res.writeHead(200, {
+          'Content-Type': 'application/json; charset=utf-8',
+          'Content-Disposition': `attachment; filename="sanabel-backup-${stamp}.json"`,
+          'X-Sanabel-Backup-Sha256': sha256,
+          'Cache-Control': 'no-store',
+        });
+        res.end(jsonBody);
+        return;
+      }
+
+      if (pathname === '/api/admin/bootstrap' && method === 'GET') {
+        await requireRole(req, 'admin');
+        const { idToCode, allCodes } = await getLevelMaps(db);
+
+        const schoolYears = (await db.all('SELECT * FROM school_years ORDER BY label DESC'))
+          .map((y) => ({
+            id: y.id,
+            label: y.label,
+            isActive: Boolean(y.is_active),
+          }));
+
+        const periods = (await db.all("SELECT * FROM periods WHERE is_active = TRUE AND code != 'P3' ORDER BY sort_order ASC"))
+          .map((p) => ({
+            id: p.id,
+            schoolYearId: p.school_year_id,
+            code: p.code,
+            nameFr: p.name_fr,
+            nameAr: p.name_ar,
+            sortOrder: p.sort_order,
+            isActive: Boolean(p.is_active),
+          }));
+
+        const levels = (await db.all('SELECT * FROM levels ORDER BY sort_order ASC'))
+          .map((l) => ({
+            id: l.id,
+            code: l.code,
+            nameFr: l.name_fr,
+            nameAr: l.name_ar,
+            sortOrder: l.sort_order,
+          }));
+
+        const classes = (await db.all(
+            `SELECT c.*, l.code AS level_code, l.name_fr AS level_name_fr, l.name_ar AS level_name_ar,
+                    (SELECT COUNT(*) FROM children ch WHERE ch.class_id = c.id) AS child_count
+             FROM classes c
+             JOIN levels l ON l.id = c.level_id
+             ORDER BY l.sort_order ASC, c.sort_order ASC, c.code ASC`
+          ))
+          .map((c) => ({
+            id: c.id,
+            code: c.code,
+            name: c.name,
+            levelId: c.level_id,
+            levelCode: c.level_code,
+            levelNameFr: c.level_name_fr,
+            levelNameAr: c.level_name_ar,
+            childCount: c.child_count,
+          }));
+
+        const assignments = (await db.all(
+            `SELECT ta.*, u.full_name AS teacher_name, c.code AS class_code, l.code AS level_code
+             FROM teacher_assignments ta
+             JOIN users u ON u.id = ta.teacher_id
+             JOIN classes c ON c.id = ta.class_id
+             JOIN levels l ON l.id = c.level_id`
+          ))
+          .map((a) => ({
+            id: a.id,
+            teacherId: a.teacher_id,
+            teacherName: a.teacher_name,
+            classId: a.class_id,
+            classCode: a.class_code,
+            levelCode: a.level_code,
+            specialty: a.specialty,
+          }));
+
+        const childRows = await db.all(
+          `SELECT ch.*, c.code AS class_code, c.name AS class_name,
+                  l.id AS level_id, l.code AS level_code, l.name_fr AS level_name_fr, l.name_ar AS level_name_ar
+           FROM children ch
+           JOIN classes c ON c.id = ch.class_id
+           JOIN levels l ON l.id = c.level_id
+           ORDER BY l.sort_order ASC, c.code ASC, ch.full_name ASC`
+        );
+        const children = [];
+        for (const ch of childRows) {
+          const chParents = await db.all(
+            `SELECT u.id, u.full_name, u.email, u.username
+             FROM parent_child_relationships pcr
+             JOIN users u ON u.id = pcr.parent_id
+             WHERE pcr.child_id = ?`,
+            ch.id
+          );
+          children.push({
+            id: ch.id,
+            fullName: ch.full_name,
+            classId: ch.class_id,
+            classCode: ch.class_code,
+            className: ch.class_name,
+            levelId: ch.level_id,
+            levelCode: ch.level_code,
+            levelNameFr: ch.level_name_fr,
+            levelNameAr: ch.level_name_ar,
+            photoUrl: ch.photo_url || null,
+            parents: chParents.map((p) => ({
+              id: p.id,
+              fullName: p.full_name,
+              email: p.email,
+              username: p.username || p.email,
+            })),
+          });
+        }
+
+        const teachers = (await db.all("SELECT * FROM users WHERE role = 'teacher' ORDER BY full_name ASC"))
+          .map((t) => ({
+            ...sanitizeUser(t),
+            assignments: assignments.filter((a) => a.teacherId === t.id),
+          }));
+
+        const parentRows = await db.all(
+          "SELECT * FROM users WHERE role = 'parent' ORDER BY full_name ASC"
+        );
+        const parents = [];
+        for (const p of parentRows) {
+          const linked = await db.all(
+            `SELECT ch.id, ch.full_name, c.code AS class_code
+             FROM parent_child_relationships pcr
+             JOIN children ch ON ch.id = pcr.child_id
+             JOIN classes c ON c.id = ch.class_id
+             WHERE pcr.parent_id = ?`,
+            p.id
+          );
+          parents.push({
+            ...sanitizeUser(p),
+            children: linked.map((c) => ({
+              id: c.id,
+              fullName: c.full_name,
+              classCode: c.class_code,
+            })),
+          });
+        }
+
+        const domains = (await db.all(
+            'SELECT * FROM assessment_domains WHERE is_archived = FALSE ORDER BY specialty ASC, sort_order ASC'
+          ))
+          .map((d) => ({
+            id: d.id,
+            specialty: d.specialty,
+            titleAr: d.title_ar,
+            titleFr: d.title_fr,
+            descriptionAr: d.description_ar || '',
+            scaleType: d.scale_type,
+            sortOrder: d.sort_order,
+            isActive: Boolean(d.is_active),
+          }));
+
+        const subdomains = (await db.all(
+            'SELECT * FROM assessment_subdomains WHERE is_archived = FALSE ORDER BY domain_id ASC, sort_order ASC'
+          ))
+          .map((sd) => ({
+            id: sd.id,
+            domainId: sd.domain_id,
+            titleAr: sd.title_ar,
+            titleFr: sd.title_fr || '',
+            descriptionAr: sd.description_ar || '',
+            sortOrder: sd.sort_order,
+            isActive: Boolean(sd.is_active),
+          }));
+
+        const skills = (await db.all(
+            'SELECT * FROM skills WHERE is_archived = FALSE ORDER BY domain_id ASC, subdomain_id ASC, sort_order ASC'
+          ))
+          .map((s) => ({
+            id: s.id,
+            domainId: s.domain_id,
+            subdomainId: s.subdomain_id || null,
+            levelId: s.level_id || null,
+            targetLevels: parseSkillTargetLevels(s, idToCode, allCodes),
+            titleAr: s.title_ar,
+            titleFr: s.title_fr || '',
+            descriptionAr: s.description_ar || '',
+            supportTipAr: s.support_tip_ar || '',
+            sortOrder: s.sort_order,
+            isActive: Boolean(s.is_active),
+          }));
+
+        const assessmentsSummary = (await db.all(
+            `SELECT a.*, ch.full_name AS child_name, c.code AS class_code,
+                    l.code AS level_code, l.name_fr AS level_name_fr,
+                    u.full_name AS teacher_name, p.name_fr AS period_name_fr, p.name_ar AS period_name_ar,
+                    sy.label AS school_year_label,
+                    (SELECT COUNT(*) FROM assessment_results ar WHERE ar.assessment_id = a.id) AS result_count,
+                    (SELECT COUNT(*) FROM assessment_results ar WHERE ar.assessment_id = a.id AND ar.status = 'acquired') AS acquired_count,
+                    (SELECT COUNT(*) FROM assessment_results ar WHERE ar.assessment_id = a.id AND ar.status = 'in_progress') AS in_progress_count,
+                    (SELECT COUNT(*) FROM assessment_results ar WHERE ar.assessment_id = a.id AND ar.status = 'not_acquired') AS not_acquired_count
+             FROM assessments a
+             JOIN children ch ON ch.id = a.child_id
+             JOIN classes c ON c.id = a.class_id
+             JOIN levels l ON l.id = a.level_id
+             JOIN users u ON u.id = a.teacher_id
+             JOIN periods p ON p.id = a.period_id
+             JOIN school_years sy ON sy.id = a.school_year_id
+             ORDER BY a.updated_at DESC`
+          ))
+          .map((a) => ({
+            id: a.id,
+            childId: a.child_id,
+            childName: a.child_name,
+            classId: a.class_id,
+            classCode: a.class_code,
+            levelCode: a.level_code,
+            levelNameFr: a.level_name_fr,
+            teacherId: a.teacher_id,
+            teacherName: a.teacher_name,
+            schoolYearId: a.school_year_id,
+            schoolYearLabel: a.school_year_label,
+            periodId: a.period_id,
+            periodNameFr: a.period_name_fr,
+            periodNameAr: a.period_name_ar,
+            specialty: a.specialty,
+            generalNotes: a.general_notes,
+            difficulties: a.difficulties,
+            supportNeeded: a.support_needed,
+            recommendations: a.recommendations,
+            shareWithParent: Boolean(a.share_with_parent),
+            resultCount: a.result_count,
+            acquiredCount: a.acquired_count,
+            inProgressCount: a.in_progress_count,
+            notAcquiredCount: a.not_acquired_count,
+            updatedAt: a.updated_at,
+          }));
+
+        const activeYear = await getActiveSchoolYear();
+        const activePeriods = periods.filter((p) => p.schoolYearId === activeYear.id);
+        const collaborativeReports = [];
+        for (const ch of children) {
+          for (const per of activePeriods) {
+            const comp = await computeCompletionStatus(db, ch.id, ch.classId, activeYear.id, per.id);
+            collaborativeReports.push({
+              childId: ch.id,
+              childName: ch.fullName,
+              classId: ch.classId,
+              classCode: ch.classCode,
+              levelCode: ch.levelCode,
+              levelNameFr: ch.levelNameFr,
+              schoolYearId: activeYear.id,
+              periodId: per.id,
+              periodNameFr: per.nameFr,
+              periodNameAr: per.nameAr,
+              ...comp,
+            });
+          }
+        }
+
+        sendJson(res, 200, {
+          institution: await getInstitutionSettings(db),
+          schoolYears,
+          periods,
+          levels,
+          classes,
+          assignments,
+          children,
+          teachers,
+          parents,
+          domains,
+          subdomains,
+          skills,
+          assessments: assessmentsSummary,
+          collaborativeReports,
+        });
+        return;
+      }
+
+      // تقرير الطفل الموحد الرسمي للمدير (للمعاينة والطباعة وتنزيل PDF)
+      if (pathname === '/api/admin/reports/child' && method === 'GET') {
+        await requireRole(req, 'admin');
+        const childId = url.searchParams.get('childId') || '';
+        if (!childId) throw new HttpError(400, 'يرجى تحديد الطفل.');
+
+        const selectedChild = await db.get(
+            `SELECT ch.id, ch.full_name, ch.photo_url, ch.class_id,
+                    c.code AS class_code, c.name AS class_name,
+                    l.id AS level_id, l.code AS level_code, l.name_fr AS level_name_fr, l.name_ar AS level_name_ar
+             FROM children ch
+             JOIN classes c ON c.id = ch.class_id
+             JOIN levels l ON l.id = c.level_id
+             WHERE ch.id = ?`
+          , childId);
+        if (!selectedChild) throw new HttpError(404, 'ملف الطفل غير موجود.');
+
+        const schoolYears = (await db.all('SELECT * FROM school_years ORDER BY label DESC'))
+          .map((y) => ({ id: y.id, label: y.label, isActive: Boolean(y.is_active) }));
+
+        const requestedYearId = url.searchParams.get('schoolYearId');
+        const selectedYear =
+          schoolYears.find((y) => y.id === requestedYearId) ||
+          schoolYears.find((y) => y.isActive) ||
+          schoolYears[0];
+        if (!selectedYear) throw new HttpError(500, 'لا توجد سنة دراسية مسجلة.');
+
+        const periods = (await db.all(
+            "SELECT * FROM periods WHERE school_year_id = ? AND is_active = TRUE AND code != 'P3' ORDER BY sort_order ASC"
+          , selectedYear.id))
+          .map((p) => ({
+            id: p.id,
+            schoolYearId: p.school_year_id,
+            code: p.code,
+            nameFr: p.name_fr,
+            nameAr: p.name_ar,
+          }));
+
+        const requestedPeriodId = url.searchParams.get('periodId');
+        const selectedPeriod =
+          periods.find((p) => p.id === requestedPeriodId) || periods[0] || null;
+
+        const reportPayload = await buildChildReportData(db, selectedChild, selectedYear, selectedPeriod, {
+          includePrivateNotes: true,
+        });
+
+        sendJson(res, 200, {
+          ...reportPayload,
+          schoolYears,
+          selectedSchoolYearId: selectedYear.id,
+          activeSchoolYear: { id: selectedYear.id, label: selectedYear.label },
+          periods,
+          selectedPeriodId: selectedPeriod?.id || null,
+          children: [
+            {
+              id: selectedChild.id,
+              fullName: selectedChild.full_name,
+              photoUrl: selectedChild.photo_url,
+              classCode: selectedChild.class_code,
+              className: selectedChild.class_name,
+              levelCode: selectedChild.level_code,
+              levelNameFr: selectedChild.level_name_fr,
+              levelNameAr: selectedChild.level_name_ar,
+            },
+          ],
+          selectedChild: {
+            id: selectedChild.id,
+            fullName: selectedChild.full_name,
+            photoUrl: selectedChild.photo_url,
+            classCode: selectedChild.class_code,
+            className: selectedChild.class_name,
+            levelCode: selectedChild.level_code,
+            levelNameFr: selectedChild.level_name_fr,
+            levelNameAr: selectedChild.level_name_ar,
+          },
+        });
+        return;
+      }
+
+      // استخراج وإعادة تعيين بيانات دخول أولياء الأمور للطباعة الجماعية — الإدارة فقط
+      if (pathname === '/api/admin/credentials/reset' && method === 'POST') {
+        await requireRole(req, 'admin');
+        const b = await readJsonBody(req);
+        const levelId = b.levelId && b.levelId !== 'all' ? String(b.levelId) : null;
+        const classId = b.classId && b.classId !== 'all' ? String(b.classId) : null;
+        const search = String(b.search || '').trim().toLowerCase();
+        const childIds = Array.isArray(b.childIds) && b.childIds.length > 0 ? new Set(b.childIds.map(String)) : null;
+        const resetPasswords = Boolean(b.resetPasswords);
+
+        const allChildren = await db.all(
+            `SELECT ch.id, ch.full_name, ch.class_id,
+                    c.code AS class_code,
+                    l.id AS level_id, l.code AS level_code, l.name_fr AS level_name_fr
+             FROM children ch
+             JOIN classes c ON c.id = ch.class_id
+             JOIN levels l ON l.id = c.level_id
+             ORDER BY l.sort_order ASC, c.code ASC, ch.full_name ASC`
+          );
+
+        const filtered = allChildren.filter((ch) => {
+          if (levelId && ch.level_id !== levelId) return false;
+          if (classId && ch.class_id !== classId) return false;
+          if (search && !ch.full_name.toLowerCase().includes(search)) return false;
+          if (childIds && !childIds.has(ch.id)) return false;
+          return true;
+        });
+
+        const credentials = await runInTransaction(db, async () => {
+          const out = [];
+          for (const ch of filtered) {
+            let parent = await db.get(
+                `SELECT u.id, u.full_name, u.username, u.email
+                 FROM parent_child_relationships pcr
+                 JOIN users u ON u.id = pcr.parent_id
+                 WHERE pcr.child_id = ?
+                 ORDER BY u.created_at ASC
+                 LIMIT 1`
+              , ch.id);
+
+            let temporaryPassword = null;
+
+            if (!parent) {
+              const parentId = uid('usr');
+              const username = await generateParentUsername(db);
+              temporaryPassword = generateStrongTempPassword(10);
+              const parentFullName = `ولي أمر ${ch.full_name}`;
+              await db.run(
+                `INSERT INTO users (id, email, username, password_hash, full_name, role)
+                 VALUES (?, NULL, ?, ?, ?, 'parent')`
+              , parentId, username, hashPassword(temporaryPassword), parentFullName);
+              await db.run(
+                'INSERT INTO parent_child_relationships (parent_id, child_id) VALUES (?, ?) ON CONFLICT (parent_id, child_id) DO NOTHING'
+              , parentId, ch.id);
+              parent = { id: parentId, full_name: parentFullName, username, email: null };
+            } else if (resetPasswords) {
+              temporaryPassword = generateStrongTempPassword(10);
+              await db.run('UPDATE users SET password_hash = ?, is_active = TRUE WHERE id = ?', hashPassword(temporaryPassword),
+                parent.id);
+            }
+
+            out.push({
+              childId: ch.id,
+              childName: ch.full_name,
+              levelCode: ch.level_code,
+              levelNameFr: ch.level_name_fr,
+              classCode: ch.class_code,
+              parentId: parent.id,
+              parentFullName: parent.full_name,
+              username: parent.username || parent.email || '',
+              email: parent.email || null,
+              temporaryPassword,
+            });
+          }
+          return out;
+        });
+
+        sendJson(res, 200, {
+          ok: true,
+          institution: await getInstitutionSettings(db),
+          credentials,
+        });
+        return;
+      }
+
+      // إعادة تعيين كلمة مرور ولي أمر واحد من طرف الإدارة
+      const parentResetMatch = pathname.match(/^\/api\/admin\/parents\/([^/]+)\/reset-password$/);
+      if (parentResetMatch && method === 'POST') {
+        await requireRole(req, 'admin');
+        const id = parentResetMatch[1];
+        const b = await readJsonBody(req);
+        const existing = await db.get("SELECT * FROM users WHERE id = ? AND role = 'parent'", id);
+        if (!existing) throw new HttpError(404, 'حساب ولي الأمر غير موجود.');
+
+        const tempPwd =
+          b.password && String(b.password).length >= 6
+            ? String(b.password)
+            : generateStrongTempPassword(10);
+
+        await db.run('UPDATE users SET password_hash = ?, is_active = TRUE WHERE id = ?', hashPassword(tempPwd),
+          id);
+        sendJson(res, 200, {
+          ok: true,
+          parentId: id,
+          username: existing.username || existing.email,
+          temporaryPassword: tempPwd,
+        });
+        return;
+      }
+
+      // تفاصيل تقويم واحد للمدير (بما فيها أي مهارات أُرشفت لاحقاً حفاظاً على التاريخ التربوي)
+      const adminAssessMatch = pathname.match(/^\/api\/admin\/assessments\/([^/]+)$/);
+      if (adminAssessMatch && method === 'GET') {
+        await requireRole(req, 'admin');
+        const assessmentId = adminAssessMatch[1];
+        const a = await db.get('SELECT * FROM assessments WHERE id = ?', assessmentId);
+        if (!a) throw new HttpError(404, 'التقويم غير موجود.');
+        const rows = await db.all(
+            `SELECT ar.skill_id, ar.status,
+                    COALESCE(NULLIF(s.title_ar, ''), ar.skill_title_snapshot) AS title_ar,
+                    s.title_fr,
+                    COALESCE(sd.title_ar, ar.subdomain_title_snapshot, '') AS subdomain_ar,
+                    COALESCE(d.title_ar, ar.domain_title_snapshot) AS domain_ar,
+                    d.title_fr AS domain_fr,
+                    COALESCE(d.scale_type, 'skill_3') AS scale_type
+             FROM assessment_results ar
+             JOIN skills s ON s.id = ar.skill_id
+             JOIN assessment_domains d ON d.id = s.domain_id
+             LEFT JOIN assessment_subdomains sd ON sd.id = s.subdomain_id
+             WHERE ar.assessment_id = ?
+             ORDER BY d.sort_order ASC, COALESCE(sd.sort_order, 0) ASC, s.sort_order ASC`
+          , assessmentId);
+        sendJson(res, 200, { assessment: a, results: rows });
+        return;
+      }
+
+      // --- إدارة المستويات ---
+      if (pathname === '/api/admin/levels' && method === 'POST') {
+        await requireRole(req, 'admin');
+        const b = await readJsonBody(req);
+        const code = String(b.code || '').trim().toUpperCase();
+        const nameFr = String(b.nameFr || '').trim();
+        const nameAr = String(b.nameAr || nameFr).trim();
+        if (!code || !nameFr) throw new HttpError(400, 'يرجى تحديد رمز واسم المستوى.');
+        const exists = await db.get('SELECT id FROM levels WHERE UPPER(code) = ?', code);
+        if (exists) throw new HttpError(400, 'رمز المستوى موجود مسبقاً.');
+        const id = uid('lvl');
+        const maxOrd = (await db.get('SELECT COALESCE(MAX(sort_order), 0) AS m FROM levels')).m;
+        await db.run(
+          'INSERT INTO levels (id, code, name_fr, name_ar, sort_order) VALUES (?, ?, ?, ?, ?)'
+        , id, code, nameFr, nameAr, maxOrd + 1);
+        sendJson(res, 201, { id, code, nameFr, nameAr });
+        return;
+      }
+
+      const levelMatch = pathname.match(/^\/api\/admin\/levels\/([^/]+)$/);
+      if (levelMatch && method === 'PUT') {
+        await requireRole(req, 'admin');
+        const id = levelMatch[1];
+        const b = await readJsonBody(req);
+        const code = String(b.code || '').trim().toUpperCase();
+        const nameFr = String(b.nameFr || '').trim();
+        const nameAr = String(b.nameAr || nameFr).trim();
+        if (!code || !nameFr) throw new HttpError(400, 'يرجى تحديد رمز واسم المستوى.');
+        await db.run('UPDATE levels SET code = ?, name_fr = ?, name_ar = ? WHERE id = ?', code,
+          nameFr,
+          nameAr,
+          id);
+        sendJson(res, 200, { ok: true });
+        return;
+      }
+
+      if (levelMatch && method === 'DELETE') {
+        await requireRole(req, 'admin');
+        const id = levelMatch[1];
+        const cCount = (await db.get('SELECT COUNT(*) AS c FROM classes WHERE level_id = ?', id)).c;
+        if (cCount > 0) {
+          throw new HttpError(400, 'لا يمكن حذف مستوى مرتبط بأقسام قائمة.');
+        }
+        await db.run('DELETE FROM levels WHERE id = ?', id);
+        sendJson(res, 200, { ok: true });
+        return;
+      }
+
+      // --- إدارة الأقسام ---
+      if (pathname === '/api/admin/classes' && method === 'POST') {
+        await requireRole(req, 'admin');
+        const b = await readJsonBody(req);
+        const code = String(b.code || '').trim().toUpperCase();
+        const name = String(b.name || code).trim();
+        const levelId = String(b.levelId || '').trim();
+        if (!code || !levelId) throw new HttpError(400, 'يرجى تحديد رمز القسم والمستوى الدراسي.');
+        const lvl = await db.get('SELECT id FROM levels WHERE id = ?', levelId);
+        if (!lvl) throw new HttpError(400, 'المستوى الدراسي غير صالح.');
+        const exists = await db.get('SELECT id FROM classes WHERE UPPER(code) = ?', code);
+        if (exists) throw new HttpError(400, 'رمز القسم مسجل مسبقاً.');
+        const id = uid('cls');
+        const maxOrd = (await db.get('SELECT COALESCE(MAX(sort_order), 0) AS m FROM classes')).m;
+        await db.run(
+          'INSERT INTO classes (id, code, name, level_id, sort_order) VALUES (?, ?, ?, ?, ?)'
+        , id, code, name, levelId, maxOrd + 1);
+        sendJson(res, 201, { id, code, name, levelId });
+        return;
+      }
+
+      const classMatch = pathname.match(/^\/api\/admin\/classes\/([^/]+)$/);
+      if (classMatch && method === 'PUT') {
+        await requireRole(req, 'admin');
+        const id = classMatch[1];
+        const b = await readJsonBody(req);
+        const code = String(b.code || '').trim().toUpperCase();
+        const name = String(b.name || code).trim();
+        const levelId = String(b.levelId || '').trim();
+        if (!code || !levelId) throw new HttpError(400, 'يرجى تحديد رمز القسم والمستوى.');
+        await db.run('UPDATE classes SET code = ?, name = ?, level_id = ? WHERE id = ?', code,
+          name,
+          levelId,
+          id);
+        sendJson(res, 200, { ok: true });
+        return;
+      }
+
+      if (classMatch && method === 'DELETE') {
+        await requireRole(req, 'admin');
+        const id = classMatch[1];
+        const childCount = (await db.get('SELECT COUNT(*) AS c FROM children WHERE class_id = ?', id)).c;
+        if (childCount > 0) {
+          throw new HttpError(
+            400,
+            'لا يمكن حذف قسم يضم أطفالاً مسجلين. يرجى نقل الأطفال أولاً حفاظاً على سلامة البيانات.'
+          );
+        }
+        await db.run('DELETE FROM teacher_assignments WHERE class_id = ?', id);
+        await db.run('DELETE FROM classes WHERE id = ?', id);
+        sendJson(res, 200, { ok: true });
+        return;
+      }
+
+      // --- إدارة الأطفال (مع التوليد التلقائي الآمن لحساب ولي الأمر) ---
+      if (pathname === '/api/admin/children' && method === 'POST') {
+        await requireRole(req, 'admin');
+        const b = await readJsonBody(req);
+        const fullName = String(b.fullName || '').trim();
+        const classId = String(b.classId || '').trim();
+        const photoUrl = b.photoUrl ? String(b.photoUrl).trim() : null;
+        if (!fullName || !classId) {
+          throw new HttpError(400, 'يرجى إدخال اسم الطفل الكامل واختيار القسم.');
+        }
+        const cls = await db.get(
+            `SELECT c.id, c.code, l.code AS level_code, l.name_fr AS level_name_fr
+             FROM classes c
+             JOIN levels l ON l.id = c.level_id
+             WHERE c.id = ?`
+          , classId);
+        if (!cls) throw new HttpError(400, 'القسم المحدد غير موجود.');
+
+        const created = await runInTransaction(db, async () => {
+          const childId = uid('ch');
+          await db.run(
+            'INSERT INTO children (id, full_name, class_id, photo_url) VALUES (?, ?, ?, ?)'
+          , childId, fullName, classId, photoUrl);
+
+          const parentEmail = String(b.parentEmail || '').trim().toLowerCase();
+          const parentPassword = String(b.parentPassword || '');
+          const parentFullName =
+            String(b.parentFullName || '').trim() || `ولي أمر ${fullName}`;
+          const autoGenerate = b.autoGenerateParent !== false;
+
+          let generatedCredentials = null;
+
+          if (parentEmail) {
+            if (parentPassword.length < 6) {
+              throw new HttpError(400, 'كلمة مرور حساب ولي الأمر يجب ألا تقل عن 6 أحرف.');
+            }
+            const existingUser = await db.get('SELECT id, role, username FROM users WHERE LOWER(email) = ? OR LOWER(username) = ?', parentEmail, parentEmail);
+
+            let parentId;
+            let username = parentEmail;
+            if (existingUser) {
+              if (existingUser.role !== 'parent') {
+                throw new HttpError(400, 'هذا البريد الإلكتروني مستعمل لحساب غير ولي أمر.');
+              }
+              parentId = existingUser.id;
+              username = existingUser.username || parentEmail;
+            } else {
+              parentId = uid('usr');
+              await db.run(
+                `INSERT INTO users (id, email, username, password_hash, full_name, role)
+                 VALUES (?, ?, ?, ?, ?, 'parent')`
+              , parentId, parentEmail, parentEmail, hashPassword(parentPassword), parentFullName);
+            }
+
+            await db.run(
+              'INSERT INTO parent_child_relationships (parent_id, child_id) VALUES (?, ?) ON CONFLICT (parent_id, child_id) DO NOTHING'
+            , parentId, childId);
+
+            generatedCredentials = {
+              childId,
+              childName: fullName,
+              levelCode: cls.level_code,
+              levelNameFr: cls.level_name_fr,
+              classCode: cls.code,
+              parentId,
+              parentFullName,
+              username,
+              email: parentEmail,
+              temporaryPassword: parentPassword,
+            };
+          } else if (autoGenerate) {
+            const parentId = uid('usr');
+            const username = await generateParentUsername(db);
+            const tempPwd = generateStrongTempPassword(10);
+            await db.run(
+              `INSERT INTO users (id, email, username, password_hash, full_name, role)
+               VALUES (?, NULL, ?, ?, ?, 'parent')`
+            , parentId, username, hashPassword(tempPwd), parentFullName);
+
+            await db.run(
+              'INSERT INTO parent_child_relationships (parent_id, child_id) VALUES (?, ?) ON CONFLICT (parent_id, child_id) DO NOTHING'
+            , parentId, childId);
+
+            generatedCredentials = {
+              childId,
+              childName: fullName,
+              levelCode: cls.level_code,
+              levelNameFr: cls.level_name_fr,
+              classCode: cls.code,
+              parentId,
+              parentFullName,
+              username,
+              email: null,
+              temporaryPassword: tempPwd,
+            };
+          }
+
+          return { id: childId, fullName, classId, generatedCredentials };
+        });
+
+        sendJson(res, 201, created);
+        return;
+      }
+
+      const childMatch = pathname.match(/^\/api\/admin\/children\/([^/]+)$/);
+      if (childMatch && method === 'PUT') {
+        await requireRole(req, 'admin');
+        const id = childMatch[1];
+        const b = await readJsonBody(req);
+        const fullName = String(b.fullName || '').trim();
+        const classId = String(b.classId || '').trim();
+        const photoUrl = b.photoUrl ? String(b.photoUrl).trim() : null;
+        if (!fullName || !classId) {
+          throw new HttpError(400, 'يرجى تحديد الاسم الكامل والقسم.');
+        }
+        const cls = await db.get('SELECT id FROM classes WHERE id = ?', classId);
+        if (!cls) throw new HttpError(400, 'القسم غير موجود.');
+        await db.run(
+          'UPDATE children SET full_name = ?, class_id = ?, photo_url = ? WHERE id = ?'
+        , fullName, classId, photoUrl, id);
+        sendJson(res, 200, { ok: true });
+        return;
+      }
+
+      if (childMatch && method === 'DELETE') {
+        await requireRole(req, 'admin');
+        const id = childMatch[1];
+        await db.run('DELETE FROM children WHERE id = ?', id);
+        sendJson(res, 200, { ok: true });
+        return;
+      }
+
+      // =========================================================================
+      // لوحة القيادة التربوية الذكية، سجل النشاط (للإدارة فقط)، والمقارنة عبر الفترات
+      // =========================================================================
+      if (pathname === '/api/admin/activity' && method === 'GET') {
+        await requireRole(req, 'admin');
+        sendJson(res, 200, await buildAdminActivityReport(db));
+        return;
+      }
+
+      if (pathname === '/api/admin/analytics' && method === 'GET') {
+        await requireRole(req, 'admin');
+        const filters = {
+          schoolYearId: url.searchParams.get('schoolYearId') || undefined,
+          periodId: url.searchParams.get('periodId') || undefined,
+          levelId: url.searchParams.get('levelId') || undefined,
+          classId: url.searchParams.get('classId') || undefined,
+          childId: url.searchParams.get('childId') || undefined,
+          specialty: url.searchParams.get('specialty') || undefined,
+          domainId: url.searchParams.get('domainId') || undefined,
+        };
+        sendJson(res, 200, await buildAdminAnalytics(db, filters));
+        return;
+      }
+
+      if (pathname === '/api/admin/alert-settings' && method === 'PUT') {
+        await requireRole(req, 'admin');
+        const b = await readJsonBody(req);
+        const updated = await updateAlertSettings(db, b);
+        sendJson(res, 200, { ok: true, alertSettings: updated });
+        return;
+      }
+
+      if (pathname === '/api/admin/progress/child' && method === 'GET') {
+        await requireRole(req, 'admin');
+        const childId = url.searchParams.get('childId') || '';
+        if (!childId) throw new HttpError(400, 'يرجى تحديد الطفل.');
+        const yearId =
+          url.searchParams.get('schoolYearId') || (await getActiveSchoolYear()).id;
+        sendJson(res, 200, await buildChildPeriodComparison(db, childId, yearId));
+        return;
+      }
+
+      // طباعة وإعادة تعيين بيانات دخول المربيات والأساتذة (للإدارة فقط)
+      if (pathname === '/api/admin/teachers/credentials/reset' && method === 'POST') {
+        await requireRole(req, 'admin');
+        const b = await readJsonBody(req);
+        const resetPasswords = Boolean(b.resetPasswords);
+        const teacherIds =
+          Array.isArray(b.teacherIds) && b.teacherIds.length > 0
+            ? new Set(b.teacherIds.map(String))
+            : null;
+
+        const teachers = (await db.all("SELECT * FROM users WHERE role = 'teacher' ORDER BY full_name ASC"))
+          .filter((t) => !teacherIds || teacherIds.has(t.id));
+
+        const credentials = await runInTransaction(db, async () => {
+          const out = [];
+          for (const t of teachers) {
+            let temporaryPassword = null;
+            if (resetPasswords) {
+              temporaryPassword = generateStrongTempPassword(10);
+              await db.run('UPDATE users SET password_hash = ?, is_active = TRUE WHERE id = ?', hashPassword(temporaryPassword),
+                t.id);
+            }
+            const classes = (await db.all(
+                `SELECT c.code FROM teacher_assignments ta JOIN classes c ON c.id = ta.class_id WHERE ta.teacher_id = ?`
+              , t.id))
+              .map((r) => r.code);
+            out.push({
+              teacherId: t.id,
+              fullName: t.full_name,
+              username: t.username || t.email || '',
+              specialties: parseJsonArray(t.specialties_json, []),
+              classes: [...new Set(classes)],
+              temporaryPassword,
+            });
+          }
+          return out;
+        });
+
+        sendJson(res, 200, {
+          ok: true,
+          institution: await getInstitutionSettings(db),
+          credentials,
+        });
+        return;
+      }
+
+      const teacherResetMatch = pathname.match(/^\/api\/admin\/teachers\/([^/]+)\/reset-password$/);
+      if (teacherResetMatch && method === 'POST') {
+        await requireRole(req, 'admin');
+        const id = teacherResetMatch[1];
+        const b = await readJsonBody(req);
+        const existing = await db.get("SELECT * FROM users WHERE id = ? AND role = 'teacher'", id);
+        if (!existing) throw new HttpError(404, 'حساب الأستاذ غير موجود.');
+        const tempPwd =
+          b.password && String(b.password).length >= 6
+            ? String(b.password)
+            : generateStrongTempPassword(10);
+        await db.run('UPDATE users SET password_hash = ?, is_active = TRUE WHERE id = ?', hashPassword(tempPwd),
+          id);
+        sendJson(res, 200, {
+          ok: true,
+          teacherId: id,
+          fullName: existing.full_name,
+          username: existing.username || existing.email,
+          temporaryPassword: tempPwd,
+        });
+        return;
+      }
+
+      // --- إدارة المربيات والأساتذة وإسناد الأقسام (مع التوليد التلقائي الآمن لبيانات الدخول) ---
+      if (pathname === '/api/admin/teachers' && method === 'POST') {
+        await requireRole(req, 'admin');
+        const b = await readJsonBody(req);
+        const fullName = String(b.fullName || '').trim();
+        const email = String(b.email || '').trim().toLowerCase() || null;
+        const autoGenerate = b.autoGenerate !== false;
+        const rawUsername = String(b.username || '').trim().toLowerCase() || email || '';
+        const username = rawUsername || (autoGenerate ? await generateTeacherUsername(db) : '');
+        const rawPassword = String(b.password || '');
+        const password =
+          rawPassword.length >= 6
+            ? rawPassword
+            : !rawPassword && autoGenerate
+              ? generateStrongTempPassword(10)
+              : rawPassword;
+        const specialties = Array.isArray(b.specialties)
+          ? b.specialties.filter((s) => VALID_SPECIALTIES.includes(s))
+          : [];
+        const levels = Array.isArray(b.levels) ? b.levels : [];
+        const assignments = Array.isArray(b.assignments) ? b.assignments : [];
+
+        if (!fullName || !username || password.length < 6) {
+          throw new HttpError(
+            400,
+            'يرجى إدخال الاسم الكامل، وكلمة مرور لا تقل عن 6 أحرف (أو تركها للتوليد التلقائي).'
+          );
+        }
+        if (specialties.length === 0) {
+          throw new HttpError(400, 'يرجى تحديد تخصص واحد على الأقل للمربية أو الأستاذ.');
+        }
+
+        const dup = await db.get(
+            'SELECT id FROM users WHERE (email IS NOT NULL AND LOWER(email) = ?) OR LOWER(username) = ?'
+          , email || '__none__', username);
+        if (dup) throw new HttpError(400, 'بيانات الدخول مستعملة مسبقاً لحساب آخر.');
+
+        const created = await runInTransaction(db, async () => {
+          const teacherId = uid('usr');
+          await db.run(
+            `INSERT INTO users (id, email, username, password_hash, full_name, role, specialties_json, levels_json)
+             VALUES (?, ?, ?, ?, ?, 'teacher', ?, ?)`
+          , teacherId,
+            email,
+            username,
+            hashPassword(password),
+            fullName,
+            JSON.stringify(specialties),
+            JSON.stringify(levels));
+
+          for (const item of assignments) {
+            if (item && item.classId && item.specialty) {
+              await assignTeacherWithPsRule(db, {
+                classId: item.classId,
+                specialty: item.specialty,
+                teacherId,
+              });
+            }
+          }
+          const assignedCodes = (await db.all(
+              'SELECT c.code FROM teacher_assignments ta JOIN classes c ON c.id = ta.class_id WHERE ta.teacher_id = ?'
+            , teacherId))
+            .map((r) => r.code);
+          return {
+            id: teacherId,
+            fullName,
+            username,
+            email,
+            generatedCredentials: {
+              teacherId,
+              fullName,
+              username,
+              specialties,
+              classes: [...new Set(assignedCodes)],
+              temporaryPassword: password,
+            },
+          };
+        });
+
+        sendJson(res, 201, created);
+        return;
+      }
+
+      const teacherMatch = pathname.match(/^\/api\/admin\/teachers\/([^/]+)$/);
+      if (teacherMatch && method === 'PUT') {
+        await requireRole(req, 'admin');
+        const id = teacherMatch[1];
+        const b = await readJsonBody(req);
+        const existing = await db.get("SELECT * FROM users WHERE id = ? AND role = 'teacher'", id);
+        if (!existing) throw new HttpError(404, 'حساب المربية غير موجود.');
+
+        const fullName = String(b.fullName ?? existing.full_name).trim();
+        const email =
+          b.email !== undefined
+            ? String(b.email || '').trim().toLowerCase() || null
+            : existing.email;
+        const username =
+          b.username !== undefined
+            ? String(b.username || '').trim().toLowerCase() || email
+            : existing.username;
+        const specialties = Array.isArray(b.specialties)
+          ? b.specialties.filter((s) => VALID_SPECIALTIES.includes(s))
+          : parseJsonArray(existing.specialties_json, []);
+        const levels = Array.isArray(b.levels)
+          ? b.levels
+          : parseJsonArray(existing.levels_json, []);
+        const isActive =
+          b.isActive !== undefined ? Boolean(b.isActive) : Boolean(existing.is_active);
+
+        await runInTransaction(db, async () => {
+          await db.run(
+            `UPDATE users
+             SET full_name = ?, email = ?, username = ?, specialties_json = ?, levels_json = ?, is_active = ?
+             WHERE id = ?`
+          , fullName,
+            email,
+            username,
+            JSON.stringify(specialties),
+            JSON.stringify(levels),
+            isActive,
+            id);
+
+          if (b.password && String(b.password).length >= 6) {
+            await db.run('UPDATE users SET password_hash = ? WHERE id = ?', hashPassword(String(b.password)),
+              id);
+          }
+
+          // مزامنة الإسنادات مع التخصصات الجديدة: لا يُسمح ببقاء إسناد لتخصص لم يعد في حساب الأستاذ
+          const updatedRow = { specialties_json: JSON.stringify(specialties) };
+          const curAsgns = await db.all(
+              `SELECT ta.id, ta.class_id, ta.specialty, l.code AS level_code
+               FROM teacher_assignments ta
+               JOIN classes c ON c.id = ta.class_id
+               JOIN levels l ON l.id = c.level_id
+               WHERE ta.teacher_id = ?`
+            , id);
+
+          for (const a of curAsgns) {
+            if (isTeacherAuthorizedForSpecialty(updatedRow, a.specialty, a.level_code)) {
+              continue;
+            }
+            if (
+              specialties.length === 1 &&
+              !(a.level_code === 'PS' && specialties[0] === 'Coran')
+            ) {
+              const targetSpec = specialties[0];
+              const conflict = await db.get(
+                  'SELECT id FROM teacher_assignments WHERE class_id = ? AND specialty = ? AND id != ?'
+                , a.class_id, targetSpec, a.id);
+              if (!conflict) {
+                await db.run('UPDATE teacher_assignments SET specialty = ? WHERE id = ?', targetSpec,
+                  a.id);
+                continue;
+              }
+            }
+            await db.run('DELETE FROM teacher_assignments WHERE id = ?', a.id);
+          }
+        });
+
+        sendJson(res, 200, { ok: true });
+        return;
+      }
+
+      if (pathname === '/api/admin/assignments' && method === 'POST') {
+        await requireRole(req, 'admin');
+        const b = await readJsonBody(req);
+        const classId = String(b.classId || '');
+        const specialty = String(b.specialty || '');
+        const teacherId = b.teacherId ? String(b.teacherId) : null;
+
+        await runInTransaction(db, async () => {
+          await assignTeacherWithPsRule(db, { classId, specialty, teacherId });
+        });
+
+        sendJson(res, 200, { ok: true });
+        return;
+      }
+
+      // --- إدارة حسابات أولياء الأمور ---
+      if (pathname === '/api/admin/parents' && method === 'POST') {
+        await requireRole(req, 'admin');
+        const b = await readJsonBody(req);
+        const fullName = String(b.fullName || '').trim();
+        const email = String(b.email || '').trim().toLowerCase();
+        const password = String(b.password || '');
+        const childId = String(b.childId || '').trim();
+
+        if (!fullName || !email || !email.includes('@') || password.length < 6 || !childId) {
+          throw new HttpError(
+            400,
+            'يرجى إدخال اسم ولي الأمر، بريد إلكتروني صحيح، كلمة مرور (6 أحرف على الأقل)، والطفل المرتبط.'
+          );
+        }
+
+        const child = await db.get('SELECT id FROM children WHERE id = ?', childId);
+        if (!child) throw new HttpError(404, 'ملف الطفل المحدد غير موجود.');
+
+        const created = await runInTransaction(db, async () => {
+          const existing = await db.get('SELECT id, role FROM users WHERE LOWER(email) = ?', email);
+          let parentId;
+          if (existing) {
+            if (existing.role !== 'parent') {
+              throw new HttpError(400, 'هذا البريد الإلكتروني مرتبط بحساب مربية أو إدارة.');
+            }
+            parentId = existing.id;
+            await db.run(
+              'UPDATE users SET full_name = ?, password_hash = ?, is_active = TRUE WHERE id = ?'
+            , fullName, hashPassword(password), parentId);
+          } else {
+            parentId = uid('usr');
+            await db.run(
+              `INSERT INTO users (id, email, username, password_hash, full_name, role)
+               VALUES (?, ?, ?, ?, ?, 'parent')`
+            , parentId, email, email, hashPassword(password), fullName);
+          }
+
+          await db.run(
+            'INSERT INTO parent_child_relationships (parent_id, child_id) VALUES (?, ?) ON CONFLICT (parent_id, child_id) DO NOTHING'
+          , parentId, childId);
+
+          return { id: parentId, fullName, email, childId };
+        });
+
+        sendJson(res, 201, created);
+        return;
+      }
+
+      const parentMatch = pathname.match(/^\/api\/admin\/parents\/([^/]+)$/);
+      if (parentMatch && method === 'PUT') {
+        await requireRole(req, 'admin');
+        const id = parentMatch[1];
+        const b = await readJsonBody(req);
+        const existing = await db.get("SELECT * FROM users WHERE id = ? AND role = 'parent'", id);
+        if (!existing) throw new HttpError(404, 'حساب ولي الأمر غير موجود.');
+
+        const fullName = String(b.fullName ?? existing.full_name).trim();
+        const email = String(b.email ?? existing.email).trim().toLowerCase();
+        const isActive =
+          b.isActive !== undefined ? Boolean(b.isActive) : Boolean(existing.is_active);
+
+        await runInTransaction(db, async () => {
+          await db.run(
+            'UPDATE users SET full_name = ?, email = ?, username = ?, is_active = ? WHERE id = ?'
+          , fullName, email, email, isActive, id);
+
+          if (b.password && String(b.password).length >= 6) {
+            await db.run('UPDATE users SET password_hash = ? WHERE id = ?', hashPassword(String(b.password)),
+              id);
+          }
+
+          if (Array.isArray(b.childIds)) {
+            await db.run('DELETE FROM parent_child_relationships WHERE parent_id = ?', id);
+            const insSql =
+              'INSERT INTO parent_child_relationships (parent_id, child_id) VALUES (?, ?) ON CONFLICT (parent_id, child_id) DO NOTHING';
+            for (const cid of b.childIds) {
+              await db.run(insSql, id, String(cid));
+            }
+          }
+        });
+
+        sendJson(res, 200, { ok: true });
+        return;
+      }
+
+      // --- إدارة السنوات والفترات الدراسية ---
+      if (pathname === '/api/admin/school-years' && method === 'POST') {
+        await requireRole(req, 'admin');
+        const b = await readJsonBody(req);
+        const label = String(b.label || '').trim();
+        if (!label) throw new HttpError(400, 'يرجى تحديد اسم السنة الدراسية.');
+        const id = uid('sy');
+        await runInTransaction(db, async () => {
+          if (b.makeActive) {
+            await db.run('UPDATE school_years SET is_active = FALSE');
+          }
+          await db.run('INSERT INTO school_years (id, label, is_active) VALUES (?, ?, ?)', id,
+            label,
+            Boolean(b.makeActive));
+
+          const insPSql =
+            'INSERT INTO periods (id, school_year_id, code, name_fr, name_ar, sort_order, is_active) VALUES (?, ?, ?, ?, ?, ?, TRUE)';
+          await db.run(insPSql, uid('per'), id, 'P1', 'Première période', 'الفترة الأولى – Première période', 1);
+          await db.run(insPSql, uid('per'), id, 'P2', 'Deuxième période', 'الفترة الثانية – Deuxième période', 2);
+        });
+        sendJson(res, 201, { id, label });
+        return;
+      }
+
+      const syActivateMatch = pathname.match(/^\/api\/admin\/school-years\/([^/]+)\/activate$/);
+      if (syActivateMatch && method === 'PUT') {
+        await requireRole(req, 'admin');
+        const id = syActivateMatch[1];
+        await runInTransaction(db, async () => {
+          await db.run('UPDATE school_years SET is_active = FALSE');
+          await db.run('UPDATE school_years SET is_active = TRUE WHERE id = ?', id);
+        });
+        sendJson(res, 200, { ok: true });
+        return;
+      }
+
+      const periodMatch = pathname.match(/^\/api\/admin\/periods\/([^/]+)$/);
+      if (periodMatch && method === 'PUT') {
+        await requireRole(req, 'admin');
+        const id = periodMatch[1];
+        const b = await readJsonBody(req);
+        await db.run(
+          'UPDATE periods SET name_fr = COALESCE(?, name_fr), name_ar = COALESCE(?, name_ar), is_active = COALESCE(?, is_active) WHERE id = ?'
+        , b.nameFr ? String(b.nameFr).trim() : null,
+          b.nameAr ? String(b.nameAr).trim() : null,
+          b.isActive !== undefined ? Boolean(b.isActive) : null,
+          id);
+        sendJson(res, 200, { ok: true });
+        return;
+      }
+
+      // =========================================================================
+      // إدارة المرجع التربوي المفصل (المجالات الرئيسية، الفرعية، والمهارات)
+      // =========================================================================
+
+      // --- 1. المجالات الرئيسية (Main Domains) ---
+      if (pathname === '/api/admin/domains' && method === 'POST') {
+        await requireRole(req, 'admin');
+        const b = await readJsonBody(req);
+        const specialty = String(b.specialty || '');
+        const titleAr = String(b.titleAr || '').trim();
+        const titleFr = String(b.titleFr || titleAr).trim();
+        const descriptionAr = String(b.descriptionAr || '').trim();
+        const scaleType = ['skill_3', 'value_2', 'quran_3'].includes(b.scaleType)
+          ? b.scaleType
+          : 'skill_3';
+        if (!VALID_SPECIALTIES.includes(specialty) || !titleAr) {
+          throw new HttpError(400, 'يرجى تحديد التخصص وعنوان المجال الرئيسي.');
+        }
+        const maxOrd = (await db.get(
+            'SELECT COALESCE(MAX(sort_order), 0) AS m FROM assessment_domains WHERE specialty = ? AND is_archived = FALSE'
+          , specialty)).m;
+        const id = uid('dom');
+        await db.run(
+          `INSERT INTO assessment_domains
+           (id, specialty, title_ar, title_fr, description_ar, scale_type, sort_order, is_active, is_archived)
+           VALUES (?, ?, ?, ?, ?, ?, ?, 1, 0)`
+        , id, specialty, titleAr, titleFr, descriptionAr, scaleType, maxOrd + 1);
+        sendJson(res, 201, { id });
+        return;
+      }
+
+      const domainReorderMatch = pathname.match(/^\/api\/admin\/domains\/([^/]+)\/reorder$/);
+      if (domainReorderMatch && method === 'PUT') {
+        await requireRole(req, 'admin');
+        const id = domainReorderMatch[1];
+        const b = await readJsonBody(req);
+        const dir = b.direction === 'up' ? 'up' : 'down';
+        const cur = await db.get('SELECT id, specialty, sort_order FROM assessment_domains WHERE id = ?', id);
+        if (!cur) throw new HttpError(404, 'المجال غير موجود.');
+
+        const list = await db.all(
+            'SELECT id, sort_order FROM assessment_domains WHERE specialty = ? AND is_archived = FALSE ORDER BY sort_order ASC, id ASC'
+          , cur.specialty);
+        const idx = list.findIndex((x) => x.id === id);
+        const swapIdx = dir === 'up' ? idx - 1 : idx + 1;
+        if (idx !== -1 && swapIdx >= 0 && swapIdx < list.length) {
+          await runInTransaction(db, async () => {
+            for (let i = 0; i < list.length; i++) {
+              const item = list[i];
+              let ord = i + 1;
+              if (i === idx) ord = swapIdx + 1;
+              else if (i === swapIdx) ord = idx + 1;
+              await db.run('UPDATE assessment_domains SET sort_order = ? WHERE id = ?', ord,
+                item.id);
+            }
+          });
+        }
+        sendJson(res, 200, { ok: true });
+        return;
+      }
+
+      const domainMatch = pathname.match(/^\/api\/admin\/domains\/([^/]+)$/);
+      if (domainMatch && method === 'PUT') {
+        await requireRole(req, 'admin');
+        const id = domainMatch[1];
+        const b = await readJsonBody(req);
+        const existing = await db.get('SELECT * FROM assessment_domains WHERE id = ?', id);
+        if (!existing) throw new HttpError(404, 'المجال غير موجود.');
+
+        const specialty =
+          b.specialty && VALID_SPECIALTIES.includes(b.specialty)
+            ? b.specialty
+            : existing.specialty;
+        const scaleType =
+          b.scaleType && ['skill_3', 'value_2', 'quran_3'].includes(b.scaleType)
+            ? b.scaleType
+            : existing.scale_type;
+
+        await db.run(
+          `UPDATE assessment_domains
+           SET specialty = ?,
+               title_ar = ?,
+               title_fr = ?,
+               description_ar = ?,
+               scale_type = ?,
+               is_active = ?
+           WHERE id = ?`
+        , specialty,
+          b.titleAr !== undefined ? String(b.titleAr).trim() : existing.title_ar,
+          b.titleFr !== undefined ? String(b.titleFr).trim() : existing.title_fr,
+          b.descriptionAr !== undefined
+            ? String(b.descriptionAr).trim()
+            : existing.description_ar,
+          scaleType,
+          b.isActive !== undefined ? Boolean(b.isActive) : Boolean(existing.is_active),
+          id);
+        sendJson(res, 200, { ok: true });
+        return;
+      }
+
+      if (domainMatch && method === 'DELETE') {
+        await requireRole(req, 'admin');
+        const id = domainMatch[1];
+        const usedCount = (await db.get(
+            `SELECT COUNT(*) AS c
+             FROM assessment_results ar
+             JOIN skills s ON s.id = ar.skill_id
+             WHERE s.domain_id = ?`
+          , id)).c;
+
+        if (usedCount > 0) {
+          await runInTransaction(db, async () => {
+            await db.run(
+              'UPDATE skills SET is_active = FALSE, is_archived = TRUE WHERE domain_id = ?'
+            , id);
+            await db.run(
+              'UPDATE assessment_subdomains SET is_active = FALSE, is_archived = TRUE WHERE domain_id = ?'
+            , id);
+            await db.run(
+              'UPDATE assessment_domains SET is_active = FALSE, is_archived = TRUE WHERE id = ?'
+            , id);
+          });
+          sendJson(res, 200, { ok: true, archived: true });
+        } else {
+          await runInTransaction(db, async () => {
+            await db.run('DELETE FROM skills WHERE domain_id = ?', id);
+            await db.run('DELETE FROM assessment_subdomains WHERE domain_id = ?', id);
+            await db.run('DELETE FROM assessment_domains WHERE id = ?', id);
+          });
+          sendJson(res, 200, { ok: true, archived: false });
+        }
+        return;
+      }
+
+      // --- 2. المجالات الفرعية (Subdomains) ---
+      if (pathname === '/api/admin/subdomains' && method === 'POST') {
+        await requireRole(req, 'admin');
+        const b = await readJsonBody(req);
+        const domainId = String(b.domainId || '').trim();
+        const titleAr = String(b.titleAr || '').trim();
+        const titleFr = String(b.titleFr || '').trim();
+        const descriptionAr = String(b.descriptionAr || '').trim();
+
+        if (!domainId || !titleAr) {
+          throw new HttpError(400, 'يرجى تحديد المجال الرئيسي وعنوان المجال الفرعي.');
+        }
+        const dom = await db.get('SELECT id FROM assessment_domains WHERE id = ?', domainId);
+        if (!dom) throw new HttpError(404, 'المجال الرئيسي المحدد غير موجود.');
+
+        const maxOrd = (await db.get(
+            'SELECT COALESCE(MAX(sort_order), 0) AS m FROM assessment_subdomains WHERE domain_id = ? AND is_archived = FALSE'
+          , domainId)).m;
+        const id = uid('sub');
+        await db.run(
+          `INSERT INTO assessment_subdomains
+           (id, domain_id, title_ar, title_fr, description_ar, sort_order, is_active, is_archived)
+           VALUES (?, ?, ?, ?, ?, ?, 1, 0)`
+        , id, domainId, titleAr, titleFr, descriptionAr, maxOrd + 1);
+        sendJson(res, 201, { id });
+        return;
+      }
+
+      const subReorderMatch = pathname.match(/^\/api\/admin\/subdomains\/([^/]+)\/reorder$/);
+      if (subReorderMatch && method === 'PUT') {
+        await requireRole(req, 'admin');
+        const id = subReorderMatch[1];
+        const b = await readJsonBody(req);
+        const dir = b.direction === 'up' ? 'up' : 'down';
+        const cur = await db.get('SELECT id, domain_id FROM assessment_subdomains WHERE id = ?', id);
+        if (!cur) throw new HttpError(404, 'المجال الفرعي غير موجود.');
+
+        const list = await db.all(
+            'SELECT id FROM assessment_subdomains WHERE domain_id = ? AND is_archived = FALSE ORDER BY sort_order ASC, id ASC'
+          , cur.domain_id);
+        const idx = list.findIndex((x) => x.id === id);
+        const swapIdx = dir === 'up' ? idx - 1 : idx + 1;
+        if (idx !== -1 && swapIdx >= 0 && swapIdx < list.length) {
+          await runInTransaction(db, async () => {
+            for (let i = 0; i < list.length; i++) {
+              const item = list[i];
+              let ord = i + 1;
+              if (i === idx) ord = swapIdx + 1;
+              else if (i === swapIdx) ord = idx + 1;
+              await db.run('UPDATE assessment_subdomains SET sort_order = ? WHERE id = ?', ord,
+                item.id);
+            }
+          });
+        }
+        sendJson(res, 200, { ok: true });
+        return;
+      }
+
+      const subMatch = pathname.match(/^\/api\/admin\/subdomains\/([^/]+)$/);
+      if (subMatch && method === 'PUT') {
+        await requireRole(req, 'admin');
+        const id = subMatch[1];
+        const b = await readJsonBody(req);
+        const existing = await db.get('SELECT * FROM assessment_subdomains WHERE id = ?', id);
+        if (!existing) throw new HttpError(404, 'المجال الفرعي غير موجود.');
+
+        await db.run(
+          `UPDATE assessment_subdomains
+           SET domain_id = ?,
+               title_ar = ?,
+               title_fr = ?,
+               description_ar = ?,
+               is_active = ?
+           WHERE id = ?`
+        , b.domainId ? String(b.domainId) : existing.domain_id,
+          b.titleAr !== undefined ? String(b.titleAr).trim() : existing.title_ar,
+          b.titleFr !== undefined ? String(b.titleFr).trim() : existing.title_fr,
+          b.descriptionAr !== undefined
+            ? String(b.descriptionAr).trim()
+            : existing.description_ar,
+          b.isActive !== undefined ? Boolean(b.isActive) : Boolean(existing.is_active),
+          id);
+        sendJson(res, 200, { ok: true });
+        return;
+      }
+
+      if (subMatch && method === 'DELETE') {
+        await requireRole(req, 'admin');
+        const id = subMatch[1];
+        const usedCount = (await db.get(
+            `SELECT COUNT(*) AS c
+             FROM assessment_results ar
+             JOIN skills s ON s.id = ar.skill_id
+             WHERE s.subdomain_id = ?`
+          , id)).c;
+
+        if (usedCount > 0) {
+          await runInTransaction(db, async () => {
+            await db.run(
+              'UPDATE skills SET is_active = FALSE, is_archived = TRUE WHERE subdomain_id = ?'
+            , id);
+            await db.run(
+              'UPDATE assessment_subdomains SET is_active = FALSE, is_archived = TRUE WHERE id = ?'
+            , id);
+          });
+          sendJson(res, 200, { ok: true, archived: true });
+        } else {
+          await runInTransaction(db, async () => {
+            await db.run('DELETE FROM skills WHERE subdomain_id = ?', id);
+            await db.run('DELETE FROM assessment_subdomains WHERE id = ?', id);
+          });
+          sendJson(res, 200, { ok: true, archived: false });
+        }
+        return;
+      }
+
+      // --- 3. المهارات المحددة والسور والأدعية (Skills) ---
+      if (pathname === '/api/admin/skills' && method === 'POST') {
+        await requireRole(req, 'admin');
+        const b = await readJsonBody(req);
+        const { idToCode, codeToId, allCodes } = await getLevelMaps(db);
+
+        let domainId = String(b.domainId || '').trim();
+        let subdomainId = b.subdomainId ? String(b.subdomainId).trim() : null;
+        const titleAr = String(b.titleAr || '').trim();
+        const titleFr = String(b.titleFr || '').trim();
+        const descriptionAr = String(b.descriptionAr || '').trim();
+        const supportTipAr = String(b.supportTipAr || '').trim();
+
+        if (subdomainId && !domainId) {
+          const sd = await db.get('SELECT domain_id FROM assessment_subdomains WHERE id = ?', subdomainId);
+          if (sd) domainId = sd.domain_id;
+        }
+
+        if (!domainId || !titleAr) {
+          throw new HttpError(400, 'يرجى تحديد المجال وعنوان المهارة.');
+        }
+        const dom = await db.get('SELECT id FROM assessment_domains WHERE id = ?', domainId);
+        if (!dom) throw new HttpError(404, 'المجال المحدد غير موجود.');
+
+        // إذا لم يُحدد مجال فرعي، نربط المهارة بأول مجال فرعي نشط أو ننشئ مجالاً فرعياً عاماً داخل المجال
+        if (!subdomainId) {
+          const firstSub = await db.get(
+              'SELECT id FROM assessment_subdomains WHERE domain_id = ? AND is_archived = FALSE ORDER BY sort_order ASC LIMIT 1'
+            , domainId);
+          if (firstSub) {
+            subdomainId = firstSub.id;
+          } else {
+            subdomainId = uid('sub');
+            await db.run(
+              `INSERT INTO assessment_subdomains (id, domain_id, title_ar, title_fr, description_ar, sort_order, is_active, is_archived)
+               VALUES (?, ?, 'المهارات المقررة', 'Compétences programmées', '', 1, 1, 0)`
+            , subdomainId, domainId);
+          }
+        }
+
+        // منع تكرار نفس المهارة مرتين داخل نفس المجال
+        const dupSkill = await db.get(
+            'SELECT id FROM skills WHERE domain_id = ? AND is_archived = FALSE AND TRIM(title_ar) = ?'
+          , domainId, titleAr);
+        if (dupSkill) {
+          throw new HttpError(400, 'هذه المهارة مسجلة مسبقاً في هذا المجال (يُمنع تكرار المهارة).');
+        }
+
+        const targetLevels = normalizeIncomingTargetLevels(b, idToCode, allCodes);
+        const singleLevelId =
+          targetLevels.length === 1 ? codeToId.get(targetLevels[0]) || null : null;
+
+        const maxOrd = (await db.get(
+            "SELECT COALESCE(MAX(sort_order), 0) AS m FROM skills WHERE domain_id = ? AND COALESCE(subdomain_id, '') = COALESCE(?, '') AND is_archived = FALSE"
+          , domainId, subdomainId)).m;
+
+        const id = uid('sk');
+        await db.run(
+          `INSERT INTO skills
+           (id, domain_id, subdomain_id, level_id, levels_json, title_ar, title_fr, description_ar, support_tip_ar, sort_order, is_active, is_archived)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 0)`
+        , id,
+          domainId,
+          subdomainId,
+          singleLevelId,
+          JSON.stringify(targetLevels),
+          titleAr,
+          titleFr,
+          descriptionAr,
+          supportTipAr,
+          maxOrd + 1);
+        sendJson(res, 201, { id });
+        return;
+      }
+
+      const skillReorderMatch = pathname.match(/^\/api\/admin\/skills\/([^/]+)\/reorder$/);
+      if (skillReorderMatch && method === 'PUT') {
+        await requireRole(req, 'admin');
+        const id = skillReorderMatch[1];
+        const b = await readJsonBody(req);
+        const dir = b.direction === 'up' ? 'up' : 'down';
+        const cur = await db.get('SELECT id, domain_id, subdomain_id FROM skills WHERE id = ?', id);
+        if (!cur) throw new HttpError(404, 'المهارة غير موجودة.');
+
+        const list = await db.all(
+            `SELECT id FROM skills
+             WHERE domain_id = ? AND COALESCE(subdomain_id, '') = COALESCE(?, '') AND is_archived = FALSE
+             ORDER BY sort_order ASC, id ASC`
+          , cur.domain_id, cur.subdomain_id);
+
+        const idx = list.findIndex((x) => x.id === id);
+        const swapIdx = dir === 'up' ? idx - 1 : idx + 1;
+        if (idx !== -1 && swapIdx >= 0 && swapIdx < list.length) {
+          await runInTransaction(db, async () => {
+            for (let i = 0; i < list.length; i++) {
+              const item = list[i];
+              let ord = i + 1;
+              if (i === idx) ord = swapIdx + 1;
+              else if (i === swapIdx) ord = idx + 1;
+              await db.run('UPDATE skills SET sort_order = ? WHERE id = ?', ord, item.id);
+            }
+          });
+        }
+        sendJson(res, 200, { ok: true });
+        return;
+      }
+
+      const skillMatch = pathname.match(/^\/api\/admin\/skills\/([^/]+)$/);
+      if (skillMatch && method === 'PUT') {
+        await requireRole(req, 'admin');
+        const id = skillMatch[1];
+        const b = await readJsonBody(req);
+        const existing = await db.get('SELECT * FROM skills WHERE id = ?', id);
+        if (!existing) throw new HttpError(404, 'المهارة غير موجودة.');
+
+        const { idToCode, codeToId, allCodes } = await getLevelMaps(db);
+        const targetLevels =
+          b.targetLevels !== undefined || b.levelId !== undefined
+            ? normalizeIncomingTargetLevels(b, idToCode, allCodes)
+            : parseSkillTargetLevels(existing, idToCode, allCodes);
+
+        const singleLevelId =
+          targetLevels.length === 1 ? codeToId.get(targetLevels[0]) || null : null;
+
+        const nextTitleAr =
+          b.titleAr !== undefined ? String(b.titleAr).trim() : existing.title_ar;
+        const nextDomainId = b.domainId ? String(b.domainId) : existing.domain_id;
+        const nextSubdomainId =
+          b.subdomainId !== undefined
+            ? b.subdomainId
+              ? String(b.subdomainId)
+              : null
+            : existing.subdomain_id;
+
+        if (!nextTitleAr) throw new HttpError(400, 'عنوان المهارة لا يمكن أن يكون فارغاً.');
+
+        const dup = await db.get(
+            'SELECT id FROM skills WHERE domain_id = ? AND id != ? AND is_archived = FALSE AND TRIM(title_ar) = ?'
+          , nextDomainId, id, nextTitleAr);
+        if (dup) {
+          throw new HttpError(400, 'يوجد عنصر آخر بنفس الاسم في هذا المجال.');
+        }
+
+        await db.run(
+          `UPDATE skills
+           SET domain_id = ?,
+               subdomain_id = ?,
+               level_id = ?,
+               levels_json = ?,
+               title_ar = ?,
+               title_fr = ?,
+               description_ar = ?,
+               support_tip_ar = ?,
+               is_active = ?
+           WHERE id = ?`
+        , nextDomainId,
+          nextSubdomainId,
+          singleLevelId,
+          JSON.stringify(targetLevels),
+          nextTitleAr,
+          b.titleFr !== undefined ? String(b.titleFr).trim() : existing.title_fr,
+          b.descriptionAr !== undefined
+            ? String(b.descriptionAr).trim()
+            : existing.description_ar,
+          b.supportTipAr !== undefined
+            ? String(b.supportTipAr).trim()
+            : existing.support_tip_ar,
+          b.isActive !== undefined ? Boolean(b.isActive) : Boolean(existing.is_active),
+          id);
+        sendJson(res, 200, { ok: true });
+        return;
+      }
+
+      if (skillMatch && method === 'DELETE') {
+        await requireRole(req, 'admin');
+        const id = skillMatch[1];
+        // حماية صارمة للتاريخ التربوي للطفل: إذا كانت المهارة مقوّمة سابقاً نؤرشفها ولا نحذف نتائج الأطفال
+        const usedCount = (await db.get('SELECT COUNT(*) AS c FROM assessment_results WHERE skill_id = ?', id)).c;
+        if (usedCount > 0) {
+          await db.run('UPDATE skills SET is_active = FALSE, is_archived = TRUE WHERE id = ?', id);
+          sendJson(res, 200, {
+            ok: true,
+            archived: true,
+            message: 'تم إخفاء المهارة من القوائم الجديدة مع الاحتفاظ بنتائج التقويمات السابقة للأطفال.',
+          });
+        } else {
+          await db.run('DELETE FROM skills WHERE id = ?', id);
+          sendJson(res, 200, { ok: true, archived: false });
+        }
+        return;
+      }
+
+      // =========================================================================
+      // 3. واجهة المربية / الأستاذ (/api/teacher/*) — صلاحيات صارمة وتدرج مستويات
+      // =========================================================================
+      if (pathname === '/api/teacher/workspace' && method === 'GET') {
+        const { row: user } = await requireRole(req, 'teacher');
+        const activeYear = await getActiveSchoolYear();
+        const { idToCode, allCodes } = await getLevelMaps(db);
+
+        const periods = (await db.all(
+            "SELECT * FROM periods WHERE school_year_id = ? AND is_active = TRUE AND code != 'P3' ORDER BY sort_order ASC"
+          , activeYear.id))
+          .map((p) => ({
+            id: p.id,
+            code: p.code,
+            nameFr: p.name_fr,
+            nameAr: p.name_ar,
+          }));
+
+        const assignments = (await db.all(
+            `SELECT ta.class_id, ta.specialty, c.code AS class_code, c.name AS class_name,
+                    l.id AS level_id, l.code AS level_code, l.name_fr AS level_name_fr, l.name_ar AS level_name_ar
+             FROM teacher_assignments ta
+             JOIN classes c ON c.id = ta.class_id
+             JOIN levels l ON l.id = c.level_id
+             WHERE ta.teacher_id = ?
+             ORDER BY l.sort_order ASC, c.code ASC`
+          , user.id))
+          .map((a) => ({
+            classId: a.class_id,
+            classCode: a.class_code,
+            className: a.class_name,
+            levelId: a.level_id,
+            levelCode: a.level_code,
+            levelNameFr: a.level_name_fr,
+            levelNameAr: a.level_name_ar,
+            specialty: a.specialty,
+          }))
+          .filter((a) => isTeacherAuthorizedForSpecialty(user, a.specialty, a.levelCode));
+
+        const assignedClassIds = [...new Set(assignments.map((a) => a.classId))];
+        const assignedSpecialties = [...new Set(assignments.map((a) => a.specialty))];
+
+        let children = [];
+        if (assignedClassIds.length > 0) {
+          const placeholders = assignedClassIds.map(() => '?').join(',');
+          children = (await db.all(
+              `SELECT ch.id, ch.full_name, ch.photo_url, ch.class_id,
+                      c.code AS class_code, c.name AS class_name,
+                      l.id AS level_id, l.code AS level_code, l.name_fr AS level_name_fr, l.name_ar AS level_name_ar
+               FROM children ch
+               JOIN classes c ON c.id = ch.class_id
+               JOIN levels l ON l.id = c.level_id
+               WHERE ch.class_id IN (${placeholders})
+               ORDER BY l.sort_order ASC, c.code ASC, ch.full_name ASC`
+            , ...assignedClassIds))
+            .map((ch) => ({
+              id: ch.id,
+              fullName: ch.full_name,
+              photoUrl: ch.photo_url,
+              classId: ch.class_id,
+              classCode: ch.class_code,
+              className: ch.class_name,
+              levelId: ch.level_id,
+              levelCode: ch.level_code,
+              levelNameFr: ch.level_name_fr,
+              levelNameAr: ch.level_name_ar,
+              allowedSpecialties: assignments
+                .filter((a) => a.classId === ch.class_id)
+                .map((a) => a.specialty),
+            }));
+        }
+
+        let domains = [];
+        if (assignedSpecialties.length > 0) {
+          const spPlaceholders = assignedSpecialties.map(() => '?').join(',');
+          const domRows = await db.all(
+              `SELECT * FROM assessment_domains
+               WHERE is_active = TRUE AND is_archived = FALSE AND specialty IN (${spPlaceholders})
+               ORDER BY sort_order ASC`
+            , ...assignedSpecialties);
+
+          const subSql =
+            'SELECT * FROM assessment_subdomains WHERE domain_id = ? AND is_active = TRUE AND is_archived = FALSE ORDER BY sort_order ASC';
+          const skillSql =
+            'SELECT * FROM skills WHERE domain_id = ? AND is_active = TRUE AND is_archived = FALSE ORDER BY sort_order ASC';
+
+          for (const d of domRows) {
+            const subRows = await db.all(subSql, d.id);
+            const activeSubIds = new Set(subRows.map((sr) => sr.id));
+            const allDomSkills = (await db.all(skillSql, d.id))
+              .filter((s) => !s.subdomain_id || activeSubIds.has(s.subdomain_id))
+              .map((s) => ({
+                id: s.id,
+                domainId: s.domain_id,
+                subdomainId: s.subdomain_id || null,
+                levelId: s.level_id || null,
+                targetLevels: parseSkillTargetLevels(s, idToCode, allCodes),
+                titleAr: s.title_ar,
+                titleFr: s.title_fr || '',
+                descriptionAr: s.description_ar || '',
+                supportTipAr: s.support_tip_ar || '',
+                sortOrder: s.sort_order,
+                isActive: true,
+              }));
+
+            const subdomains = subRows.map((sr) => ({
+              id: sr.id,
+              domainId: sr.domain_id,
+              titleAr: sr.title_ar,
+              titleFr: sr.title_fr || '',
+              descriptionAr: sr.description_ar || '',
+              sortOrder: sr.sort_order,
+              isActive: true,
+              skills: allDomSkills.filter((sk) => sk.subdomainId === sr.id),
+            }));
+
+            const orphanSkills = allDomSkills.filter((sk) => !sk.subdomainId);
+            if (orphanSkills.length > 0) {
+              subdomains.push({
+                id: `sub_general_${d.id}`,
+                domainId: d.id,
+                titleAr: 'مهارات المجال',
+                titleFr: 'Compétences du domaine',
+                descriptionAr: '',
+                sortOrder: subdomains.length + 1,
+                isActive: true,
+                skills: orphanSkills,
+              });
+            }
+
+            domains.push({
+              id: d.id,
+              specialty: d.specialty,
+              titleAr: d.title_ar,
+              titleFr: d.title_fr,
+              descriptionAr: d.description_ar || '',
+              scaleType: d.scale_type,
+              sortOrder: d.sort_order,
+              isActive: true,
+              subdomains,
+              skills: allDomSkills,
+            });
+          }
+        }
+
+        const savedAssessments =
+          assignedClassIds.length > 0 && assignedSpecialties.length > 0
+            ? (await db.all(
+                  `SELECT a.id, a.child_id, a.period_id, a.specialty, a.updated_at,
+                          (SELECT COUNT(*) FROM assessment_results ar WHERE ar.assessment_id = a.id) AS count
+                   FROM assessments a
+                   JOIN teacher_assignments ta
+                     ON ta.class_id = a.class_id AND ta.specialty = a.specialty AND ta.teacher_id = ?
+                   WHERE a.school_year_id = ?`
+                , user.id, activeYear.id))
+                .map((r) => ({
+                  id: r.id,
+                  childId: r.child_id,
+                  periodId: r.period_id,
+                  specialty: r.specialty,
+                  updatedAt: r.updated_at,
+                  evaluatedCount: r.count,
+                }))
+            : [];
+
+        sendJson(res, 200, {
+          teacher: sanitizeUser(user),
+          activeSchoolYear: {
+            id: activeYear.id,
+            label: activeYear.label,
+          },
+          periods,
+          assignments,
+          children,
+          domains,
+          savedAssessments,
+        });
+        return;
+      }
+
+      if (pathname === '/api/teacher/assessments' && method === 'GET') {
+        const { row: user } = await requireRole(req, 'teacher', 'admin');
+        const childId = url.searchParams.get('childId') || '';
+        const periodId = url.searchParams.get('periodId') || '';
+        const specialty = url.searchParams.get('specialty') || '';
+
+        if (!childId || !periodId || !VALID_SPECIALTIES.includes(specialty)) {
+          throw new HttpError(400, 'معلمات التقويم غير مكتملة.');
+        }
+
+        const child = await db.get(
+            `SELECT ch.id, ch.class_id, l.code AS level_code
+             FROM children ch
+             JOIN classes c ON c.id = ch.class_id
+             JOIN levels l ON l.id = c.level_id
+             WHERE ch.id = ?`
+          , childId);
+        if (!child) throw new HttpError(404, 'الطفل غير مسجل في قاعدة البيانات.');
+
+        if (user.role === 'teacher') {
+          if (!isTeacherAuthorizedForSpecialty(user, specialty, child.level_code)) {
+            throw new HttpError(
+              403,
+              'غير مصرح لك بالاطلاع على تخصص غير مسجل في حسابك.'
+            );
+          }
+          const allowed = await db.get(
+              'SELECT id FROM teacher_assignments WHERE teacher_id = ? AND class_id = ? AND specialty = ?'
+            , user.id, child.class_id, specialty);
+          if (!allowed) {
+            throw new HttpError(
+              403,
+              'غير مصرح لك بالاطلاع على تقويم هذا القسم أو هذا التخصص.'
+            );
+          }
+        }
+
+        if (user.role === 'teacher') {
+          await logActivity(db, {
+            userId: user.id,
+            role: 'teacher',
+            eventType: 'assessment_started',
+            childId,
+            periodId,
+            specialty,
+          });
+        }
+
+        const activeYear = await getActiveSchoolYear();
+        const assessment = await db.get(
+            `SELECT * FROM assessments
+             WHERE child_id = ? AND school_year_id = ? AND period_id = ? AND specialty = ?`
+          , childId, activeYear.id, periodId, specialty);
+
+        if (!assessment) {
+          sendJson(res, 200, { assessment: null, results: {} });
+          return;
+        }
+
+        const rows = await db.all('SELECT skill_id, status FROM assessment_results WHERE assessment_id = ?', assessment.id);
+        const results = {};
+        for (const r of rows) {
+          results[r.skill_id] = r.status;
+        }
+
+        sendJson(res, 200, {
+          assessment: {
+            id: assessment.id,
+            childId: assessment.child_id,
+            periodId: assessment.period_id,
+            specialty: assessment.specialty,
+            generalNotes: assessment.general_notes,
+            difficulties: assessment.difficulties,
+            supportNeeded: assessment.support_needed,
+            recommendations: assessment.recommendations,
+            shareWithParent: Boolean(assessment.share_with_parent),
+            updatedAt: assessment.updated_at,
+          },
+          results,
+        });
+        return;
+      }
+
+      if (pathname === '/api/teacher/assessments' && method === 'POST') {
+        const { row: user } = await requireRole(req, 'teacher', 'admin');
+        const b = await readJsonBody(req);
+        const childId = String(b.childId || '').trim();
+        const periodId = String(b.periodId || '').trim();
+        const specialty = String(b.specialty || '').trim();
+        const resultsObj = b.results && typeof b.results === 'object' ? b.results : {};
+
+        if (!childId || !periodId || !VALID_SPECIALTIES.includes(specialty)) {
+          throw new HttpError(400, 'يرجى اختيار الطفل والفترة الدراسية والتخصص.');
+        }
+
+        const child = await db.get(
+            `SELECT ch.id, ch.class_id, c.level_id, l.code AS level_code
+             FROM children ch
+             JOIN classes c ON c.id = ch.class_id
+             JOIN levels l ON l.id = c.level_id
+             WHERE ch.id = ?`
+          , childId);
+
+        if (!child) {
+          throw new HttpError(404, 'الطفل المحدد غير مسجل في قاعدة البيانات.');
+        }
+
+        if (user.role === 'teacher') {
+          if (!isTeacherAuthorizedForSpecialty(user, specialty, child.level_code)) {
+            throw new HttpError(
+              403,
+              'غير مصرح لك بتقييم تخصص غير مسجل في حسابك.'
+            );
+          }
+          const allowed = await db.get(
+              'SELECT id FROM teacher_assignments WHERE teacher_id = ? AND class_id = ? AND specialty = ?'
+            , user.id, child.class_id, specialty);
+          if (!allowed) {
+            throw new HttpError(
+              403,
+              'غير مصرح لك بتسجيل تقويم خارج الأقسام أو التخصصات المسندة إليك.'
+            );
+          }
+        }
+
+        const activeYear = await getActiveSchoolYear();
+        const period = await db.get("SELECT id FROM periods WHERE id = ? AND school_year_id = ? AND is_active = TRUE AND code != 'P3'", periodId, activeYear.id);
+        if (!period) {
+          throw new HttpError(400, 'الفترة الدراسية غير مفعّلة أو غير مرتبطة بالسنة الدراسية النشطة.');
+        }
+
+        const { idToCode, allCodes } = await getLevelMaps(db);
+        const candidateSkills = await db.all(
+            `SELECT s.*, d.scale_type, d.title_ar AS domain_title_ar,
+                    COALESCE(sd.title_ar, '') AS subdomain_title_ar
+             FROM skills s
+             JOIN assessment_domains d ON d.id = s.domain_id
+             LEFT JOIN assessment_subdomains sd ON sd.id = s.subdomain_id
+             WHERE d.specialty = ? AND d.is_active = TRUE AND d.is_archived = FALSE
+               AND s.is_active = TRUE AND s.is_archived = FALSE
+               AND (s.subdomain_id IS NULL OR (sd.is_active = TRUE AND sd.is_archived = FALSE))`
+          , specialty);
+
+        const validSkillMap = new Map();
+        for (const sRow of candidateSkills) {
+          const targetLevels = parseSkillTargetLevels(sRow, idToCode, allCodes);
+          if (targetLevels.includes(child.level_code)) {
+            validSkillMap.set(sRow.id, sRow);
+          }
+        }
+
+        const entries = Object.entries(resultsObj);
+        for (const [skillId, status] of entries) {
+          const meta = validSkillMap.get(skillId);
+          if (!meta) {
+            throw new HttpError(
+              400,
+              'تتضمن الاستمارة مهارة غير مناسبة للمستوى الدراسي للطفل أو غير تابعة لهذا التخصص.'
+            );
+          }
+          if (!VALID_STATUSES.includes(status)) {
+            throw new HttpError(400, 'قيمة التقويم المختارة غير معتمدة.');
+          }
+          if (meta.scale_type === 'value_2' && status === 'in_progress') {
+            throw new HttpError(
+              400,
+              'هذا العنصر يقبل فقط (مكتسب) أو (غير مكتسب).'
+            );
+          }
+        }
+
+        const saved = await runInTransaction(db, async () => {
+          const now = new Date().toISOString();
+          const existing = await db.get(
+              `SELECT id FROM assessments
+               WHERE child_id = ? AND school_year_id = ? AND period_id = ? AND specialty = ?`
+            , childId, activeYear.id, periodId, specialty);
+
+          const generalNotes = String(b.generalNotes || '').trim();
+          const difficulties = String(b.difficulties || '').trim();
+          const supportNeeded = String(b.supportNeeded || '').trim();
+          const recommendations = String(b.recommendations || '').trim();
+          const shareWithParent = b.shareWithParent !== false;
+
+          let assessmentId;
+          if (existing) {
+            assessmentId = existing.id;
+            await db.run(
+              `UPDATE assessments
+               SET teacher_id = ?, class_id = ?, level_id = ?,
+                   general_notes = ?, difficulties = ?, support_needed = ?,
+                   recommendations = ?, share_with_parent = ?, updated_at = ?
+               WHERE id = ?`
+            , user.id,
+              child.class_id,
+              child.level_id,
+              generalNotes,
+              difficulties,
+              supportNeeded,
+              recommendations,
+              shareWithParent,
+              now,
+              assessmentId);
+          } else {
+            assessmentId = uid('asm');
+            await db.run(
+              `INSERT INTO assessments
+               (id, child_id, teacher_id, class_id, level_id, school_year_id, period_id, specialty,
+                general_notes, difficulties, support_needed, recommendations, share_with_parent, created_at, updated_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+            , assessmentId,
+              childId,
+              user.id,
+              child.class_id,
+              child.level_id,
+              activeYear.id,
+              periodId,
+              specialty,
+              generalNotes,
+              difficulties,
+              supportNeeded,
+              recommendations,
+              shareWithParent,
+              now,
+              now);
+          }
+
+          await db.run('DELETE FROM assessment_results WHERE assessment_id = ?', assessmentId);
+          const insResSql = `INSERT INTO assessment_results
+             (id, assessment_id, skill_id, status, skill_title_snapshot, skill_desc_snapshot, subdomain_title_snapshot, domain_title_snapshot)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?)`;
+          for (const [skillId, status] of entries) {
+            const meta = validSkillMap.get(skillId);
+            await db.run(
+              insResSql,
+              uid('res'),
+              assessmentId,
+              skillId,
+              status,
+              meta.title_ar,
+              meta.description_ar || '',
+              meta.subdomain_title_ar || '',
+              meta.domain_title_ar || ''
+            );
+          }
+
+          return {
+            id: assessmentId,
+            updatedAt: now,
+            evaluatedCount: entries.length,
+          };
+        });
+
+        if (user.role === 'teacher') {
+          await logActivity(db, {
+            userId: user.id,
+            role: 'teacher',
+            eventType: 'assessment_saved',
+            childId,
+            periodId,
+            specialty,
+            metadata: { evaluatedCount: saved.evaluatedCount },
+          });
+        }
+
+        sendJson(res, 200, { ok: true, assessment: saved });
+        return;
+      }
+
+      // =========================================================================
+      // 4. واجهة ولي الأمر (/api/parent/*) — تقرير تربوي مفصل وموحد لطفله فقط
+      // =========================================================================
+      if (pathname === '/api/parent/portal' && method === 'GET') {
+        const { row: user } = await requireRole(req, 'parent');
+
+        const schoolYears = (await db.all('SELECT * FROM school_years ORDER BY label DESC'))
+          .map((y) => ({ id: y.id, label: y.label, isActive: Boolean(y.is_active) }));
+
+        const requestedYearId = url.searchParams.get('schoolYearId');
+        const selectedYear =
+          schoolYears.find((y) => y.id === requestedYearId) ||
+          schoolYears.find((y) => y.isActive) ||
+          schoolYears[0];
+        if (!selectedYear) throw new HttpError(500, 'لم يتم تحديد سنة دراسية.');
+
+        const linkedChildren = await db.all(
+            `SELECT ch.id, ch.full_name, ch.photo_url, ch.class_id,
+                    c.code AS class_code, c.name AS class_name,
+                    l.id AS level_id, l.code AS level_code, l.name_fr AS level_name_fr, l.name_ar AS level_name_ar
+             FROM parent_child_relationships pcr
+             JOIN children ch ON ch.id = pcr.child_id
+             JOIN classes c ON c.id = ch.class_id
+             JOIN levels l ON l.id = c.level_id
+             WHERE pcr.parent_id = ?
+             ORDER BY ch.full_name ASC`
+          , user.id);
+
+        const requestedChildId = url.searchParams.get('childId');
+        if (
+          requestedChildId &&
+          !linkedChildren.some((c) => c.id === requestedChildId)
+        ) {
+          throw new HttpError(403, 'غير مصرح لك بالوصول إلى بيانات طفل آخر.');
+        }
+
+        const periods = (await db.all(
+            "SELECT * FROM periods WHERE school_year_id = ? AND is_active = TRUE AND code != 'P3' ORDER BY sort_order ASC"
+          , selectedYear.id))
+          .map((p) => ({
+            id: p.id,
+            schoolYearId: p.school_year_id,
+            code: p.code,
+            nameFr: p.name_fr,
+            nameAr: p.name_ar,
+          }));
+
+        if (linkedChildren.length === 0) {
+          sendJson(res, 200, {
+            institution: await getInstitutionSettings(db),
+            schoolYears,
+            selectedSchoolYearId: selectedYear.id,
+            children: [],
+            activeSchoolYear: { id: selectedYear.id, label: selectedYear.label },
+            periods,
+            selectedChild: null,
+            selectedPeriodId: periods[0]?.id || null,
+            generalSummary: null,
+            contributors: [],
+            sections: [],
+          });
+          return;
+        }
+
+        const selectedChild =
+          linkedChildren.find((c) => c.id === requestedChildId) || linkedChildren[0];
+        const requestedPeriodId = url.searchParams.get('periodId');
+        const selectedPeriod =
+          periods.find((p) => p.id === requestedPeriodId) || periods[0] || null;
+
+        const reportPayload = await buildChildReportData(db, selectedChild, selectedYear, selectedPeriod, {
+          includePrivateNotes: false,
+        });
+
+        // تسجيل صامت لاطلاع ولي الأمر على الاستمارة (داخلي وحصري للإدارة فقط)
+        await logActivity(db, {
+          userId: user.id,
+          role: 'parent',
+          eventType: 'report_view',
+          childId: selectedChild.id,
+          periodId: selectedPeriod?.id || null,
+        });
+
+        const existingFeedback = selectedPeriod
+          ? await db.get(
+                `SELECT reaction, comment, updated_at
+                 FROM parent_feedback
+                 WHERE parent_id = ? AND child_id = ? AND school_year_id = ? AND period_id = ?`
+              , user.id, selectedChild.id, selectedYear.id, selectedPeriod.id)
+          : null;
+
+        const periodComparison = await buildChildPeriodComparison(
+          db,
+          selectedChild.id,
+          selectedYear.id
+        );
+
+        sendJson(res, 200, {
+          ...reportPayload,
+          periodComparison,
+          feedback: existingFeedback
+            ? {
+                reaction: existingFeedback.reaction,
+                comment: existingFeedback.comment,
+                updatedAt: existingFeedback.updated_at,
+              }
+            : null,
+          schoolYears,
+          selectedSchoolYearId: selectedYear.id,
+          children: linkedChildren.map((c) => ({
+            id: c.id,
+            fullName: c.full_name,
+            photoUrl: c.photo_url,
+            classCode: c.class_code,
+            className: c.class_name,
+            levelCode: c.level_code,
+            levelNameFr: c.level_name_fr,
+            levelNameAr: c.level_name_ar,
+          })),
+          activeSchoolYear: { id: selectedYear.id, label: selectedYear.label },
+          periods,
+          selectedChild: {
+            id: selectedChild.id,
+            fullName: selectedChild.full_name,
+            photoUrl: selectedChild.photo_url,
+            classCode: selectedChild.class_code,
+            className: selectedChild.class_name,
+            levelCode: selectedChild.level_code,
+            levelNameFr: selectedChild.level_name_fr,
+            levelNameAr: selectedChild.level_name_ar,
+          },
+          selectedPeriodId: selectedPeriod?.id || null,
+        });
+        return;
+      }
+
+      // تفاعل ولي الأمر الاختياري مع استمارة طفله (لا يكشف أي بيانات تتبع)
+      if (pathname === '/api/parent/feedback' && method === 'POST') {
+        const { row: user } = await requireRole(req, 'parent');
+        const b = await readJsonBody(req);
+        const childId = String(b.childId || '').trim();
+        const schoolYearId = String(b.schoolYearId || '').trim() || (await getActiveSchoolYear()).id;
+        const periodId = String(b.periodId || '').trim();
+        const reaction = String(b.reaction || '').trim();
+        const comment = String(b.comment || '').trim().slice(0, 1000);
+
+        if (!['happy', 'neutral', 'concerned', 'grateful'].includes(reaction)) {
+          throw new HttpError(400, 'يرجى اختيار انطباع صالح.');
+        }
+        if (!childId || !periodId) {
+          throw new HttpError(400, 'يرجى تحديد الطفل والفترة الدراسية.');
+        }
+
+        const linked = await db.get(
+            'SELECT child_id FROM parent_child_relationships WHERE parent_id = ? AND child_id = ?'
+          , user.id, childId);
+        if (!linked) {
+          throw new HttpError(403, 'غير مصرح لك بإرسال تفاعل لطفل غير مرتبط بحسابك.');
+        }
+
+        await db.run(
+          `INSERT INTO parent_feedback (id, parent_id, child_id, school_year_id, period_id, reaction, comment, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+           ON CONFLICT(parent_id, child_id, school_year_id, period_id) DO UPDATE SET
+             reaction = excluded.reaction,
+             comment = excluded.comment,
+             updated_at = CURRENT_TIMESTAMP`
+        , uid('fb'), user.id, childId, schoolYearId, periodId, reaction, comment);
+
+        sendJson(res, 200, { ok: true, reaction, comment });
+        return;
+      }
+
+      sendJson(res, 404, { error: 'نقطة النهاية غير موجودة.' });
+      };
+
+      if (preAuth) {
+        await db.withUserContext(
+          { userId: preAuth.row.id, role: preAuth.row.role },
+          handleAuthenticatedOrAuthRoute
+        );
+      } else {
+        await handleAuthenticatedOrAuthRoute();
+      }
+    } catch (err) {
+      if (err instanceof HttpError) {
+        sendJson(res, err.status, { error: err.message });
+        return;
+      }
+      console.error('[SANABEL API ERROR]', sanitizeErrorForLog(err));
+      sendJson(res, 500, {
+        error: 'حدث خطأ غير متوقع في الخادم. يرجى المحاولة مرة أخرى.',
+      });
+    }
+  });
+
+  return server;
+}

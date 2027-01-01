@@ -1,0 +1,108 @@
+@import "tailwindcss";
+
+@theme {
+  /* اللون الأساسي: عنابي (Burgundy / Bordeaux) */
+  --color-emerald-deep: #5C1224;
+  --color-emerald-brand: #7A1C32;
+  --color-emerald-mid: #93243E;
+  --color-emerald-soft: #FDF2F4;
+  --color-emerald-muted: #F8DCE2;
+
+  /* اللون الثانوي: أزرق سماوي خفيف (Light Sky Blue) */
+  --color-sage-50: #F0F9FF;
+  --color-sage-100: #E0F2FE;
+  --color-sage-200: #BAE6FD;
+  --color-sage-300: #7DD3FC;
+  --color-sage-600: #0369A1;
+  --color-sage-700: #075985;
+
+  /* لمسات مساعدة متناسقة مع الأزرق السماوي والعنابي */
+  --color-gold-brand: #0284C7;
+  --color-gold-dark: #0369A1;
+  --color-gold-light: #7DD3FC;
+  --color-gold-soft: #E0F2FE;
+
+  /* خلفيات بيضاء وفاتحة مريحة للقراءة */
+  --color-ivory: #F8FAFC;
+  --color-ivory-dark: #EFF6FF;
+  --color-surface: #FFFFFF;
+
+  /* ألوان نتائج التقويم المعتمدة (محفوظة بوضوح تام دون تأثر بالهوية) */
+  --color-lvl-acquired: #15803d;
+  --color-lvl-acquired-bg: #dcfce7;
+  --color-lvl-acquired-border: #86efac;
+
+  --color-lvl-progress: #ea580c;
+  --color-lvl-progress-bg: #ffedd5;
+  --color-lvl-progress-border: #fdba74;
+
+  --color-lvl-not-acquired: #dc2626;
+  --color-lvl-not-acquired-bg: #fee2e2;
+  --color-lvl-not-acquired-border: #fca5a5;
+
+  --color-lvl-pending: #64748b;
+  --color-lvl-pending-bg: #f1f5f9;
+  --color-lvl-pending-border: #cbd5e1;
+
+  --font-sans: "Noto Sans Arabic", "Segoe UI", Tahoma, Arial, sans-serif;
+}
+
+:root {
+  --app-menu-bg: #7A1C32;
+  --app-text: #1E293B;
+  --app-icon: #0369A1;
+  --app-button: #7A1C32;
+  --app-card-radius: 16px;
+  --app-btn-radius: 12px;
+  --app-card-pad: 1.25rem;
+  --font-latin: "Inter", system-ui, sans-serif;
+}
+
+@layer base {
+  html {
+    direction: rtl;
+    font-family: var(--font-sans);
+    background-color: var(--color-ivory);
+    color: var(--app-text);
+    -webkit-font-smoothing: antialiased;
+  }
+
+  body {
+    margin: 0;
+    min-height: 100vh;
+    background-color: var(--color-ivory);
+    color: var(--app-text);
+  }
+
+  [dir="ltr"] {
+    font-family: var(--font-latin), var(--font-sans);
+  }
+
+  button,
+  a,
+  select,
+  input,
+  textarea {
+    font-family: inherit;
+  }
+}
+
+.sanabel-card {
+  background-color: var(--color-surface);
+  border-radius: var(--app-card-radius);
+}
+
+.sanabel-btn {
+  border-radius: var(--app-btn-radius);
+}
+
+.sanabel-btn-primary {
+  background-color: var(--app-button);
+  color: #ffffff;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+@import "./print.css";

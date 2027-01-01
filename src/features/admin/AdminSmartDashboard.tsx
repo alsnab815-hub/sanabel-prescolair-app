@@ -1,0 +1,758 @@
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  AlertTriangle,
+  BarChart3,
+  Download,
+  Printer,
+  Search,
+  SlidersHorizontal,
+  TrendingUp,
+  Users,
+} from 'lucide-react';
+import {
+  Bar,
+  BarChart,
+  CartesianGrid,
+  Cell,
+  Legend,
+  Pie,
+  PieChart,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis,
+} from 'recharts';
+import { apiRequest } from '../../data/apiClient';
+import { useAuth } from '../../application/AuthContext';
+import {
+  SPECIALTIES,
+  type AdminAnalyticsResponse,
+  type AdminBootstrapResponse,
+  type AlertSettingsDto,
+  type ChildPeriodComparisonDto,
+} from '../../domain/officialTypes';
+import { printFollowUpListPdf } from '../reports/officialPdfBuilder';
+import { Button, Card, CardHeader } from '../../components/ui/Primitives';
+
+const PRIORITY_BADGE = {
+  urgent: 'border-[#fca5a5] bg-[#fee2e2] text-[#b91c1c]',
+  intensive: 'border-[#fdba74] bg-[#ffedd5] text-[#c2410c]',
+  support: 'border-amber-300 bg-amber-50 text-amber-800',
+  normal: 'border-sage-200 bg-sage-50 text-sage-700',
+} as const;
+
+export function AdminSmartDashboard({
+  data,
+}: {
+  data: AdminBootstrapResponse;
+}) {
+  const { notify } = useAuth();
+  const [periodId, setPeriodId] = useState('all');
+  const [levelId, setLevelId] = useState('all');
+  const [classId, setClassId] = useState('all');
+  const [specialty, setSpecialty] = useState('all');
+  const [domainId, setDomainId] = useState('all');
+  const [followSearch, setFollowSearch] = useState('');
+
+  const [analytics, setAnalytics] = useState<AdminAnalyticsResponse | null>(null);
+  const [loading, setLoading] = useState(true);
+
+  const [showThresholds, setShowThresholds] = useState(false);
+  const [cfg, setCfg] = useState<AlertSettingsDto | null>(null);
+  const [savingCfg, setSavingCfg] = useState(false);
+
+  // مقارنة تطور طفل محدد عبر الفترات P1 / P2 / P3
+  const [compareChildId, setCompareChildId] = useState(data.children[0]?.id || '');
+  const [comparison, setComparison] = useState<ChildPeriodComparisonDto | null>(null);
+
+  const activeYear = useMemo(
+    () => data.schoolYears.find((y) => y.isActive) ?? data.schoolYears[0],
+    [data.schoolYears]
+  );
+
+  const loadAnalytics = useCallback(async () => {
+    try {
+      setLoading(true);
+      const params = new URLSearchParams();
+      if (activeYear) params.set('schoolYearId', activeYear.id);
+      if (periodId !== 'all') params.set('periodId', periodId);
+      if (levelId !== 'all') params.set('levelId', levelId);
+      if (classId !== 'all') params.set('classId', classId);
+      if (specialty !== 'all') params.set('specialty', specialty);
+      if (domainId !== 'all') params.set('domainId', domainId);
+
+      const res = await apiRequest<AdminAnalyticsResponse>(
+        `/api/admin/analytics?${params.toString()}`
+      );
+      setAnalytics(res);
+      setCfg(res.alertSettings);
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'تعذّر تحميل الإحصائيات.', 'error');
+    } finally {
+      setLoading(false);
+    }
+  }, [activeYear, periodId, levelId, classId, specialty, domainId, notify]);
+
+  useEffect(() => {
+    void loadAnalytics();
+  }, [loadAnalytics]);
+
+  useEffect(() => {
+    if (!compareChildId) {
+      setComparison(null);
+      return;
+    }
+    let active = true;
+    (async () => {
+      try {
+        const res = await apiRequest<ChildPeriodComparisonDto>(
+          `/api/admin/progress/child?childId=${encodeURIComponent(compareChildId)}`
+        );
+        if (active) setComparison(res);
+      } catch {
+        if (active) setComparison(null);
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, [compareChildId]);
+
+  const filteredFollowUp = useMemo(() => {
+    if (!analytics) return [];
+    const q = followSearch.trim().toLowerCase();
+    return analytics.followUpList.filter(
+      (r) => !q || r.childName.toLowerCase().includes(q)
+    );
+  }, [analytics, followSearch]);
+
+  const handleSaveThresholds = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!cfg) return;
+    try {
+      setSavingCfg(true);
+      await apiRequest('/api/admin/alert-settings', {
+        method: 'PUT',
+        body: JSON.stringify(cfg),
+      });
+      notify('تم تحديث معايير التنبيه التربوي وإعادة تحليل النتائج.');
+      setShowThresholds(false);
+      await loadAnalytics();
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'تعذّر حفظ المعايير.', 'error');
+    } finally {
+      setSavingCfg(false);
+    }
+  };
+
+  const handleExportFollowUpCsv = () => {
+    if (filteredFollowUp.length === 0) {
+      notify('لا توجد حالات للتصدير حالياً.', 'warning');
+      return;
+    }
+    const headers = [
+      'اسم الطفل',
+      'المستوى',
+      'القسم',
+      'التخصص',
+      'المجال',
+      'عدد المهارات غير المكتسبة',
+      'المهارات غير المكتسبة',
+      'مقارنة الفترة السابقة',
+      'الأستاذ(ة)',
+      'تاريخ آخر تقييم',
+      'درجة الأولوية',
+    ];
+    const escCsv = (v: string | number | null | undefined) =>
+      `"${String(v ?? '').replace(/"/g, '""')}"`;
+    const lines = [
+      headers.map(escCsv).join(','),
+      ...filteredFollowUp.map((r) =>
+        [
+          r.childName,
+          r.levelNameFr,
+          r.classCode,
+          r.specialty,
+          r.domainTitle,
+          `${r.unacquiredCount}/${r.evaluatedCount}`,
+          r.unacquiredSkills.join(' | '),
+          r.previousPeriodSummary || '—',
+          r.teacherName,
+          r.lastAssessmentDate.slice(0, 10),
+          r.priorityLabelAr,
+        ]
+          .map(escCsv)
+          .join(',')
+      ),
+    ];
+    const blob = new Blob(['\uFEFF' + lines.join('\n')], {
+      type: 'text/csv;charset=utf-8;',
+    });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `Liste_Suivi_Pedagogique_${new Date().toISOString().slice(0, 10)}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const handlePrintFollowUp = () => {
+    if (filteredFollowUp.length === 0) {
+      notify('لا توجد حالات للطباعة حالياً.', 'warning');
+      return;
+    }
+    const subtitle = `السنة: ${activeYear?.label || ''} • عدد الحالات: ${filteredFollowUp.length}`;
+    const ok = printFollowUpListPdf(data.institution, subtitle, filteredFollowUp);
+    if (!ok) notify('يرجى السماح بالنوافذ المنبثقة للطباعة PDF.', 'warning');
+  };
+
+  const ov = analytics?.overview;
+  const pieData = ov
+    ? [
+        { name: 'مكتسب / Acquired', value: ov.acquiredCount, color: '#15803d' },
+        { name: 'في طور الاكتساب', value: ov.inProgressCount, color: '#ea580c' },
+        { name: 'غير مكتسب', value: ov.notAcquiredCount, color: '#dc2626' },
+      ].filter((d) => d.value > 0)
+    : [];
+
+  return (
+    <div className="space-y-5">
+      {/* شريط الفلاتر الذكية */}
+      <Card className="p-4">
+        <div className="flex flex-wrap items-center gap-2">
+          <select
+            value={periodId}
+            onChange={(e) => setPeriodId(e.target.value)}
+            className="h-9 rounded-xl border border-sage-200 bg-white px-3 text-xs font-semibold text-emerald-deep"
+          >
+            <option value="all">جميع الفترات</option>
+            {data.periods
+              .filter((p) => p.schoolYearId === activeYear?.id)
+              .map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.nameFr}
+                </option>
+              ))}
+          </select>
+
+          <select
+            value={levelId}
+            onChange={(e) => {
+              setLevelId(e.target.value);
+              setClassId('all');
+            }}
+            className="h-9 rounded-xl border border-sage-200 bg-white px-3 text-xs font-semibold text-emerald-deep"
+          >
+            <option value="all">جميع المستويات</option>
+            {data.levels.map((l) => (
+              <option key={l.id} value={l.id}>
+                {l.nameFr}
+              </option>
+            ))}
+          </select>
+
+          <select
+            value={classId}
+            onChange={(e) => setClassId(e.target.value)}
+            className="h-9 rounded-xl border border-sage-200 bg-white px-3 text-xs font-semibold text-emerald-deep"
+          >
+            <option value="all">جميع الأقسام</option>
+            {data.classes
+              .filter((c) => levelId === 'all' || c.levelId === levelId)
+              .map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.code}
+                </option>
+              ))}
+          </select>
+
+          <select
+            value={specialty}
+            onChange={(e) => {
+              setSpecialty(e.target.value);
+              setDomainId('all');
+            }}
+            className="h-9 rounded-xl border border-sage-200 bg-white px-3 text-xs font-semibold text-emerald-deep"
+          >
+            <option value="all">جميع التخصصات</option>
+            {SPECIALTIES.map((s) => (
+              <option key={s.code} value={s.code}>
+                {s.labelAr}
+              </option>
+            ))}
+          </select>
+
+          <select
+            value={domainId}
+            onChange={(e) => setDomainId(e.target.value)}
+            className="h-9 max-w-[240px] rounded-xl border border-sage-200 bg-white px-3 text-xs font-semibold text-emerald-deep"
+          >
+            <option value="all">جميع المجالات</option>
+            {data.domains
+              .filter((d) => specialty === 'all' || d.specialty === specialty)
+              .map((d) => (
+                <option key={d.id} value={d.id}>
+                  {d.titleAr}
+                </option>
+              ))}
+          </select>
+
+          <Button
+            size="sm"
+            variant="outline"
+            className="mr-auto"
+            onClick={() => setShowThresholds((v) => !v)}
+          >
+            <SlidersHorizontal className="h-3.5 w-3.5" />
+            معايير التنبيه التربوي
+          </Button>
+        </div>
+
+        {/* إعدادات معايير التنبيه القابلة للتعديل */}
+        {showThresholds && cfg && (
+          <form
+            onSubmit={handleSaveThresholds}
+            className="mt-4 grid grid-cols-1 gap-3 rounded-xl border border-sage-200 bg-sage-50/70 p-4 text-xs sm:grid-cols-3"
+          >
+            <div>
+              <label className="mb-1 block font-bold text-emerald-deep">
+                أدنى عدد مهارات مقوّمة قبل التنبيه المكثف/العاجل
+              </label>
+              <input
+                type="number"
+                min={1}
+                max={20}
+                value={cfg.minEvaluatedForAlert}
+                onChange={(e) =>
+                  setCfg({ ...cfg, minEvaluatedForAlert: Number(e.target.value) })
+                }
+                className="h-9 w-full rounded-lg border border-sage-200 bg-white px-3"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block font-bold text-emerald-deep">
+                عتبة «يحتاج إلى دعم» (عدد غير المكتسبة)
+              </label>
+              <input
+                type="number"
+                min={1}
+                max={20}
+                value={cfg.supportNotAcquiredMin}
+                onChange={(e) =>
+                  setCfg({ ...cfg, supportNotAcquiredMin: Number(e.target.value) })
+                }
+                className="h-9 w-full rounded-lg border border-sage-200 bg-white px-3"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block font-bold text-emerald-deep">
+                عتبة «متابعة مكثفة» (عدد غير المكتسبة)
+              </label>
+              <input
+                type="number"
+                min={2}
+                max={30}
+                value={cfg.intensiveNotAcquiredMin}
+                onChange={(e) =>
+                  setCfg({ ...cfg, intensiveNotAcquiredMin: Number(e.target.value) })
+                }
+                className="h-9 w-full rounded-lg border border-sage-200 bg-white px-3"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block font-bold text-emerald-deep">
+                عتبة «تدخل تربوي عاجل» (عدد غير المكتسبة)
+              </label>
+              <input
+                type="number"
+                min={2}
+                max={40}
+                value={cfg.urgentNotAcquiredMin}
+                onChange={(e) =>
+                  setCfg({ ...cfg, urgentNotAcquiredMin: Number(e.target.value) })
+                }
+                className="h-9 w-full rounded-lg border border-sage-200 bg-white px-3"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block font-bold text-emerald-deep">
+                نسبة التعثر للتنبيه العاجل (0.2 إلى 1.0)
+              </label>
+              <input
+                type="number"
+                step="0.05"
+                min={0.2}
+                max={1}
+                value={cfg.urgentNotAcquiredRatio}
+                onChange={(e) =>
+                  setCfg({ ...cfg, urgentNotAcquiredRatio: Number(e.target.value) })
+                }
+                className="h-9 w-full rounded-lg border border-sage-200 bg-white px-3"
+              />
+            </div>
+            <div className="flex items-end justify-end gap-2">
+              <Button size="sm" type="submit" disabled={savingCfg}>
+                حفظ المعايير
+              </Button>
+            </div>
+          </form>
+        )}
+      </Card>
+
+      {loading && !analytics ? (
+        <div className="py-10 text-center text-xs text-slate-500">
+          جاري تحليل البيانات التربوية...
+        </div>
+      ) : ov ? (
+        <>
+          {/* بطاقات المؤشرات الرئيسية */}
+          <div className="grid grid-cols-2 gap-3 lg:grid-cols-5">
+            <Card className="p-4">
+              <div className="text-[11px] font-semibold text-sage-600">
+                العدد الإجمالي للأطفال
+              </div>
+              <div className="mt-1 text-2xl font-extrabold text-emerald-deep tabular-nums">
+                {ov.totalChildren}
+              </div>
+              <div className="mt-0.5 text-[11px] text-slate-500">
+                تم تقييم {ov.evaluatedChildrenCount} طفل
+              </div>
+            </Card>
+
+            <Card className="p-4">
+              <div className="text-[11px] font-semibold text-sage-600">
+                الاستمارات المكتملة
+              </div>
+              <div className="mt-1 text-2xl font-extrabold text-[#15803d] tabular-nums">
+                {ov.completedFormsCount}
+              </div>
+              <div className="mt-0.5 text-[11px] text-slate-500">
+                غير مكتملة: {ov.incompleteFormsCount}
+              </div>
+            </Card>
+
+            <Card className="p-4">
+              <div className="text-[11px] font-semibold text-[#15803d]">
+                مكتسب / Acquired
+              </div>
+              <div className="mt-1 text-2xl font-extrabold text-[#15803d] tabular-nums">
+                {ov.acquiredPercent}%
+              </div>
+              <div className="mt-0.5 text-[11px] text-slate-500">
+                {ov.acquiredCount} من {ov.totalEvaluatedSkills} مهارة مقوَّمة
+              </div>
+            </Card>
+
+            <Card className="p-4">
+              <div className="text-[11px] font-semibold text-[#c2410c]">
+                في طور الاكتساب
+              </div>
+              <div className="mt-1 text-2xl font-extrabold text-[#c2410c] tabular-nums">
+                {ov.inProgressPercent}%
+              </div>
+              <div className="mt-0.5 text-[11px] text-slate-500">
+                {ov.inProgressCount} مهارة
+              </div>
+            </Card>
+
+            <Card className="p-4">
+              <div className="text-[11px] font-semibold text-[#b91c1c]">
+                غير مكتسب
+              </div>
+              <div className="mt-1 text-2xl font-extrabold text-[#b91c1c] tabular-nums">
+                {ov.notAcquiredPercent}%
+              </div>
+              <div className="mt-0.5 text-[11px] text-slate-500">
+                {ov.notAcquiredCount} مهارة
+              </div>
+            </Card>
+          </div>
+
+          {/* الرسوم البيانية */}
+          <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+            <Card className="p-4">
+              <div className="mb-3 flex items-center gap-2 text-xs font-bold text-emerald-deep">
+                <BarChart3 className="h-4 w-4 text-emerald-brand" />
+                <span>توزيع المكتسبات حسب التخصص (من المهارات المقوّمة فقط)</span>
+              </div>
+              {analytics.bySpecialty.length === 0 ? (
+                <p className="py-10 text-center text-xs text-slate-400">
+                  لا توجد تقييمات مسجلة بعد.
+                </p>
+              ) : (
+                <div className="h-56 w-full" dir="ltr">
+                  <ResponsiveContainer width="100%" height="100%">
+                    <BarChart data={analytics.bySpecialty}>
+                      <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
+                      <XAxis dataKey="specialty" fontSize={11} />
+                      <YAxis fontSize={11} unit="%" />
+                      <Tooltip />
+                      <Legend wrapperStyle={{ fontSize: 11 }} />
+                      <Bar dataKey="acquiredPercent" name="مكتسب %" fill="#15803d" radius={[4, 4, 0, 0]} />
+                      <Bar dataKey="inProgressPercent" name="في طور %" fill="#ea580c" radius={[4, 4, 0, 0]} />
+                      <Bar dataKey="notAcquiredPercent" name="غير مكتسب %" fill="#dc2626" radius={[4, 4, 0, 0]} />
+                    </BarChart>
+                  </ResponsiveContainer>
+                </div>
+              )}
+            </Card>
+
+            <Card className="p-4">
+              <div className="mb-3 flex items-center gap-2 text-xs font-bold text-emerald-deep">
+                <Users className="h-4 w-4 text-emerald-brand" />
+                <span>توزيع النتائج الإجمالي في المؤسسة</span>
+              </div>
+              {pieData.length === 0 ? (
+                <p className="py-10 text-center text-xs text-slate-400">
+                  لا توجد تقييمات مسجلة بعد.
+                </p>
+              ) : (
+                <div className="h-56 w-full" dir="ltr">
+                  <ResponsiveContainer width="100%" height="100%">
+                    <PieChart>
+                      <Pie
+                        data={pieData}
+                        dataKey="value"
+                        nameKey="name"
+                        cx="50%"
+                        cy="50%"
+                        innerRadius={48}
+                        outerRadius={80}
+                        paddingAngle={3}
+                      >
+                        {pieData.map((entry) => (
+                          <Cell key={entry.name} fill={entry.color} />
+                        ))}
+                      </Pie>
+                      <Tooltip />
+                      <Legend wrapperStyle={{ fontSize: 11 }} />
+                    </PieChart>
+                  </ResponsiveContainer>
+                </div>
+              )}
+            </Card>
+          </div>
+
+          {/* تنبيهات التعثر الجماعي داخل الأقسام */}
+          {analytics.collectiveWeaknesses.length > 0 && (
+            <Card>
+              <CardHeader
+                title="تنبيهات التعثر الجماعي داخل الأقسام"
+                subtitle="مجالات عرفت صعوبات مشتركة لدى نسبة مهمة من أطفال القسم وتقترح دعماً جماعياً"
+              />
+              <div className="grid grid-cols-1 gap-3 p-4 md:grid-cols-2">
+                {analytics.collectiveWeaknesses.map((cw) => (
+                  <div
+                    key={`${cw.classId}_${cw.domainId}`}
+                    className="rounded-xl border border-[#fdba74] bg-[#ffedd5]/40 p-3.5 text-xs"
+                  >
+                    <div className="flex items-center justify-between">
+                      <span className="inline-flex items-center gap-1.5 font-bold text-[#c2410c]">
+                        <AlertTriangle className="h-4 w-4" />
+                        القسم {cw.classCode} — {cw.domainTitle}
+                      </span>
+                      <span className="rounded-full bg-white px-2.5 py-0.5 font-bold text-[#b91c1c]">
+                        {cw.affectedCount}/{cw.totalEvaluatedChildren} ({cw.affectedPercent}%)
+                      </span>
+                    </div>
+                    <div className="mt-2 text-[11px] text-slate-700">
+                      <strong>أبرز المهارات غير المكتسبة:</strong>{' '}
+                      {cw.topUnacquiredSkills.map((s) => `${s.title} (${s.count})`).join(' • ')}
+                    </div>
+                    <div className="mt-1.5 text-[11px] text-slate-600">
+                      <strong>الأطفال المعنيون:</strong>{' '}
+                      {cw.affectedChildren.map((c) => c.childName).join('، ')}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </Card>
+          )}
+
+          {/* قسم: الأطفال الذين يحتاجون إلى متابعة تربوية */}
+          <Card>
+            <CardHeader
+              title="الأطفال الذين يحتاجون إلى متابعة تربوية"
+              subtitle="استخراج تلقائي للأطفال وفق معايير التنبيه التربوي مع إمكانية التصفية والطباعة PDF والتصدير Excel"
+              action={
+                <div className="flex flex-wrap gap-2">
+                  <Button size="sm" variant="outline" onClick={handleExportFollowUpCsv}>
+                    <Download className="h-3.5 w-3.5" />
+                    تصدير Excel (CSV)
+                  </Button>
+                  <Button size="sm" variant="primary" onClick={handlePrintFollowUp}>
+                    <Printer className="h-3.5 w-3.5" />
+                    طباعة القائمة PDF
+                  </Button>
+                </div>
+              }
+            />
+            <div className="border-b border-sage-100 bg-ivory/50 px-5 py-2.5">
+              <div className="relative max-w-sm">
+                <Search className="pointer-events-none absolute top-1/2 right-3 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+                <input
+                  type="text"
+                  value={followSearch}
+                  onChange={(e) => setFollowSearch(e.target.value)}
+                  placeholder="بحث عن طفل في قائمة المتابعة..."
+                  className="h-9 w-full rounded-xl border border-sage-200 bg-white pr-8 pl-3 text-xs"
+                />
+              </div>
+            </div>
+
+            {filteredFollowUp.length === 0 ? (
+              <div className="p-8 text-center text-xs text-slate-500">
+                لا توجد حالات تستدعي تدخلاً أو دعماً ضمن الفلاتر والمعايير المحددة حالياً.
+              </div>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full min-w-[840px] text-right text-xs">
+                  <thead className="border-b border-sage-200 bg-sage-50 text-emerald-deep">
+                    <tr>
+                      <th className="px-4 py-3 font-semibold">الطفل والقسم</th>
+                      <th className="px-4 py-3 font-semibold">المجال</th>
+                      <th className="px-4 py-3 font-semibold">المهارات غير المكتسبة</th>
+                      <th className="px-4 py-3 font-semibold">العدد / المقارنة</th>
+                      <th className="px-4 py-3 font-semibold">الأستاذ(ة)</th>
+                      <th className="px-4 py-3 font-semibold">الأولوية</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-sage-100">
+                    {filteredFollowUp.map((r) => (
+                      <tr key={`${r.childId}_${r.domainId}`} className="hover:bg-ivory/50">
+                        <td className="px-4 py-2.5">
+                          <div className="font-bold text-emerald-deep">{r.childName}</div>
+                          <div className="text-[11px] text-slate-500" dir="ltr">
+                            {r.classCode} • {r.levelCode}
+                          </div>
+                        </td>
+                        <td className="px-4 py-2.5 font-semibold text-slate-800">
+                          {r.domainTitle}
+                          <div className="text-[10px] text-sage-600">{r.specialty}</div>
+                        </td>
+                        <td className="max-w-xs px-4 py-2.5 text-[11px] text-slate-700">
+                          {r.unacquiredSkills.join(' • ')}
+                        </td>
+                        <td className="px-4 py-2.5">
+                          <span className="font-bold text-[#b91c1c]">
+                            {r.unacquiredCount}
+                          </span>{' '}
+                          / {r.evaluatedCount}
+                          {r.previousPeriodSummary && (
+                            <div className="text-[10px] text-slate-500">
+                              {r.previousPeriodSummary}
+                            </div>
+                          )}
+                        </td>
+                        <td className="px-4 py-2.5 text-slate-600">
+                          <div>{r.teacherName}</div>
+                          <div className="text-[10px] text-slate-400">
+                            {r.lastAssessmentDate.slice(0, 10)}
+                          </div>
+                        </td>
+                        <td className="px-4 py-2.5">
+                          <span
+                            className={`inline-block rounded-full border px-2.5 py-0.5 text-[11px] font-bold ${PRIORITY_BADGE[r.priority]}`}
+                          >
+                            {r.priorityLabelAr}
+                          </span>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </Card>
+
+          {/* مقارنة تطور طفل عبر الفترات الثلاث */}
+          {data.children.length > 0 && (
+            <Card>
+              <CardHeader
+                title="مقارنة تطور الطفل بين الفترتين الدراسيتين (Première • Deuxième période)"
+                subtitle="تحليل فعلي للمهارات التي تطورت أو أصبحت مكتسبة والمجالات التي لا تزال تحتاج متابعة"
+                action={
+                  <select
+                    value={compareChildId}
+                    onChange={(e) => setCompareChildId(e.target.value)}
+                    className="h-9 rounded-xl border border-sage-200 bg-white px-3 text-xs font-bold text-emerald-deep"
+                  >
+                    {data.children.map((ch) => (
+                      <option key={ch.id} value={ch.id}>
+                        {ch.fullName} ({ch.classCode})
+                      </option>
+                    ))}
+                  </select>
+                }
+              />
+              {comparison && (
+                <div className="space-y-4 p-5 text-xs">
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                    {comparison.periodSnapshots.map((ps) => (
+                      <div
+                        key={ps.periodId}
+                        className="rounded-xl border border-sage-200 bg-sage-50/50 p-3"
+                      >
+                        <div className="font-bold text-emerald-deep" dir="ltr">
+                          {ps.nameFr}
+                        </div>
+                        <div className="mt-1 text-lg font-extrabold text-sage-700">
+                          {ps.evaluatedCount > 0 ? `${ps.progressPercent}%` : '—'}
+                        </div>
+                        <div className="text-[11px] text-slate-500">
+                          مكتسب: {ps.acquiredCount} • في طور: {ps.inProgressCount} • غير مكتسب: {ps.notAcquiredCount}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+
+                  <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
+                    <div className="rounded-xl border border-[#86efac] bg-[#dcfce7]/40 p-3">
+                      <div className="flex items-center gap-1 font-bold text-[#15803d]">
+                        <TrendingUp className="h-3.5 w-3.5" />
+                        أصبحت مكتسبة ({comparison.newlyAcquired.length})
+                      </div>
+                      <ul className="mt-1.5 list-disc pr-4 text-[11px]">
+                        {comparison.newlyAcquired.length === 0 ? (
+                          <li className="list-none text-slate-400">لا توجد بيانات مقارنة بعد</li>
+                        ) : (
+                          comparison.newlyAcquired.map((s) => <li key={s.skillId}>{s.title}</li>)
+                        )}
+                      </ul>
+                    </div>
+
+                    <div className="rounded-xl border border-[#fdba74] bg-[#ffedd5]/40 p-3">
+                      <div className="font-bold text-[#c2410c]">
+                        انتقلت إلى طور الاكتساب ({comparison.improvedToInProgress.length})
+                      </div>
+                      <ul className="mt-1.5 list-disc pr-4 text-[11px]">
+                        {comparison.improvedToInProgress.length === 0 ? (
+                          <li className="list-none text-slate-400">لا توجد بيانات مقارنة بعد</li>
+                        ) : (
+                          comparison.improvedToInProgress.map((s) => <li key={s.skillId}>{s.title}</li>)
+                        )}
+                      </ul>
+                    </div>
+
+                    <div className="rounded-xl border border-[#fca5a5] bg-[#fee2e2]/40 p-3">
+                      <div className="font-bold text-[#b91c1c]">
+                        تحتاج مواصلة المتابعة ({comparison.noProgressYet.length})
+                      </div>
+                      <ul className="mt-1.5 list-disc pr-4 text-[11px]">
+                        {comparison.noProgressYet.length === 0 ? (
+                          <li className="list-none text-slate-400">لا توجد مهارات متعثرة مستمرة</li>
+                        ) : (
+                          comparison.noProgressYet.map((s) => <li key={s.skillId}>{s.title}</li>)
+                        )}
+                      </ul>
+                    </div>
+                  </div>
+                </div>
+              )}
+            </Card>
+          )}
+        </>
+      ) : null}
+    </div>
+  );
+}

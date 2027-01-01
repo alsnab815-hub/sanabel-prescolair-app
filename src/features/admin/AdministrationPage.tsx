@@ -1,0 +1,2045 @@
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  Activity,
+  ArrowRight,
+  BarChart3,
+  BookOpen,
+  Building2,
+  Calendar,
+  CheckCircle2,
+  ClipboardList,
+  Copy,
+  Download,
+  Edit3,
+  Eye,
+  GraduationCap,
+  KeyRound,
+  LayoutGrid,
+  Plus,
+  Printer,
+  School,
+  Trash2,
+  UserCheck,
+  Users,
+} from 'lucide-react';
+import { useAuth } from '../../application/AuthContext';
+import { apiRequest } from '../../data/apiClient';
+import {
+  getStatusMeta,
+  SPECIALTIES,
+  type AdminAnalyticsResponse,
+  type AdminBootstrapResponse,
+  type AssessmentSummaryDto,
+  type ChildDto,
+  type EvaluationStatus,
+  type GeneratedCredentialDto,
+  type ParentPortalResponse,
+  type ScaleType,
+  type Specialty,
+  type TeacherDto,
+  type TeacherGeneratedCredentialDto,
+} from '../../domain/officialTypes';
+import { AdminHubHome } from './AdminHubHome';
+import { AdminSmartDashboard } from './AdminSmartDashboard';
+import { AdminActivityPanel } from './AdminActivityPanel';
+import { CurriculumManager } from './CurriculumManager';
+import { CredentialsPrintPanel } from './CredentialsPrintPanel';
+import { InstitutionSettingsPanel } from './InstitutionSettingsPanel';
+import {
+  printCredentialsBatch,
+  printOfficialChildReport,
+  printTeacherCredentialsBatch,
+} from '../reports/officialPdfBuilder';
+import {
+  Button,
+  Card,
+  CardHeader,
+  EmptyState,
+  Modal,
+} from '../../components/ui/Primitives';
+
+type AdminTab =
+  | 'hub'
+  | 'dashboard'
+  | 'children'
+  | 'classes'
+  | 'teachers'
+  | 'parents'
+  | 'credentials'
+  | 'curriculum'
+  | 'results'
+  | 'activity'
+  | 'settings';
+
+export function AdministrationPage() {
+  const { notify } = useAuth();
+  const [data, setData] = useState<AdminBootstrapResponse | null>(null);
+  const [followUpCount, setFollowUpCount] = useState(0);
+  const [loading, setLoading] = useState(true);
+  const [tab, setTab] = useState<AdminTab>('hub');
+
+  // فلاتر الأطفال
+  const [filterLevelId, setFilterLevelId] = useState('all');
+  const [filterClassId, setFilterClassId] = useState('all');
+
+  // نموذج الطفل وحساب ولي الأمر المولّد تلقائياً
+  const [childModalOpen, setChildModalOpen] = useState(false);
+  const [editingChild, setEditingChild] = useState<ChildDto | null>(null);
+  const [chName, setChName] = useState('');
+  const [chLevelId, setChLevelId] = useState('');
+  const [chClassId, setChClassId] = useState('');
+  const [chParentName, setChParentName] = useState('');
+  const [chParentEmail, setChParentEmail] = useState('');
+  const [chParentPassword, setChParentPassword] = useState('');
+  const [sessionPasswords, setSessionPasswords] = useState<Record<string, string>>({});
+  const [createdCredModal, setCreatedCredModal] = useState<GeneratedCredentialDto | null>(null);
+  const [createdTeacherCredModal, setCreatedTeacherCredModal] =
+    useState<TeacherGeneratedCredentialDto | null>(null);
+
+  // نموذج المستوى والقسم
+  const [levelModalOpen, setLevelModalOpen] = useState(false);
+  const [lvlCode, setLvlCode] = useState('');
+  const [lvlNameFr, setLvlNameFr] = useState('');
+  const [lvlNameAr, setLvlNameAr] = useState('');
+
+  const [classModalOpen, setClassModalOpen] = useState(false);
+  const [clsCode, setClsCode] = useState('');
+  const [clsLevelId, setClsLevelId] = useState('');
+
+  // نموذج المربية / الأستاذ
+  const [teacherModalOpen, setTeacherModalOpen] = useState(false);
+  const [editingTeacher, setEditingTeacher] = useState<TeacherDto | null>(null);
+  const [tName, setTName] = useState('');
+  const [tEmail, setTEmail] = useState('');
+  const [tUsername, setTUsername] = useState('');
+  const [tPassword, setTPassword] = useState('');
+  const [tSpecialties, setTSpecialties] = useState<Specialty[]>(['Arabe']);
+  const [tLevels, setTLevels] = useState<string[]>([]);
+  const [tClassIds, setTClassIds] = useState<string[]>([]);
+
+  // نموذج حساب ولي الأمر
+  const [parentModalOpen, setParentModalOpen] = useState(false);
+  const [pName, setPName] = useState('');
+  const [pEmail, setPEmail] = useState('');
+  const [pPassword, setPPassword] = useState('');
+  const [pChildId, setPChildId] = useState('');
+
+  // السنة الدراسية وتفاصيل النتائج
+  const [newYearLabel, setNewYearLabel] = useState('');
+  const [resPeriodFilter, setResPeriodFilter] = useState('all');
+  const [resClassFilter, setResClassFilter] = useState('all');
+  const [resSpecialtyFilter, setResSpecialtyFilter] = useState('all');
+  const [detailModal, setDetailModal] = useState<{
+    summary: AssessmentSummaryDto;
+    results: Array<{
+      skill_id: string;
+      status: EvaluationStatus;
+      title_ar: string;
+      title_fr: string;
+      domain_ar: string;
+      domain_fr: string;
+      scale_type: ScaleType;
+    }>;
+  } | null>(null);
+
+  const reload = useCallback(async () => {
+    try {
+      setLoading(true);
+      const [res, anal] = await Promise.all([
+        apiRequest<AdminBootstrapResponse>('/api/admin/bootstrap'),
+        apiRequest<AdminAnalyticsResponse>('/api/admin/analytics').catch(
+          () => null
+        ),
+      ]);
+      setData(res);
+      if (anal) setFollowUpCount(anal.followUpList.length);
+    } catch (err) {
+      notify(
+        err instanceof Error ? err.message : 'تعذّر تحميل بيانات الإدارة.',
+        'error'
+      );
+    } finally {
+      setLoading(false);
+    }
+  }, [notify]);
+
+  useEffect(() => {
+    void reload();
+  }, [reload]);
+
+  const activeYear = useMemo(
+    () => data?.schoolYears.find((y) => y.isActive) ?? data?.schoolYears[0],
+    [data]
+  );
+
+  if (loading && !data) {
+    return (
+      <div className="py-16 text-center text-sm text-slate-500">
+        جاري تحميل لوحة الإدارة...
+      </div>
+    );
+  }
+  if (!data) return null;
+
+  // --- دوال الأطفال ---
+  const openAddChild = () => {
+    setEditingChild(null);
+    setChName('');
+    const firstLevel = data.levels[0]?.id ?? '';
+    setChLevelId(firstLevel);
+    const firstCls =
+      data.classes.find((c) => c.levelId === firstLevel)?.id ??
+      data.classes[0]?.id ??
+      '';
+    setChClassId(firstCls);
+    setChParentName('');
+    setChParentEmail('');
+    setChParentPassword('');
+    setChildModalOpen(true);
+  };
+
+  const openEditChild = (ch: ChildDto) => {
+    setEditingChild(ch);
+    setChName(ch.fullName);
+    setChLevelId(ch.levelId);
+    setChClassId(ch.classId);
+    setChParentName('');
+    setChParentEmail('');
+    setChParentPassword('');
+    setChildModalOpen(true);
+  };
+
+  const handleSaveChild = async (e: React.FormEvent) => {
+    e.preventDefault();
+    try {
+      if (editingChild) {
+        await apiRequest(`/api/admin/children/${editingChild.id}`, {
+          method: 'PUT',
+          body: JSON.stringify({ fullName: chName, classId: chClassId }),
+        });
+        notify('تم تحديث بيانات الطفل.');
+      } else {
+        const res = await apiRequest<{
+          id: string;
+          generatedCredentials: GeneratedCredentialDto | null;
+        }>('/api/admin/children', {
+          method: 'POST',
+          body: JSON.stringify({
+            fullName: chName,
+            classId: chClassId,
+            parentFullName: chParentName,
+            parentEmail: chParentEmail,
+            parentPassword: chParentPassword,
+            autoGenerateParent: true,
+          }),
+        });
+        if (res.generatedCredentials) {
+          if (res.generatedCredentials.temporaryPassword) {
+            setSessionPasswords((prev) => ({
+              ...prev,
+              [res.generatedCredentials!.parentId]:
+                res.generatedCredentials!.temporaryPassword!,
+            }));
+          }
+          setCreatedCredModal(res.generatedCredentials);
+        }
+        notify('تم تسجيل الطفل وتوليد حساب ولي الأمر تلقائياً.');
+      }
+      setChildModalOpen(false);
+      await reload();
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'فشل الحفظ.', 'error');
+    }
+  };
+
+  const handleDeleteChild = async (ch: ChildDto) => {
+    if (!window.confirm(`تأكيد حذف ملف الطفل «${ch.fullName}» نهائياً؟`)) return;
+    try {
+      await apiRequest(`/api/admin/children/${ch.id}`, { method: 'DELETE' });
+      notify('تم حذف ملف الطفل.', 'info');
+      await reload();
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'تعذّر الحذف.', 'error');
+    }
+  };
+
+  // --- دوال المستويات والأقسام والإسناد ---
+  const handleCreateLevel = async (e: React.FormEvent) => {
+    e.preventDefault();
+    try {
+      await apiRequest('/api/admin/levels', {
+        method: 'POST',
+        body: JSON.stringify({
+          code: lvlCode,
+          nameFr: lvlNameFr,
+          nameAr: lvlNameAr || lvlNameFr,
+        }),
+      });
+      setLevelModalOpen(false);
+      setLvlCode('');
+      setLvlNameFr('');
+      setLvlNameAr('');
+      notify('تمت إضافة المستوى الدراسي.');
+      await reload();
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'فشل الإنشاء.', 'error');
+    }
+  };
+
+  const handleCreateClass = async (e: React.FormEvent) => {
+    e.preventDefault();
+    try {
+      await apiRequest('/api/admin/classes', {
+        method: 'POST',
+        body: JSON.stringify({
+          code: clsCode,
+          name: clsCode,
+          levelId: clsLevelId,
+        }),
+      });
+      setClassModalOpen(false);
+      setClsCode('');
+      notify('تم إنشاء القسم بنجاح.');
+      await reload();
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'فشل إنشاء القسم.', 'error');
+    }
+  };
+
+  const handleAssignSlot = async (
+    classId: string,
+    specialty: Specialty,
+    teacherId: string
+  ) => {
+    try {
+      await apiRequest('/api/admin/assignments', {
+        method: 'POST',
+        body: JSON.stringify({
+          classId,
+          specialty,
+          teacherId: teacherId || null,
+        }),
+      });
+      notify('تم تحديث إسناد القسم بنجاح.');
+      await reload();
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'فشل الإسناد.', 'error');
+    }
+  };
+
+  // --- دوال المربيات والأساتذة ---
+  const openAddTeacher = () => {
+    setEditingTeacher(null);
+    setTName('');
+    setTEmail('');
+    setTUsername('');
+    setTPassword('');
+    setTSpecialties(['Arabe']);
+    setTLevels([]);
+    setTClassIds([]);
+    setTeacherModalOpen(true);
+  };
+
+  const openEditTeacher = (t: TeacherDto) => {
+    setEditingTeacher(t);
+    setTName(t.fullName);
+    setTEmail(t.email ?? '');
+    setTUsername(t.username ?? '');
+    setTPassword('');
+    setTSpecialties(t.specialties.length > 0 ? t.specialties : ['Arabe']);
+    setTLevels(t.levels);
+    setTClassIds([...new Set(t.assignments.map((a) => a.classId))]);
+    setTeacherModalOpen(true);
+  };
+
+  const handleSaveTeacher = async (e: React.FormEvent) => {
+    e.preventDefault();
+    try {
+      if (editingTeacher) {
+        await apiRequest(`/api/admin/teachers/${editingTeacher.id}`, {
+          method: 'PUT',
+          body: JSON.stringify({
+            fullName: tName,
+            email: tEmail,
+            username: tUsername || tEmail,
+            password: tPassword || undefined,
+            specialties: tSpecialties,
+            levels: tLevels,
+          }),
+        });
+        notify('تم تحديث حساب المربية / الأستاذ.');
+      } else {
+        const primarySpecialty = tSpecialties[0] ?? 'Arabe';
+        const assignments = tClassIds.map((classId) => ({
+          classId,
+          specialty: primarySpecialty,
+        }));
+        const res = await apiRequest<{
+          id: string;
+          generatedCredentials?: TeacherGeneratedCredentialDto;
+        }>('/api/admin/teachers', {
+          method: 'POST',
+          body: JSON.stringify({
+            fullName: tName,
+            email: tEmail || undefined,
+            username: tUsername || tEmail || undefined,
+            password: tPassword || undefined,
+            autoGenerate: true,
+            specialties: tSpecialties,
+            levels: tLevels,
+            assignments,
+          }),
+        });
+        if (res.generatedCredentials) {
+          setCreatedTeacherCredModal(res.generatedCredentials);
+        }
+        notify('تم إنشاء حساب المربية / الأستاذ وتوليد بيانات الدخول تلقائياً.');
+      }
+      setTeacherModalOpen(false);
+      await reload();
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'تعذّر حفظ الحساب.', 'error');
+    }
+  };
+
+  // --- دوال أولياء الأمور ---
+  const handleCreateParent = async (e: React.FormEvent) => {
+    e.preventDefault();
+    try {
+      await apiRequest('/api/admin/parents', {
+        method: 'POST',
+        body: JSON.stringify({
+          fullName: pName,
+          email: pEmail,
+          password: pPassword,
+          childId: pChildId,
+        }),
+      });
+      setParentModalOpen(false);
+      setPName('');
+      setPEmail('');
+      setPPassword('');
+      notify('تم إنشاء حساب ولي الأمر وربطه بالطفل.');
+      await reload();
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'فشل إنشاء الحساب.', 'error');
+    }
+  };
+
+  // --- السنة الدراسية والنتائج ---
+  const handleAddSchoolYear = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newYearLabel.trim()) return;
+    try {
+      await apiRequest('/api/admin/school-years', {
+        method: 'POST',
+        body: JSON.stringify({ label: newYearLabel.trim(), makeActive: true }),
+      });
+      setNewYearLabel('');
+      notify('تم إنشاء وتفعيل السنة الدراسية وفترتيها المعتمدتين.');
+      await reload();
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'تعذّر الإضافة.', 'error');
+    }
+  };
+
+  const handleDownloadChildPdf = async (
+    targetChildId: string,
+    targetPeriodId?: string
+  ) => {
+    try {
+      const params = new URLSearchParams({ childId: targetChildId });
+      if (targetPeriodId && targetPeriodId !== 'all') {
+        params.set('periodId', targetPeriodId);
+      }
+      const report = await apiRequest<ParentPortalResponse>(
+        `/api/admin/reports/child?${params.toString()}`
+      );
+      const opened = printOfficialChildReport(report);
+      if (!opened) {
+        notify('يرجى السماح بالنوافذ المنبثقة لطباعة وتنزيل التقرير PDF.', 'warning');
+      }
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'تعذّر إصدار التقرير.', 'error');
+    }
+  };
+
+  const openAssessmentDetails = async (summary: AssessmentSummaryDto) => {
+    try {
+      const res = await apiRequest<{
+        results: Array<{
+          skill_id: string;
+          status: EvaluationStatus;
+          title_ar: string;
+          title_fr: string;
+          domain_ar: string;
+          domain_fr: string;
+          scale_type: ScaleType;
+        }>;
+      }>(`/api/admin/assessments/${summary.id}`);
+      setDetailModal({ summary, results: res.results });
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'تعذّر جلب التفاصيل.', 'error');
+    }
+  };
+
+  const filteredChildren = data.children.filter((ch) => {
+    if (filterLevelId !== 'all' && ch.levelId !== filterLevelId) return false;
+    if (filterClassId !== 'all' && ch.classId !== filterClassId) return false;
+    return true;
+  });
+
+  const filteredAssessments = data.assessments.filter((a) => {
+    if (resPeriodFilter !== 'all' && a.periodId !== resPeriodFilter) return false;
+    if (resClassFilter !== 'all' && a.classId !== resClassFilter) return false;
+    if (resSpecialtyFilter !== 'all' && a.specialty !== resSpecialtyFilter)
+      return false;
+    return true;
+  });
+
+  const tabs: Array<{
+    id: AdminTab;
+    labelAr: string;
+    labelFr: string;
+    count?: number;
+    icon: React.ComponentType<{ className?: string }>;
+  }> = [
+    {
+      id: 'dashboard',
+      labelAr: 'لوحة القيادة والمتابعة',
+      labelFr: 'Dashboard & Suivi',
+      icon: BarChart3,
+    },
+    {
+      id: 'children',
+      labelAr: 'الأطفال',
+      labelFr: 'Enfants',
+      count: data.children.length,
+      icon: Users,
+    },
+    {
+      id: 'classes',
+      labelAr: 'المستويات والأقسام',
+      labelFr: 'Niveaux & Classes',
+      count: data.classes.length,
+      icon: School,
+    },
+    {
+      id: 'teachers',
+      labelAr: 'المربيات والأساتذة',
+      labelFr: 'Éducatrices',
+      count: data.teachers.length,
+      icon: GraduationCap,
+    },
+    {
+      id: 'parents',
+      labelAr: 'أولياء الأمور',
+      labelFr: 'Parents',
+      count: data.parents.length,
+      icon: UserCheck,
+    },
+    {
+      id: 'credentials',
+      labelAr: 'طباعة بيانات الدخول',
+      labelFr: 'Identifiants PDF',
+      icon: KeyRound,
+    },
+    {
+      id: 'curriculum',
+      labelAr: 'المجالات والقرآن',
+      labelFr: 'Domaines & Coran',
+      icon: BookOpen,
+    },
+    {
+      id: 'results',
+      labelAr: 'استمارات التقييم والاكتمال',
+      labelFr: 'Fiches & Statut',
+      count: data.assessments.length,
+      icon: ClipboardList,
+    },
+    {
+      id: 'activity',
+      labelAr: 'النشاط والتفاعلات',
+      labelFr: 'Activité',
+      icon: Activity,
+    },
+    {
+      id: 'settings',
+      labelAr: 'إعدادات المؤسسة',
+      labelFr: 'Établissement',
+      icon: Building2,
+    },
+  ];
+
+  const activeTabMeta = tabs.find((t) => t.id === tab);
+
+  return (
+    <div className="mx-auto max-w-6xl space-y-6 px-4 py-6 sm:px-6">
+      {tab === 'hub' ? (
+        <AdminHubHome
+          data={data}
+          followUpCount={followUpCount}
+          onSelect={(target) => {
+            setTab(target);
+            window.scrollTo({ top: 0, behavior: 'smooth' });
+          }}
+        />
+      ) : (
+        <>
+          {/* شريط العودة للرئيسية وعنوان القسم الحالي */}
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-sage-200 bg-white px-4 py-3.5 shadow-xs sm:px-5">
+            <div className="flex items-center gap-3">
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => setTab('hub')}
+                title="العودة إلى لوحة البطاقات الرئيسية"
+              >
+                <ArrowRight className="h-4 w-4" />
+                <LayoutGrid className="h-3.5 w-3.5" />
+                <span>الرئيسية</span>
+              </Button>
+              <div className="border-r border-sage-200 pr-3">
+                <h1 className="text-base font-bold text-emerald-deep sm:text-lg">
+                  {activeTabMeta?.labelAr || 'لوحة الإدارة'}
+                </h1>
+                <p className="text-[11px] text-sage-600" dir="ltr">
+                  {activeTabMeta?.labelFr} • {activeYear?.label}
+                </p>
+              </div>
+            </div>
+          </div>
+
+          {/* شريط التنقل السريع بين الأقسام */}
+          <nav className="flex gap-1.5 overflow-x-auto pb-1">
+            {tabs.map((t) => {
+              const Icon = t.icon;
+              const active = tab === t.id;
+              return (
+                <button
+                  key={t.id}
+                  type="button"
+                  onClick={() => setTab(t.id)}
+                  className={`inline-flex shrink-0 cursor-pointer items-center gap-2 rounded-xl border px-3 py-2 text-xs font-semibold transition-colors ${
+                    active
+                      ? 'border-emerald-brand bg-emerald-brand text-white shadow-xs'
+                      : 'border-sage-200 bg-white text-slate-700 hover:bg-sage-50'
+                  }`}
+                >
+                  <Icon className="h-3.5 w-3.5" />
+                  <span>{t.labelAr}</span>
+                  {t.count !== undefined && (
+                    <span
+                      className={`tabular-nums rounded-full px-1.5 py-0.5 text-[10px] font-bold ${
+                        active
+                          ? 'bg-white/20 text-white'
+                          : 'bg-sage-100 text-sage-600'
+                      }`}
+                    >
+                      {t.count}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </nav>
+        </>
+      )}
+
+      {/* 0. لوحة القيادة التربوية الذكية وقائمة الأطفال الذين يحتاجون إلى متابعة */}
+      {tab === 'dashboard' && <AdminSmartDashboard data={data} />}
+
+      {/* سجل نشاط المستخدمين وتفاعلات أولياء الأمور (داخلي وحصري للإدارة) */}
+      {tab === 'activity' && <AdminActivityPanel />}
+
+      {/* =================================================================== */}
+      {/* 1. تبويب الأطفال */}
+      {/* =================================================================== */}
+      {tab === 'children' && (
+        <div className="space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-2">
+              <select
+                value={filterLevelId}
+                onChange={(e) => {
+                  setFilterLevelId(e.target.value);
+                  setFilterClassId('all');
+                }}
+                className="h-10 rounded-xl border border-sage-200 bg-white px-3 text-xs font-semibold text-emerald-deep"
+              >
+                <option value="all">جميع المستويات (Tous les niveaux)</option>
+                {data.levels.map((l) => (
+                  <option key={l.id} value={l.id}>
+                    {l.nameFr}
+                  </option>
+                ))}
+              </select>
+
+              <select
+                value={filterClassId}
+                onChange={(e) => setFilterClassId(e.target.value)}
+                className="h-10 rounded-xl border border-sage-200 bg-white px-3 text-xs font-semibold text-emerald-deep"
+              >
+                <option value="all">جميع الأقسام (Toutes les classes)</option>
+                {data.classes
+                  .filter(
+                    (c) =>
+                      filterLevelId === 'all' || c.levelId === filterLevelId
+                  )
+                  .map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.code} — {c.levelCode}
+                    </option>
+                  ))}
+              </select>
+            </div>
+
+            <Button onClick={openAddChild}>
+              <Plus className="h-4 w-4" />
+              تسجيل طفل جديد
+            </Button>
+          </div>
+
+          {filteredChildren.length === 0 ? (
+            <EmptyState
+              icon={<Users className="h-6 w-6" />}
+              title="لا يوجد أطفال مسجلون حالياً"
+              description="لا يعرض النظام أي أسماء تجريبية؛ قم بتسجيل أطفال المؤسسة الفعليين ليظهروا للمربيات حسب أقسامهم."
+              action={
+                <Button onClick={openAddChild}>
+                  <Plus className="h-4 w-4" />
+                  إضافة أول طفل
+                </Button>
+              }
+            />
+          ) : (
+            <Card>
+              <div className="overflow-x-auto">
+                <table className="w-full min-w-[680px] text-right text-xs">
+                  <thead className="border-b border-sage-200 bg-sage-50 text-emerald-deep">
+                    <tr>
+                      <th className="px-4 py-3 font-semibold">
+                        Nom et prénom de l'enfant
+                      </th>
+                      <th className="px-4 py-3 font-semibold">
+                        Niveau scolaire
+                      </th>
+                      <th className="px-4 py-3 font-semibold">Classe</th>
+                      <th className="px-4 py-3 font-semibold">
+                        حساب ولي الأمر المرتبط
+                      </th>
+                      <th className="px-4 py-3 font-semibold">إجراءات</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-sage-100">
+                    {filteredChildren.map((ch) => (
+                      <tr key={ch.id} className="hover:bg-ivory/60">
+                        <td className="px-4 py-3 font-semibold text-emerald-deep">
+                          {ch.fullName}
+                        </td>
+                        <td className="px-4 py-3 text-slate-700" dir="ltr">
+                          {ch.levelNameFr}
+                        </td>
+                        <td className="px-4 py-3">
+                          <span className="rounded-lg border border-gold-light bg-gold-soft px-2.5 py-0.5 font-mono font-bold text-gold-dark">
+                            {ch.classCode}
+                          </span>
+                        </td>
+                        <td className="px-4 py-3 text-slate-600">
+                          {ch.parents && ch.parents.length > 0 ? (
+                            ch.parents.map((p) => (
+                              <span
+                                key={p.id}
+                                className="inline-block rounded bg-emerald-soft px-2 py-0.5 font-mono text-[11px] text-emerald-deep"
+                                dir="ltr"
+                              >
+                                {p.username || p.email}
+                              </span>
+                            ))
+                          ) : (
+                            <span className="text-slate-400">غير مربوط بعد</span>
+                          )}
+                        </td>
+                        <td className="px-4 py-3">
+                          <div className="flex items-center gap-1.5">
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              onClick={() => openEditChild(ch)}
+                            >
+                              <Edit3 className="h-3.5 w-3.5" />
+                            </Button>
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              className="text-red-600 hover:bg-red-50"
+                              onClick={() => handleDeleteChild(ch)}
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </Button>
+                          </div>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </Card>
+          )}
+        </div>
+      )}
+
+      {/* =================================================================== */}
+      {/* 2. تبويب المستويات والأقسام وإسناد التخصصات */}
+      {/* =================================================================== */}
+      {tab === 'classes' && (
+        <div className="space-y-5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="text-xs text-slate-600">
+              <strong>قاعدة Petite Section (PS):</strong> المربية المكلفة باللغة
+              العربية هي نفسها المكلفة بتقويم القرآن الكريم تلقائياً. وفي{' '}
+              <strong>MS</strong> و <strong>GS</strong> يمكن إسناد القرآن لأستاذ
+              مستقل.
+            </div>
+            <div className="flex gap-2">
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => setLevelModalOpen(true)}
+              >
+                <Plus className="h-3.5 w-3.5" />
+                إضافة مستوى
+              </Button>
+              <Button
+                size="sm"
+                onClick={() => {
+                  setClsLevelId(data.levels[0]?.id ?? '');
+                  setClassModalOpen(true);
+                }}
+              >
+                <Plus className="h-3.5 w-3.5" />
+                إضافة قسم
+              </Button>
+            </div>
+          </div>
+
+          <Card>
+            <CardHeader
+              title="جدول الأقسام وإسناد المربيات والأساتذة حسب التخصص"
+              subtitle="CLGS1 – CLGS2 – CLGS3 • CLM1 – CLM2 • CLP1 – CLP2"
+            />
+            <div className="overflow-x-auto">
+              <table className="w-full min-w-[860px] text-right text-xs">
+                <thead className="border-b border-sage-200 bg-sage-50 text-emerald-deep">
+                  <tr>
+                    <th className="px-4 py-3 font-semibold">القسم (Classe)</th>
+                    <th className="px-4 py-3 font-semibold">المستوى (Niveau)</th>
+                    <th className="px-4 py-3 font-semibold">الأطفال</th>
+                    {SPECIALTIES.map((sp) => (
+                      <th key={sp.code} className="px-3 py-3 font-semibold">
+                        {sp.labelAr}
+                        <div className="text-[10px] font-normal text-slate-500">
+                          {sp.code}
+                        </div>
+                      </th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-sage-100">
+                  {data.classes.map((cls) => {
+                    const isPS = cls.levelCode === 'PS';
+                    return (
+                      <tr key={cls.id} className="hover:bg-ivory/50">
+                        <td className="px-4 py-3 font-mono font-bold text-emerald-deep">
+                          {cls.code}
+                        </td>
+                        <td className="px-4 py-3 text-slate-700" dir="ltr">
+                          {cls.levelNameFr}
+                        </td>
+                        <td className="tabular-nums px-4 py-3 font-semibold">
+                          {cls.childCount}
+                        </td>
+                        {SPECIALTIES.map((sp) => {
+                          const current = data.assignments.find(
+                            (a) =>
+                              a.classId === cls.id && a.specialty === sp.code
+                          );
+
+                          if (isPS && sp.code === 'Coran') {
+                            return (
+                              <td key={sp.code} className="px-3 py-3">
+                                <div className="rounded-lg border border-emerald-200 bg-emerald-soft/60 px-2.5 py-1.5 text-[11px] text-emerald-deep">
+                                  <div className="font-semibold">
+                                    {current?.teacherName || '— بانتظار العربية —'}
+                                  </div>
+                                  <div className="text-[10px] text-sage-600">
+                                    تلقائي مع مربية العربية (PS)
+                                  </div>
+                                </div>
+                              </td>
+                            );
+                          }
+
+                          const eligibleTeachers = data.teachers.filter(
+                            (t) =>
+                              t.isActive &&
+                              (t.specialties.includes(sp.code) ||
+                                (isPS &&
+                                  sp.code === 'Arabe' &&
+                                  t.specialties.includes('Arabe')))
+                          );
+
+                          return (
+                            <td key={sp.code} className="px-3 py-3">
+                              <select
+                                value={current?.teacherId ?? ''}
+                                onChange={(e) =>
+                                  handleAssignSlot(
+                                    cls.id,
+                                    sp.code,
+                                    e.target.value
+                                  )
+                                }
+                                className="h-9 w-full min-w-[145px] cursor-pointer rounded-lg border border-sage-200 bg-white px-2 text-xs text-slate-800 focus:border-emerald-brand focus:outline-none"
+                              >
+                                <option value="">— غير مسند —</option>
+                                {eligibleTeachers.map((t) => (
+                                  <option key={t.id} value={t.id}>
+                                    {t.fullName}
+                                  </option>
+                                ))}
+                              </select>
+                            </td>
+                          );
+                        })}
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </Card>
+        </div>
+      )}
+
+      {/* =================================================================== */}
+      {/* 3. تبويب المربيات والأساتذة */}
+      {/* =================================================================== */}
+      {tab === 'teachers' && (
+        <div className="space-y-4">
+          <div className="flex justify-end">
+            <Button onClick={openAddTeacher}>
+              <Plus className="h-4 w-4" />
+              إضافة مربية / أستاذ
+            </Button>
+          </div>
+
+          {data.teachers.length === 0 ? (
+            <EmptyState
+              icon={<GraduationCap className="h-6 w-6" />}
+              title="لم تتم إضافة مربيات أو أساتذة بعد"
+              description="أنشئ حسابات المربيات والأساتذة وحدد تخصصاتهم (Arabe, Français, Anglais, Coran) والأقسام المسندة إليهم."
+              action={
+                <Button onClick={openAddTeacher}>إضافة مربية / أستاذ</Button>
+              }
+            />
+          ) : (
+            <Card>
+              <div className="overflow-x-auto">
+                <table className="w-full min-w-[720px] text-right text-xs">
+                  <thead className="border-b border-sage-200 bg-sage-50 text-emerald-deep">
+                    <tr>
+                      <th className="px-4 py-3 font-semibold">الاسم الكامل</th>
+                      <th className="px-4 py-3 font-semibold">بيانات الدخول</th>
+                      <th className="px-4 py-3 font-semibold">التخصص</th>
+                      <th className="px-4 py-3 font-semibold">الأقسام المسندة</th>
+                      <th className="px-4 py-3 font-semibold">إجراء</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-sage-100">
+                    {data.teachers.map((t) => (
+                      <tr key={t.id} className="hover:bg-ivory/50">
+                        <td className="px-4 py-3 font-semibold text-emerald-deep">
+                          {t.fullName}
+                        </td>
+                        <td className="px-4 py-3 font-mono text-slate-600" dir="ltr">
+                          {t.email || t.username}
+                        </td>
+                        <td className="px-4 py-3">
+                          <div className="flex flex-wrap gap-1">
+                            {t.specialties.map((s) => (
+                              <span
+                                key={s}
+                                className="rounded-full bg-emerald-soft px-2 py-0.5 text-[10px] font-bold text-emerald-deep"
+                              >
+                                {s}
+                              </span>
+                            ))}
+                          </div>
+                        </td>
+                        <td className="px-4 py-3">
+                          {t.assignments.length === 0 ? (
+                            <span className="text-slate-400">غير مسند</span>
+                          ) : (
+                            <div className="flex flex-wrap gap-1">
+                              {t.assignments.map((a) => (
+                                <span
+                                  key={a.id}
+                                  className="rounded border border-gold-light bg-gold-soft px-2 py-0.5 font-mono text-[10px] font-semibold text-gold-dark"
+                                >
+                                  {a.classCode} ({a.specialty})
+                                </span>
+                              ))}
+                            </div>
+                          )}
+                        </td>
+                        <td className="px-4 py-3">
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            onClick={() => openEditTeacher(t)}
+                          >
+                            <Edit3 className="h-3.5 w-3.5" />
+                            تعديل
+                          </Button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </Card>
+          )}
+        </div>
+      )}
+
+      {/* =================================================================== */}
+      {/* 4. تبويب حسابات أولياء الأمور */}
+      {/* =================================================================== */}
+      {tab === 'parents' && (
+        <div className="space-y-4">
+          <div className="flex justify-end">
+            <Button
+              onClick={() => {
+                setPChildId(data.children[0]?.id ?? '');
+                setParentModalOpen(true);
+              }}
+              disabled={data.children.length === 0}
+            >
+              <Plus className="h-4 w-4" />
+              إنشاء حساب ولي أمر وربطه بطفل
+            </Button>
+          </div>
+
+          {data.parents.length === 0 ? (
+            <EmptyState
+              icon={<UserCheck className="h-6 w-6" />}
+              title="لا توجد حسابات أولياء أمور بعد"
+              description={
+                data.children.length === 0
+                  ? 'قم بتسجيل الأطفال أولاً، ثم أنشئ حساب ولي الأمر واربطه بطفله.'
+                  : 'أنشئ حساب ولي الأمر بالبريد الإلكتروني وكلمة المرور المشفرة لتمكينه من الاطلاع على نتائج طفله.'
+              }
+            />
+          ) : (
+            <Card>
+              <div className="overflow-x-auto">
+                <table className="w-full min-w-[640px] text-right text-xs">
+                  <thead className="border-b border-sage-200 bg-sage-50 text-emerald-deep">
+                    <tr>
+                      <th className="px-4 py-3 font-semibold">ولي الأمر</th>
+                      <th className="px-4 py-3 font-semibold">
+                        البريد الإلكتروني للدخول
+                      </th>
+                      <th className="px-4 py-3 font-semibold">الطفل المرتبط</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-sage-100">
+                    {data.parents.map((p) => (
+                      <tr key={p.id}>
+                        <td className="px-4 py-3 font-semibold text-emerald-deep">
+                          {p.fullName}
+                        </td>
+                        <td className="px-4 py-3 font-mono text-slate-700" dir="ltr">
+                          {p.username || p.email}
+                        </td>
+                        <td className="px-4 py-3">
+                          <div className="flex flex-wrap gap-1.5">
+                            {p.children.map((c) => (
+                              <span
+                                key={c.id}
+                                className="rounded-lg bg-emerald-soft px-2.5 py-1 font-semibold text-emerald-deep"
+                              >
+                                {c.fullName} ({c.classCode})
+                              </span>
+                            ))}
+                          </div>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </Card>
+          )}
+        </div>
+      )}
+
+      {/* =================================================================== */}
+      {/* 5. تبويب المجالات والمهارات والقرآن والأدعية */}
+      {/* =================================================================== */}
+      {tab === 'credentials' && (
+        <CredentialsPrintPanel
+          data={data}
+          sessionPasswords={sessionPasswords}
+          onRememberCredentials={(creds) => {
+            setSessionPasswords((prev) => {
+              const next = { ...prev };
+              for (const c of creds) {
+                if (c.parentId && c.temporaryPassword) {
+                  next[c.parentId] = c.temporaryPassword;
+                }
+              }
+              return next;
+            });
+          }}
+          onReload={reload}
+        />
+      )}
+
+      {tab === 'settings' && (
+        <InstitutionSettingsPanel
+          initial={data.institution}
+          onSaved={reload}
+        />
+      )}
+
+      {tab === 'curriculum' && (
+        <CurriculumManager data={data} onReload={reload} />
+      )}
+
+      {/* =================================================================== */}
+      {/* 6. تبويب السنة الدراسية والفترات ونتائج التقويمات */}
+      {/* =================================================================== */}
+      {tab === 'results' && (
+        <div className="space-y-5">
+          <Card className="p-5">
+            <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
+              <div>
+                <h3 className="flex items-center gap-2 text-sm font-bold text-emerald-deep">
+                  <Calendar className="h-4 w-4 text-emerald-brand" />
+                  السنة الدراسية والفترتان المعتمدتان (Première • Deuxième période)
+                </h3>
+                <div className="mt-2 flex flex-wrap gap-2">
+                  {data.schoolYears.map((sy) => (
+                    <button
+                      key={sy.id}
+                      type="button"
+                      onClick={async () => {
+                        await apiRequest(
+                          `/api/admin/school-years/${sy.id}/activate`,
+                          { method: 'PUT' }
+                        );
+                        notify(`تم تفعيل السنة الدراسية ${sy.label}`);
+                        await reload();
+                      }}
+                      className={`cursor-pointer rounded-xl border px-3 py-1.5 font-mono text-xs font-bold ${
+                        sy.isActive
+                          ? 'border-emerald-brand bg-emerald-brand text-white'
+                          : 'border-sage-200 bg-ivory text-slate-600'
+                      }`}
+                    >
+                      {sy.label} {sy.isActive ? '✓' : ''}
+                    </button>
+                  ))}
+                </div>
+                <div className="mt-2 flex flex-wrap gap-1.5 text-[11px] text-sage-600">
+                  {data.periods
+                    .filter((p) => p.schoolYearId === activeYear?.id)
+                    .map((p) => (
+                      <span
+                        key={p.id}
+                        className="rounded-lg bg-sage-50 px-2.5 py-1 font-medium"
+                      >
+                        {p.nameFr}
+                      </span>
+                    ))}
+                </div>
+              </div>
+
+              <form onSubmit={handleAddSchoolYear} className="flex gap-2">
+                <input
+                  type="text"
+                  value={newYearLabel}
+                  onChange={(e) => setNewYearLabel(e.target.value)}
+                  placeholder="سنة جديدة مثال: 2027-2028"
+                  dir="ltr"
+                  className="h-9 rounded-xl border border-sage-200 px-3 text-xs"
+                />
+                <Button size="sm" type="submit" variant="outline">
+                  إضافة سنة
+                </Button>
+              </form>
+            </div>
+          </Card>
+
+          {/* جدول متابعة اكتمال التقويم المشترك وتنزيل تقارير PDF لكل طفل */}
+          <Card>
+            <CardHeader
+              title="حالة اكتمال التقويم المشترك وتقارير PDF الموحدة"
+              subtitle="متابعة مساهمة كل مربية وأستاذ في الاستمارة الواحدة للطفل وإصدار التقرير الرسمي A4"
+            />
+            {data.collaborativeReports.length === 0 ? (
+              <div className="p-6 text-center text-xs text-slate-500">
+                سجّل الأطفال أولاً لمتابعة حالة اكتمال تقاريرهم.
+              </div>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full min-w-[780px] text-right text-xs">
+                  <thead className="border-b border-sage-200 bg-sage-50 text-emerald-deep">
+                    <tr>
+                      <th className="px-4 py-3 font-semibold">الطفل والقسم</th>
+                      <th className="px-4 py-3 font-semibold">الفترة</th>
+                      <th className="px-4 py-3 font-semibold">مساهمات الأساتذة</th>
+                      <th className="px-4 py-3 font-semibold">حالة الاكتمال</th>
+                      <th className="px-4 py-3 font-semibold">تقرير PDF</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-sage-100">
+                    {data.collaborativeReports
+                      .filter((r) => {
+                        if (resPeriodFilter !== 'all' && r.periodId !== resPeriodFilter) return false;
+                        if (resClassFilter !== 'all' && r.classId !== resClassFilter) return false;
+                        return true;
+                      })
+                      .map((r) => {
+                        const badgeCls =
+                          r.status === 'complete'
+                            ? 'bg-[#dcfce7] text-[#15803d] border-[#86efac]'
+                            : r.status === 'partiellement_complete'
+                              ? 'bg-[#ffedd5] text-[#c2410c] border-[#fdba74]'
+                              : 'bg-sage-50 text-sage-700 border-sage-200';
+                        return (
+                          <tr key={`${r.childId}_${r.periodId}`} className="hover:bg-ivory/50">
+                            <td className="px-4 py-2.5">
+                              <div className="font-bold text-emerald-deep">{r.childName}</div>
+                              <div className="text-[11px] text-slate-500" dir="ltr">
+                                {r.classCode} • {r.levelCode}
+                              </div>
+                            </td>
+                            <td className="px-4 py-2.5 font-medium" dir="ltr">
+                              {r.periodNameFr}
+                            </td>
+                            <td className="px-4 py-2.5">
+                              <div className="flex flex-wrap gap-1.5">
+                                {r.slots.length === 0 ? (
+                                  <span className="text-[11px] text-slate-400">
+                                    لم يُسند أساتذة لهذا القسم بعد
+                                  </span>
+                                ) : (
+                                  r.slots.map((sl) => (
+                                    <span
+                                      key={sl.specialty}
+                                      className={`inline-flex items-center gap-1 rounded-lg border px-2 py-0.5 text-[11px] font-semibold ${
+                                        sl.completed
+                                          ? 'border-[#86efac] bg-[#dcfce7] text-[#15803d]'
+                                          : 'border-sage-200 bg-white text-slate-500'
+                                      }`}
+                                      title={`${sl.teacherName} (${sl.evaluatedCount} مهارة)`}
+                                    >
+                                      {sl.completed && <CheckCircle2 className="h-3 w-3" />}
+                                      {sl.specialty}: {sl.teacherName}
+                                    </span>
+                                  ))
+                                )}
+                              </div>
+                            </td>
+                            <td className="px-4 py-2.5">
+                              <span
+                                className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-bold ${badgeCls}`}
+                              >
+                                {r.labelAr} — <span dir="ltr">{r.labelFr}</span> ({r.completedCount}/{r.totalAssignedCount})
+                              </span>
+                            </td>
+                            <td className="px-4 py-2.5">
+                              <Button
+                                size="sm"
+                                variant="primary"
+                                onClick={() => handleDownloadChildPdf(r.childId, r.periodId)}
+                              >
+                                <Download className="h-3.5 w-3.5" />
+                                PDF
+                              </Button>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </Card>
+
+          <Card>
+            <CardHeader
+              title="نتائج التقويمات المسجلة"
+              subtitle="جميع التقويمات المحفوظة فعلياً من طرف المربيات والأساتذة"
+              action={
+                <div className="flex flex-wrap gap-2">
+                  <select
+                    value={resPeriodFilter}
+                    onChange={(e) => setResPeriodFilter(e.target.value)}
+                    className="h-8 rounded-lg border border-sage-200 bg-white px-2 text-xs"
+                  >
+                    <option value="all">كل الفترات</option>
+                    {data.periods
+                      .filter((p) => p.schoolYearId === activeYear?.id)
+                      .map((p) => (
+                        <option key={p.id} value={p.id}>
+                          {p.nameFr}
+                        </option>
+                      ))}
+                  </select>
+                  <select
+                    value={resClassFilter}
+                    onChange={(e) => setResClassFilter(e.target.value)}
+                    className="h-8 rounded-lg border border-sage-200 bg-white px-2 text-xs"
+                  >
+                    <option value="all">كل الأقسام</option>
+                    {data.classes.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.code}
+                      </option>
+                    ))}
+                  </select>
+                  <select
+                    value={resSpecialtyFilter}
+                    onChange={(e) => setResSpecialtyFilter(e.target.value)}
+                    className="h-8 rounded-lg border border-sage-200 bg-white px-2 text-xs"
+                  >
+                    <option value="all">كل التخصصات</option>
+                    {SPECIALTIES.map((s) => (
+                      <option key={s.code} value={s.code}>
+                        {s.code}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              }
+            />
+            {filteredAssessments.length === 0 ? (
+              <div className="p-8 text-center text-xs text-slate-500">
+                لا توجد تقويمات مسجلة مطابقة للفلتر الحالي.
+              </div>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full min-w-[720px] text-right text-xs">
+                  <thead className="border-b border-sage-200 bg-sage-50 text-emerald-deep">
+                    <tr>
+                      <th className="px-4 py-3 font-semibold">الطفل</th>
+                      <th className="px-4 py-3 font-semibold">القسم</th>
+                      <th className="px-4 py-3 font-semibold">التخصص</th>
+                      <th className="px-4 py-3 font-semibold">الفترة</th>
+                      <th className="px-4 py-3 font-semibold">المربية / الأستاذ</th>
+                      <th className="px-4 py-3 font-semibold">المكتسبات</th>
+                      <th className="px-4 py-3 font-semibold">التفاصيل</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-sage-100">
+                    {filteredAssessments.map((a) => (
+                      <tr key={a.id} className="hover:bg-ivory/60">
+                        <td className="px-4 py-3 font-semibold text-emerald-deep">
+                          {a.childName}
+                        </td>
+                        <td className="px-4 py-3 font-mono font-bold text-gold-dark">
+                          {a.classCode}
+                        </td>
+                        <td className="px-4 py-3 font-semibold">{a.specialty}</td>
+                        <td className="px-4 py-3" dir="ltr">
+                          {a.periodNameFr}
+                        </td>
+                        <td className="px-4 py-3 text-slate-600">
+                          {a.teacherName}
+                        </td>
+                        <td className="tabular-nums px-4 py-3">
+                          <span className="font-bold text-[#15803d]">
+                            {a.acquiredCount}
+                          </span>{' '}
+                          / {a.resultCount}
+                        </td>
+                        <td className="px-4 py-3">
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            onClick={() => openAssessmentDetails(a)}
+                          >
+                            <Eye className="h-3.5 w-3.5" />
+                            عرض
+                          </Button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </Card>
+        </div>
+      )}
+
+      {/* ==================== النوافذ المنبثقة (Modals) ==================== */}
+
+      {/* نافذة تسجيل / تعديل طفل */}
+      <Modal
+        open={childModalOpen}
+        onClose={() => setChildModalOpen(false)}
+        title={
+          editingChild
+            ? 'تعديل بيانات الطفل'
+            : 'تسجيل طفل جديد — Inscription Enfant'
+        }
+        size="md"
+      >
+        <form onSubmit={handleSaveChild} className="space-y-4">
+          <div>
+            <label className="mb-1 block text-xs font-semibold text-emerald-deep">
+              Nom et prénom de l'enfant (الاسم الكامل للطفل) *
+            </label>
+            <input
+              type="text"
+              value={chName}
+              onChange={(e) => setChName(e.target.value)}
+              placeholder="الاسم واللقب"
+              className="h-10 w-full rounded-xl border border-sage-200 px-3 text-sm"
+              required
+            />
+          </div>
+
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div>
+              <label className="mb-1 block text-xs font-semibold text-emerald-deep">
+                Niveau scolaire (المستوى الدراسي) *
+              </label>
+              <select
+                value={chLevelId}
+                onChange={(e) => {
+                  const nextLvl = e.target.value;
+                  setChLevelId(nextLvl);
+                  const firstInLvl = data.classes.find(
+                    (c) => c.levelId === nextLvl
+                  );
+                  if (firstInLvl) setChClassId(firstInLvl.id);
+                }}
+                className="h-10 w-full rounded-xl border border-sage-200 px-3 text-xs font-semibold"
+                required
+              >
+                {data.levels.map((l) => (
+                  <option key={l.id} value={l.id}>
+                    {l.nameFr}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label className="mb-1 block text-xs font-semibold text-emerald-deep">
+                Classe (القسم) *
+              </label>
+              <select
+                value={chClassId}
+                onChange={(e) => setChClassId(e.target.value)}
+                className="h-10 w-full rounded-xl border border-sage-200 px-3 font-mono text-sm font-bold"
+                required
+              >
+                {data.classes
+                  .filter((c) => !chLevelId || c.levelId === chLevelId)
+                  .map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.code}
+                    </option>
+                  ))}
+              </select>
+            </div>
+          </div>
+
+          {!editingChild && (
+            <div className="space-y-3 rounded-xl border border-sage-200 bg-sage-50/70 p-3.5">
+              <div className="text-xs font-bold text-emerald-deep">
+                توليد حساب ولي الأمر تلقائياً (اسم مستخدم فريد + كلمة مرور عشوائية مشفّرة)
+              </div>
+              <p className="text-[11px] text-slate-600">
+                اترك الحقول التالية فارغة ليولّد النظام تلقائياً اسم مستخدم فريداً وكلمة مرور مؤقتة قوية مرتبطة بهذا الطفل.
+              </p>
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <input
+                  type="email"
+                  value={chParentEmail}
+                  onChange={(e) => setChParentEmail(e.target.value)}
+                  placeholder="بريد ولي الأمر (اختياري)"
+                  dir="ltr"
+                  className="h-9 rounded-lg border border-sage-200 bg-white px-3 text-left text-xs"
+                />
+                <input
+                  type="password"
+                  value={chParentPassword}
+                  onChange={(e) => setChParentPassword(e.target.value)}
+                  placeholder="كلمة مرور مخصصة (اختياري)"
+                  dir="ltr"
+                  className="h-9 rounded-lg border border-sage-200 bg-white px-3 text-left text-xs"
+                />
+              </div>
+              <input
+                type="text"
+                value={chParentName}
+                onChange={(e) => setChParentName(e.target.value)}
+                placeholder="اسم ولي الأمر (اختياري)"
+                className="h-9 w-full rounded-lg border border-sage-200 bg-white px-3 text-xs"
+              />
+            </div>
+          )}
+
+          <div className="flex justify-end gap-2 border-t border-sage-100 pt-3">
+            <Button variant="outline" onClick={() => setChildModalOpen(false)}>
+              إلغاء
+            </Button>
+            <Button type="submit">حفظ</Button>
+          </div>
+        </form>
+      </Modal>
+
+      {/* نافذة إضافة مستوى */}
+      <Modal
+        open={levelModalOpen}
+        onClose={() => setLevelModalOpen(false)}
+        title="إضافة مستوى دراسي"
+        size="sm"
+      >
+        <form onSubmit={handleCreateLevel} className="space-y-3.5">
+          <div>
+            <label className="mb-1 block text-xs font-semibold">الرمز *</label>
+            <input
+              type="text"
+              value={lvlCode}
+              onChange={(e) => setLvlCode(e.target.value)}
+              placeholder="مثال: TPS"
+              dir="ltr"
+              className="h-10 w-full rounded-xl border border-sage-200 px-3 text-left font-mono text-sm"
+              required
+            />
+          </div>
+          <div>
+            <label className="mb-1 block text-xs font-semibold">
+              التسمية بالفرنسية *
+            </label>
+            <input
+              type="text"
+              value={lvlNameFr}
+              onChange={(e) => setLvlNameFr(e.target.value)}
+              placeholder="La Toute Petite Section (TPS)"
+              dir="ltr"
+              className="h-10 w-full rounded-xl border border-sage-200 px-3 text-left text-sm"
+              required
+            />
+          </div>
+          <div>
+            <label className="mb-1 block text-xs font-semibold">
+              التسمية بالعربية
+            </label>
+            <input
+              type="text"
+              value={lvlNameAr}
+              onChange={(e) => setLvlNameAr(e.target.value)}
+              className="h-10 w-full rounded-xl border border-sage-200 px-3 text-sm"
+            />
+          </div>
+          <div className="flex justify-end gap-2 pt-2">
+            <Button variant="outline" onClick={() => setLevelModalOpen(false)}>
+              إلغاء
+            </Button>
+            <Button type="submit">إضافة</Button>
+          </div>
+        </form>
+      </Modal>
+
+      {/* نافذة إضافة قسم */}
+      <Modal
+        open={classModalOpen}
+        onClose={() => setClassModalOpen(false)}
+        title="إنشاء قسم جديد"
+        size="sm"
+      >
+        <form onSubmit={handleCreateClass} className="space-y-3.5">
+          <div>
+            <label className="mb-1 block text-xs font-semibold">
+              المستوى الدراسي *
+            </label>
+            <select
+              value={clsLevelId}
+              onChange={(e) => setClsLevelId(e.target.value)}
+              className="h-10 w-full rounded-xl border border-sage-200 px-3 text-xs font-semibold"
+              required
+            >
+              {data.levels.map((l) => (
+                <option key={l.id} value={l.id}>
+                  {l.nameFr}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div>
+            <label className="mb-1 block text-xs font-semibold">
+              رمز القسم (مثال: CLM3) *
+            </label>
+            <input
+              type="text"
+              value={clsCode}
+              onChange={(e) => setClsCode(e.target.value)}
+              dir="ltr"
+              className="h-10 w-full rounded-xl border border-sage-200 px-3 text-left font-mono text-sm"
+              required
+            />
+          </div>
+          <div className="flex justify-end gap-2 pt-2">
+            <Button variant="outline" onClick={() => setClassModalOpen(false)}>
+              إلغاء
+            </Button>
+            <Button type="submit">إنشاء</Button>
+          </div>
+        </form>
+      </Modal>
+
+      {/* نافذة إضافة / تعديل مربية أو أستاذ */}
+      <Modal
+        open={teacherModalOpen}
+        onClose={() => setTeacherModalOpen(false)}
+        title={
+          editingTeacher
+            ? 'تعديل حساب المربية / الأستاذ'
+            : 'إنشاء حساب مربية / أستاذ'
+        }
+        size="md"
+      >
+        <form onSubmit={handleSaveTeacher} className="space-y-4">
+          <div>
+            <label className="mb-1 block text-xs font-semibold text-emerald-deep">
+              الاسم الكامل *
+            </label>
+            <input
+              type="text"
+              value={tName}
+              onChange={(e) => setTName(e.target.value)}
+              className="h-10 w-full rounded-xl border border-sage-200 px-3 text-sm"
+              required
+            />
+          </div>
+
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div>
+              <label className="mb-1 block text-xs font-semibold text-emerald-deep">
+                اسم المستخدم أو البريد {editingTeacher ? '*' : '(اختياري — يُولّد تلقائياً)'}
+              </label>
+              <input
+                type="text"
+                value={tEmail}
+                onChange={(e) => {
+                  setTEmail(e.target.value);
+                  setTUsername(e.target.value);
+                }}
+                dir="ltr"
+                placeholder="يولّد تلقائياً مثال: prof-4821"
+                className="h-10 w-full rounded-xl border border-sage-200 px-3 text-left text-sm"
+                required={Boolean(editingTeacher)}
+              />
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-semibold text-emerald-deep">
+                كلمة المرور {editingTeacher ? '(اتركها فارغة للإبقاء)' : '(اختياري — تُولّد تلقائياً)'}
+              </label>
+              <input
+                type="password"
+                value={tPassword}
+                onChange={(e) => setTPassword(e.target.value)}
+                dir="ltr"
+                placeholder="كلمة مرور عشوائية قوية تلقائياً"
+                className="h-10 w-full rounded-xl border border-sage-200 px-3 text-left text-sm"
+              />
+            </div>
+          </div>
+
+          <div>
+            <label className="mb-1.5 block text-xs font-semibold text-emerald-deep">
+              التخصص (Spécialité) *
+            </label>
+            <div className="flex flex-wrap gap-2">
+              {SPECIALTIES.map((sp) => {
+                const checked = tSpecialties.includes(sp.code);
+                return (
+                  <button
+                    key={sp.code}
+                    type="button"
+                    onClick={() => setTSpecialties([sp.code])}
+                    className={`cursor-pointer rounded-xl border px-3 py-1.5 text-xs font-semibold ${
+                      checked
+                        ? 'border-emerald-brand bg-emerald-brand text-white shadow-xs'
+                        : 'border-sage-200 bg-white text-slate-600 hover:bg-sage-50'
+                    }`}
+                  >
+                    {sp.labelAr} ({sp.code})
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <div>
+            <label className="mb-1.5 block text-xs font-semibold text-emerald-deep">
+              المستويات التي يدرسها
+            </label>
+            <div className="flex flex-wrap gap-2">
+              {data.levels.map((l) => (
+                <button
+                  key={l.id}
+                  type="button"
+                  onClick={() =>
+                    setTLevels((prev) =>
+                      prev.includes(l.code)
+                        ? prev.filter((x) => x !== l.code)
+                        : [...prev, l.code]
+                    )
+                  }
+                  className={`cursor-pointer rounded-xl border px-3 py-1.5 text-xs font-semibold ${
+                    tLevels.includes(l.code)
+                      ? 'border-gold-brand bg-gold-soft text-gold-dark'
+                      : 'border-sage-200 bg-white text-slate-600'
+                  }`}
+                >
+                  {l.nameFr}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {!editingTeacher && (
+            <div>
+              <label className="mb-1.5 block text-xs font-semibold text-emerald-deep">
+                إسناد سريع للأقسام (للتخصص الأساسي: {tSpecialties[0] ?? '—'})
+              </label>
+              <div className="flex flex-wrap gap-2">
+                {data.classes
+                  .filter(
+                    (c) =>
+                      !(
+                        c.levelCode === 'PS' &&
+                        tSpecialties[0] === 'Coran' &&
+                        !tSpecialties.includes('Arabe')
+                      )
+                  )
+                  .map((c) => (
+                    <button
+                      key={c.id}
+                      type="button"
+                      onClick={() =>
+                        setTClassIds((prev) =>
+                          prev.includes(c.id)
+                            ? prev.filter((x) => x !== c.id)
+                            : [...prev, c.id]
+                        )
+                      }
+                      className={`cursor-pointer rounded-lg border px-2.5 py-1.5 font-mono text-xs font-bold ${
+                        tClassIds.includes(c.id)
+                          ? 'border-emerald-brand bg-emerald-brand text-white'
+                          : 'border-sage-200 bg-white text-slate-600'
+                      }`}
+                    >
+                      {c.code}
+                    </button>
+                  ))}
+              </div>
+            </div>
+          )}
+
+          <div className="flex justify-end gap-2 border-t border-sage-100 pt-3">
+            <Button
+              variant="outline"
+              onClick={() => setTeacherModalOpen(false)}
+            >
+              إلغاء
+            </Button>
+            <Button type="submit">حفظ الحساب</Button>
+          </div>
+        </form>
+      </Modal>
+
+      {/* نافذة إنشاء حساب ولي أمر */}
+      <Modal
+        open={parentModalOpen}
+        onClose={() => setParentModalOpen(false)}
+        title="إنشاء حساب ولي أمر وربطه بطفل"
+        size="sm"
+      >
+        <form onSubmit={handleCreateParent} className="space-y-3.5">
+          <div>
+            <label className="mb-1 block text-xs font-semibold">
+              الطفل المرتبط *
+            </label>
+            <select
+              value={pChildId}
+              onChange={(e) => setPChildId(e.target.value)}
+              className="h-10 w-full rounded-xl border border-sage-200 px-3 text-xs font-semibold"
+              required
+            >
+              {data.children.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.fullName} — {c.classCode}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div>
+            <label className="mb-1 block text-xs font-semibold">
+              اسم ولي الأمر *
+            </label>
+            <input
+              type="text"
+              value={pName}
+              onChange={(e) => setPName(e.target.value)}
+              className="h-10 w-full rounded-xl border border-sage-200 px-3 text-sm"
+              required
+            />
+          </div>
+          <div>
+            <label className="mb-1 block text-xs font-semibold">
+              البريد الإلكتروني للدخول *
+            </label>
+            <input
+              type="email"
+              value={pEmail}
+              onChange={(e) => setPEmail(e.target.value)}
+              dir="ltr"
+              placeholder="parent@exemple.ma"
+              className="h-10 w-full rounded-xl border border-sage-200 px-3 text-left text-sm"
+              required
+            />
+          </div>
+          <div>
+            <label className="mb-1 block text-xs font-semibold">
+              كلمة المرور (تُحفظ مشفّرة) *
+            </label>
+            <input
+              type="password"
+              value={pPassword}
+              onChange={(e) => setPPassword(e.target.value)}
+              dir="ltr"
+              className="h-10 w-full rounded-xl border border-sage-200 px-3 text-left text-sm"
+              required
+            />
+          </div>
+          <div className="flex justify-end gap-2 pt-2">
+            <Button variant="outline" onClick={() => setParentModalOpen(false)}>
+              إلغاء
+            </Button>
+            <Button type="submit">إنشاء وربط الحساب</Button>
+          </div>
+        </form>
+      </Modal>
+
+      {/* نافذة عرض بيانات الدخول المولّدة تلقائياً فور تسجيل الطفل */}
+      <Modal
+        open={Boolean(createdCredModal)}
+        onClose={() => setCreatedCredModal(null)}
+        title="تم إنشاء حساب ولي الأمر تلقائياً"
+        subtitle="احفظ أو اطبع هذه البيانات — كلمة المرور محفوظة مشفّرة في قاعدة البيانات"
+        size="sm"
+      >
+        {createdCredModal && (
+          <div className="space-y-4 text-xs">
+            <div className="rounded-xl border border-sage-200 bg-sage-50 p-4 space-y-2">
+              <div>
+                <strong>الطفل:</strong> {createdCredModal.childName} ({createdCredModal.classCode})
+              </div>
+              <div className="flex items-center justify-between border-t border-sage-200 pt-2">
+                <span>اسم المستخدم (Identifiant):</span>
+                <strong className="font-mono text-sm text-emerald-deep" dir="ltr">
+                  {createdCredModal.username}
+                </strong>
+              </div>
+              <div className="flex items-center justify-between border-t border-sage-200 pt-2">
+                <span>كلمة المرور المؤقتة:</span>
+                <strong className="font-mono text-sm text-emerald-brand" dir="ltr">
+                  {createdCredModal.temporaryPassword}
+                </strong>
+              </div>
+            </div>
+            <div className="flex flex-wrap justify-end gap-2">
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => {
+                  navigator.clipboard?.writeText(
+                    `الطفل: ${createdCredModal.childName}\nاسم المستخدم: ${createdCredModal.username}\nكلمة المرور: ${createdCredModal.temporaryPassword}`
+                  );
+                  notify('تم نسخ بيانات الدخول.');
+                }}
+              >
+                <Copy className="h-3.5 w-3.5" />
+                نسخ
+              </Button>
+              <Button
+                size="sm"
+                variant="secondary"
+                onClick={() => printCredentialsBatch(data.institution, [createdCredModal])}
+              >
+                <Printer className="h-3.5 w-3.5" />
+                طباعة البطاقة PDF
+              </Button>
+              <Button size="sm" onClick={() => setCreatedCredModal(null)}>
+                تم
+              </Button>
+            </div>
+          </div>
+        )}
+      </Modal>
+
+      {/* نافذة بيانات الدخول المولّدة تلقائياً للمربية أو الأستاذ */}
+      <Modal
+        open={Boolean(createdTeacherCredModal)}
+        onClose={() => setCreatedTeacherCredModal(null)}
+        title="تم إنشاء حساب الأستاذ(ة) تلقائياً"
+        subtitle="كلمة المرور محفوظة مشفّرة في قاعدة البيانات ويمكن للأستاذ تغييرها بعد الدخول"
+        size="sm"
+      >
+        {createdTeacherCredModal && (
+          <div className="space-y-4 text-xs">
+            <div className="space-y-2 rounded-xl border border-sage-200 bg-sage-50 p-4">
+              <div>
+                <strong>الأستاذ(ة):</strong> {createdTeacherCredModal.fullName} (
+                {createdTeacherCredModal.specialties.join(' / ')})
+              </div>
+              <div className="flex items-center justify-between border-t border-sage-200 pt-2">
+                <span>اسم المستخدم:</span>
+                <strong className="font-mono text-sm text-emerald-deep" dir="ltr">
+                  {createdTeacherCredModal.username}
+                </strong>
+              </div>
+              <div className="flex items-center justify-between border-t border-sage-200 pt-2">
+                <span>كلمة المرور الأولية:</span>
+                <strong className="font-mono text-sm text-emerald-brand" dir="ltr">
+                  {createdTeacherCredModal.temporaryPassword}
+                </strong>
+              </div>
+            </div>
+            <div className="flex flex-wrap justify-end gap-2">
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => {
+                  navigator.clipboard?.writeText(
+                    `الأستاذ(ة): ${createdTeacherCredModal.fullName}\nاسم المستخدم: ${createdTeacherCredModal.username}\nكلمة المرور: ${createdTeacherCredModal.temporaryPassword}`
+                  );
+                  notify('تم نسخ بيانات دخول الأستاذ(ة).');
+                }}
+              >
+                <Copy className="h-3.5 w-3.5" />
+                نسخ
+              </Button>
+              <Button
+                size="sm"
+                variant="secondary"
+                onClick={() =>
+                  printTeacherCredentialsBatch(data.institution, [
+                    createdTeacherCredModal,
+                  ])
+                }
+              >
+                <Printer className="h-3.5 w-3.5" />
+                طباعة البطاقة PDF
+              </Button>
+              <Button size="sm" onClick={() => setCreatedTeacherCredModal(null)}>
+                تم
+              </Button>
+            </div>
+          </div>
+        )}
+      </Modal>
+
+      {/* نافذة تفاصيل تقويم مسجل */}
+      <Modal
+        open={Boolean(detailModal)}
+        onClose={() => setDetailModal(null)}
+        title={
+          detailModal
+            ? `${detailModal.summary.childName} — ${detailModal.summary.specialty} (${detailModal.summary.periodNameFr})`
+            : ''
+        }
+        subtitle={
+          detailModal
+            ? `القسم: ${detailModal.summary.classCode} • المربية: ${detailModal.summary.teacherName}`
+            : undefined
+        }
+        size="lg"
+      >
+        {detailModal && (
+          <div className="space-y-4 text-xs">
+            <div className="divide-y divide-sage-100 rounded-xl border border-sage-200">
+              {detailModal.results.map((r) => {
+                const meta = getStatusMeta(r.scale_type, r.status);
+                return (
+                  <div
+                    key={r.skill_id}
+                    className="flex items-center justify-between gap-3 px-4 py-2.5"
+                  >
+                    <div>
+                      <div className="text-[10px] text-slate-400">
+                        {r.domain_ar}
+                      </div>
+                      <div className="font-semibold text-slate-800">
+                        {r.title_ar}
+                      </div>
+                    </div>
+                    <span
+                      className={`rounded-full border px-2.5 py-0.5 font-bold ${meta.badgeClass}`}
+                    >
+                      {meta.labelAr}
+                    </span>
+                  </div>
+                );
+              })}
+            </div>
+
+            {(detailModal.summary.generalNotes ||
+              detailModal.summary.difficulties ||
+              detailModal.summary.supportNeeded ||
+              detailModal.summary.recommendations) && (
+              <div className="space-y-2 rounded-xl bg-ivory p-4">
+                {detailModal.summary.generalNotes && (
+                  <p>
+                    <strong>ملاحظات عامة:</strong>{' '}
+                    {detailModal.summary.generalNotes}
+                  </p>
+                )}
+                {detailModal.summary.difficulties && (
+                  <p>
+                    <strong>الصعوبات المسجلة:</strong>{' '}
+                    {detailModal.summary.difficulties}
+                  </p>
+                )}
+                {detailModal.summary.supportNeeded && (
+                  <p>
+                    <strong>جوانب الدعم:</strong>{' '}
+                    {detailModal.summary.supportNeeded}
+                  </p>
+                )}
+                {detailModal.summary.recommendations && (
+                  <p>
+                    <strong>التوصيات التربوية:</strong>{' '}
+                    {detailModal.summary.recommendations}
+                  </p>
+                )}
+              </div>
+            )}
+          </div>
+        )}
+      </Modal>
+    </div>
+  );
+}

@@ -1,0 +1,28 @@
+# Dependencies & build output
+node_modules/
+dist/
+*.tsbuildinfo
+
+# Local SQLite database files (keep real data out of public git commits)
+data/*.sqlite
+data/*.sqlite-wal
+data/*.sqlite-shm
+*.sqlite*
+*.db
+backups/
+
+# Environment files & secrets (never commit!)
+.env
+.env.local
+.env.production
+.env.production.local
+.env.*.local
+env/
+*.pem
+*.key
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

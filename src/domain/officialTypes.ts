@@ -1,0 +1,743 @@
+export type UserRole = 'admin' | 'teacher' | 'parent';
+
+export type Specialty = 'Arabe' | 'Français' | 'Anglais' | 'Coran';
+
+export type ScaleType = 'skill_3' | 'value_2' | 'quran_3';
+
+/**
+ * حالات التقويم المعتمدة حصرياً (3 مستويات فقط للمهارات العادية، و3 مستويات لسور القرآن).
+ */
+export type EvaluationStatus = 'acquired' | 'in_progress' | 'not_acquired';
+
+export const SPECIALTIES: ReadonlyArray<{
+  code: Specialty;
+  labelAr: string;
+  labelFr: string;
+}> = [
+  { code: 'Arabe', labelAr: 'اللغة العربية والمرجع التربوي', labelFr: 'Arabe & Référentiel' },
+  { code: 'Français', labelAr: 'اللغة الفرنسية', labelFr: 'Français' },
+  { code: 'Anglais', labelAr: 'اللغة الإنجليزية', labelFr: 'Anglais' },
+  { code: 'Coran', labelAr: 'القرآن الكريم والأدعية', labelFr: 'Coran & Invocations' },
+];
+
+export interface ScaleOptionMeta {
+  value: EvaluationStatus;
+  labelAr: string;
+  labelFr: string;
+  activeClass: string;
+  badgeClass: string;
+  dotColor: string;
+}
+
+/**
+ * خيارات وألوان التقويم الرسمية حسب نوع المجال:
+ * - الأخضر: مكتسب / حفظها وأتقنها
+ * - البرتقالي: في طور الاكتساب / في طور الحفظ
+ * - الأحمر: غير مكتسب / لم يحفظها
+ */
+export function getScaleOptions(scaleType: ScaleType): ScaleOptionMeta[] {
+  if (scaleType === 'quran_3') {
+    return [
+      {
+        value: 'acquired',
+        labelAr: 'حفظها وأتقنها',
+        labelFr: 'Mémorisée et maîtrisée',
+        activeClass: 'bg-[#15803d] text-white border-[#15803d] shadow-xs',
+        badgeClass: 'bg-[#dcfce7] text-[#15803d] border-[#86efac]',
+        dotColor: '#15803d',
+      },
+      {
+        value: 'in_progress',
+        labelAr: 'في طور الحفظ',
+        labelFr: 'En cours de mémorisation',
+        activeClass: 'bg-[#ea580c] text-white border-[#ea580c] shadow-xs',
+        badgeClass: 'bg-[#ffedd5] text-[#c2410c] border-[#fdba74]',
+        dotColor: '#ea580c',
+      },
+      {
+        value: 'not_acquired',
+        labelAr: 'لم يحفظها',
+        labelFr: 'Non mémorisée',
+        activeClass: 'bg-[#dc2626] text-white border-[#dc2626] shadow-xs',
+        badgeClass: 'bg-[#fee2e2] text-[#b91c1c] border-[#fca5a5]',
+        dotColor: '#dc2626',
+      },
+    ];
+  }
+
+  const threeOptions: ScaleOptionMeta[] = [
+    {
+      value: 'acquired',
+      labelAr: 'مكتسب',
+      labelFr: 'Acquis',
+      activeClass: 'bg-[#15803d] text-white border-[#15803d] shadow-xs',
+      badgeClass: 'bg-[#dcfce7] text-[#15803d] border-[#86efac]',
+      dotColor: '#15803d',
+    },
+    {
+      value: 'in_progress',
+      labelAr: 'في طور الاكتساب',
+      labelFr: "En cours d'acquisition",
+      activeClass: 'bg-[#ea580c] text-white border-[#ea580c] shadow-xs',
+      badgeClass: 'bg-[#ffedd5] text-[#c2410c] border-[#fdba74]',
+      dotColor: '#ea580c',
+    },
+    {
+      value: 'not_acquired',
+      labelAr: 'غير مكتسب',
+      labelFr: 'Non acquis',
+      activeClass: 'bg-[#dc2626] text-white border-[#dc2626] shadow-xs',
+      badgeClass: 'bg-[#fee2e2] text-[#b91c1c] border-[#fca5a5]',
+      dotColor: '#dc2626',
+    },
+  ];
+
+  if (scaleType === 'value_2') {
+    return threeOptions.filter((o) => o.value !== 'in_progress');
+  }
+
+  return threeOptions;
+}
+
+export function getStatusMeta(
+  scaleType: ScaleType,
+  status: EvaluationStatus
+): ScaleOptionMeta {
+  const opts = getScaleOptions(scaleType);
+  return opts.find((o) => o.value === status) ?? opts[0];
+}
+
+export interface InstitutionSettingsDto {
+  nameAr: string;
+  nameFr: string;
+  nameEn: string;
+  address: string;
+  logoDataUrl: string | null;
+  updatedAt?: string;
+}
+
+export interface TeacherGeneratedCredentialDto {
+  teacherId: string;
+  fullName: string;
+  username: string;
+  specialties: Specialty[];
+  classes: string[];
+  temporaryPassword: string | null;
+}
+
+export type ParentReaction = 'happy' | 'neutral' | 'concerned' | 'grateful';
+
+export interface ParentFeedbackDto {
+  reaction: ParentReaction;
+  comment: string;
+  updatedAt?: string;
+}
+
+export interface AlertSettingsDto {
+  minEvaluatedForAlert: number;
+  supportNotAcquiredMin: number;
+  intensiveNotAcquiredMin: number;
+  urgentNotAcquiredMin: number;
+  urgentNotAcquiredRatio: number;
+  classWeaknessRatio: number;
+  updatedAt?: string;
+}
+
+export interface ChildPeriodComparisonDto {
+  periodSnapshots: Array<{
+    periodId: string;
+    code: string;
+    nameFr: string;
+    nameAr: string;
+    evaluatedCount: number;
+    acquiredCount: number;
+    inProgressCount: number;
+    notAcquiredCount: number;
+    progressPercent: number;
+  }>;
+  improvedToInProgress: Array<{
+    skillId: string;
+    title: string;
+    domainTitle: string;
+    fromPeriod: string;
+    toPeriod: string;
+  }>;
+  newlyAcquired: Array<{
+    skillId: string;
+    title: string;
+    domainTitle: string;
+    fromStatus: EvaluationStatus;
+    fromPeriod: string;
+    toPeriod: string;
+  }>;
+  noProgressYet: Array<{
+    skillId: string;
+    title: string;
+    domainTitle: string;
+    fromPeriod: string;
+    toPeriod: string;
+  }>;
+  improvedDomains: Array<{
+    domainId: string;
+    domainTitle: string;
+    fromPercent: number;
+    toPercent: number;
+    delta: number;
+  }>;
+  domainsNeedingFollowUp: Array<{
+    domainId: string;
+    domainTitle: string;
+    notAcquiredCount: number;
+    latestPercent: number;
+  }>;
+}
+
+export interface AdminAnalyticsResponse {
+  alertSettings: AlertSettingsDto;
+  schoolYear?: { id: string; label: string };
+  overview: {
+    totalChildren: number;
+    evaluatedChildrenCount: number;
+    completedFormsCount: number;
+    partiallyCompletedFormsCount: number;
+    inProgressFormsCount: number;
+    incompleteFormsCount: number;
+    totalEvaluatedSkills: number;
+    acquiredCount: number;
+    inProgressCount: number;
+    notAcquiredCount: number;
+    acquiredPercent: number;
+    inProgressPercent: number;
+    notAcquiredPercent: number;
+  } | null;
+  byLevel: Array<{
+    code: string;
+    name: string;
+    evaluated: number;
+    acquired: number;
+    inProgress: number;
+    notAcquired: number;
+    acquiredPercent: number;
+    inProgressPercent: number;
+    notAcquiredPercent: number;
+  }>;
+  byClass: Array<{
+    classId: string;
+    code: string;
+    levelCode: string;
+    evaluated: number;
+    acquired: number;
+    inProgress: number;
+    notAcquired: number;
+    acquiredPercent: number;
+    inProgressPercent: number;
+    notAcquiredPercent: number;
+  }>;
+  bySpecialty: Array<{
+    specialty: Specialty;
+    evaluated: number;
+    acquired: number;
+    inProgress: number;
+    notAcquired: number;
+    acquiredPercent: number;
+    inProgressPercent: number;
+    notAcquiredPercent: number;
+  }>;
+  byDomain: Array<{
+    domainId: string;
+    title: string;
+    specialty: Specialty;
+    evaluated: number;
+    acquired: number;
+    inProgress: number;
+    notAcquired: number;
+    acquiredPercent: number;
+    inProgressPercent: number;
+    notAcquiredPercent: number;
+  }>;
+  collectiveWeaknesses: Array<{
+    classId: string;
+    classCode: string;
+    levelCode: string;
+    specialty: Specialty;
+    domainId: string;
+    domainTitle: string;
+    affectedCount: number;
+    totalEvaluatedChildren: number;
+    affectedPercent: number;
+    affectedChildren: Array<{ childId: string; childName: string; skills: string[] }>;
+    topUnacquiredSkills: Array<{ title: string; count: number }>;
+  }>;
+  followUpList: Array<{
+    childId: string;
+    childName: string;
+    levelId: string;
+    levelCode: string;
+    levelNameFr: string;
+    classId: string;
+    classCode: string;
+    specialty: Specialty;
+    domainId: string;
+    domainTitle: string;
+    unacquiredSkills: string[];
+    unacquiredCount: number;
+    evaluatedCount: number;
+    previousPeriodSummary: string | null;
+    teacherName: string;
+    lastAssessmentDate: string;
+    priority: 'urgent' | 'intensive' | 'support' | 'normal';
+    priorityLabelAr: string;
+    priorityRank: number;
+  }>;
+}
+
+export interface AdminActivityResponse {
+  parentActivities: Array<{
+    parentId: string;
+    fullName: string;
+    username: string;
+    children: Array<{ id: string; fullName: string; classCode: string }>;
+    lastLogin: string | null;
+    lastLogout: string | null;
+    openedReport: boolean;
+    openedCurrentPeriod: boolean;
+    lastReportViewAt: string | null;
+    reportViewCount: number;
+    latestFeedback: {
+      reaction: ParentReaction;
+      comment: string;
+      childName: string;
+      periodNameFr: string;
+      updatedAt: string;
+    } | null;
+  }>;
+  teacherActivities: Array<{
+    teacherId: string;
+    fullName: string;
+    username: string;
+    specialties: Specialty[];
+    lastLogin: string | null;
+    savedAssessmentsCount: number;
+    recentWork: Array<{
+      eventType: string;
+      specialty: string | null;
+      childName: string;
+      periodNameFr: string;
+      at: string;
+    }>;
+  }>;
+  feedbackList: Array<{
+    id: string;
+    parentId: string;
+    parentName: string;
+    childId: string;
+    childName: string;
+    classCode: string;
+    periodNameFr: string;
+    schoolYearLabel: string;
+    reaction: ParentReaction;
+    comment: string;
+    updatedAt: string;
+  }>;
+}
+
+export interface GeneratedCredentialDto {
+  childId: string;
+  childName: string;
+  levelCode: string;
+  levelNameFr: string;
+  classCode: string;
+  parentId: string;
+  parentFullName: string;
+  username: string;
+  email: string | null;
+  temporaryPassword: string | null;
+}
+
+export type CompletionStatusCode =
+  | 'en_cours'
+  | 'partiellement_complete'
+  | 'complete';
+
+export interface ReportContributorDto {
+  teacherId: string;
+  teacherName: string;
+  specialty: Specialty;
+  evaluatedDomains: string[];
+  evaluatedCount: number;
+  updatedAt: string;
+  generalNotes: string;
+  difficulties: string;
+  supportNeeded: string;
+  recommendations: string;
+}
+
+export interface CollaborativeReportStatusDto {
+  childId: string;
+  childName: string;
+  classId: string;
+  classCode: string;
+  levelCode: string;
+  levelNameFr: string;
+  schoolYearId: string;
+  periodId: string;
+  periodNameFr: string;
+  periodNameAr: string;
+  status: CompletionStatusCode;
+  labelFr: string;
+  labelAr: string;
+  completedCount: number;
+  totalAssignedCount: number;
+  slots: Array<{
+    specialty: Specialty;
+    teacherId: string;
+    teacherName: string;
+    completed: boolean;
+    evaluatedCount: number;
+    updatedAt: string | null;
+  }>;
+}
+
+export interface AuthUser {
+  id: string;
+  email: string | null;
+  username: string | null;
+  fullName: string;
+  role: UserRole;
+  specialties: Specialty[];
+  levels: string[];
+  isActive: boolean;
+  createdAt: string;
+}
+
+export interface SchoolYearDto {
+  id: string;
+  label: string;
+  isActive: boolean;
+}
+
+export interface PeriodDto {
+  id: string;
+  schoolYearId?: string;
+  code: string;
+  nameFr: string;
+  nameAr: string;
+  sortOrder?: number;
+  isActive?: boolean;
+}
+
+export interface LevelDto {
+  id: string;
+  code: string;
+  nameFr: string;
+  nameAr: string;
+  sortOrder: number;
+}
+
+export interface ClassDto {
+  id: string;
+  code: string;
+  name: string;
+  levelId: string;
+  levelCode: string;
+  levelNameFr: string;
+  levelNameAr: string;
+  childCount: number;
+}
+
+export interface AssignmentDto {
+  id: string;
+  teacherId: string;
+  teacherName: string;
+  classId: string;
+  classCode: string;
+  levelCode: string;
+  specialty: Specialty;
+}
+
+export interface ChildDto {
+  id: string;
+  fullName: string;
+  classId: string;
+  classCode: string;
+  className: string;
+  levelId: string;
+  levelCode: string;
+  levelNameFr: string;
+  levelNameAr: string;
+  photoUrl: string | null;
+  parents?: Array<{
+    id: string;
+    fullName: string;
+    email: string | null;
+    username: string | null;
+  }>;
+  allowedSpecialties?: Specialty[];
+}
+
+export interface TeacherDto extends AuthUser {
+  assignments: AssignmentDto[];
+}
+
+export interface ParentDto extends AuthUser {
+  children: Array<{ id: string; fullName: string; classCode: string }>;
+}
+
+export interface DomainDto {
+  id: string;
+  specialty: Specialty;
+  titleAr: string;
+  titleFr: string;
+  descriptionAr: string;
+  scaleType: ScaleType;
+  sortOrder: number;
+  isActive: boolean;
+  subdomains?: SubdomainDto[];
+  skills?: SkillDto[];
+}
+
+export interface SubdomainDto {
+  id: string;
+  domainId: string;
+  titleAr: string;
+  titleFr: string;
+  descriptionAr: string;
+  sortOrder: number;
+  isActive: boolean;
+  skills?: SkillDto[];
+}
+
+export interface SkillDto {
+  id: string;
+  domainId: string;
+  subdomainId: string | null;
+  levelId: string | null;
+  targetLevels: string[];
+  titleAr: string;
+  titleFr: string;
+  descriptionAr: string;
+  supportTipAr: string;
+  sortOrder: number;
+  isActive: boolean;
+}
+
+export interface AssessmentSummaryDto {
+  id: string;
+  childId: string;
+  childName: string;
+  classId: string;
+  classCode: string;
+  levelCode: string;
+  levelNameFr: string;
+  teacherId: string;
+  teacherName: string;
+  schoolYearId: string;
+  schoolYearLabel: string;
+  periodId: string;
+  periodNameFr: string;
+  periodNameAr: string;
+  specialty: Specialty;
+  generalNotes: string;
+  difficulties: string;
+  supportNeeded: string;
+  recommendations: string;
+  shareWithParent: boolean;
+  resultCount: number;
+  acquiredCount: number;
+  inProgressCount?: number;
+  notAcquiredCount?: number;
+  updatedAt: string;
+}
+
+export interface AdminBootstrapResponse {
+  institution: InstitutionSettingsDto;
+  schoolYears: SchoolYearDto[];
+  periods: PeriodDto[];
+  levels: LevelDto[];
+  classes: ClassDto[];
+  assignments: AssignmentDto[];
+  children: ChildDto[];
+  teachers: TeacherDto[];
+  parents: ParentDto[];
+  domains: DomainDto[];
+  subdomains: SubdomainDto[];
+  skills: SkillDto[];
+  assessments: AssessmentSummaryDto[];
+  collaborativeReports: CollaborativeReportStatusDto[];
+}
+
+export interface TeacherWorkspaceResponse {
+  teacher: AuthUser;
+  activeSchoolYear: { id: string; label: string };
+  periods: PeriodDto[];
+  assignments: Array<{
+    classId: string;
+    classCode: string;
+    className: string;
+    levelId: string;
+    levelCode: string;
+    levelNameFr: string;
+    levelNameAr: string;
+    specialty: Specialty;
+  }>;
+  children: ChildDto[];
+  domains: Array<
+    DomainDto & {
+      subdomains: Array<SubdomainDto & { skills: SkillDto[] }>;
+      skills: SkillDto[];
+    }
+  >;
+  savedAssessments: Array<{
+    id: string;
+    childId: string;
+    periodId: string;
+    specialty: Specialty;
+    updatedAt: string;
+    evaluatedCount: number;
+  }>;
+}
+
+export interface ParentEvaluatedSkillDto {
+  id: string;
+  titleAr: string;
+  titleFr: string;
+  descriptionAr: string;
+  supportTipAr: string;
+  status: EvaluationStatus;
+}
+
+export interface ParentSubdomainReportDto {
+  id: string;
+  titleAr: string;
+  titleFr: string;
+  descriptionAr: string;
+  skills: ParentEvaluatedSkillDto[];
+}
+
+export interface ParentDomainSummaryStatsDto {
+  evaluatedCount: number;
+  acquiredCount: number;
+  inProgressCount: number;
+  notAcquiredCount: number;
+  progressPercent: number;
+  calculationExplanation: string;
+  skillsNeedingSupport: Array<{
+    id: string;
+    titleAr: string;
+    status: EvaluationStatus;
+    supportTipAr: string;
+  }>;
+}
+
+export interface ParentDomainReportDto {
+  id: string;
+  titleAr: string;
+  titleFr: string;
+  descriptionAr: string;
+  scaleType: ScaleType;
+  subdomains: ParentSubdomainReportDto[];
+  summary: ParentDomainSummaryStatsDto;
+}
+
+export interface ParentGeneralSummaryDto {
+  hasAnyEvaluation: boolean;
+  totalEvaluatedSkills: number;
+  acquiredCount: number;
+  inProgressCount: number;
+  notAcquiredCount: number;
+  overallProgressPercent: number;
+  calculationExplanation: string;
+  progressingDomains: Array<{
+    id: string;
+    titleAr: string;
+    progressPercent: number;
+    acquiredCount: number;
+    evaluatedCount: number;
+  }>;
+  domainsNeedingSupport: Array<{
+    id: string;
+    titleAr: string;
+    notAcquiredCount: number;
+    inProgressCount: number;
+  }>;
+  skillsInTraining: Array<{
+    id: string;
+    titleAr: string;
+    domainTitleAr: string;
+    supportTipAr: string;
+  }>;
+  skillsNeedingSupport: Array<{
+    id: string;
+    titleAr: string;
+    domainTitleAr: string;
+    supportTipAr: string;
+  }>;
+  quranSummary: {
+    evaluatedCount: number;
+    memorizedCount: number;
+    inProgressCount: number;
+    notMemorizedCount: number;
+  };
+  educatorObservations: Array<{
+    specialty: Specialty;
+    teacherName: string;
+    generalNotes: string;
+    difficulties: string;
+    supportNeeded: string;
+    recommendations: string;
+  }>;
+  familyRecommendations: string[];
+}
+
+export interface ParentPortalResponse {
+  institution: InstitutionSettingsDto;
+  schoolYears: SchoolYearDto[];
+  selectedSchoolYearId: string;
+  children: Array<{
+    id: string;
+    fullName: string;
+    photoUrl: string | null;
+    classCode: string;
+    className: string;
+    levelCode: string;
+    levelNameFr: string;
+    levelNameAr: string;
+  }>;
+  activeSchoolYear: { id: string; label: string };
+  periods: PeriodDto[];
+  selectedChild: {
+    id: string;
+    fullName: string;
+    photoUrl: string | null;
+    classCode: string;
+    className: string;
+    levelCode: string;
+    levelNameFr: string;
+    levelNameAr: string;
+  } | null;
+  selectedPeriodId: string | null;
+  generalSummary: ParentGeneralSummaryDto | null;
+  periodComparison?: ChildPeriodComparisonDto;
+  feedback?: ParentFeedbackDto | null;
+  contributors: ReportContributorDto[];
+  completion?: {
+    status: CompletionStatusCode;
+    labelFr: string;
+    labelAr: string;
+    completedCount: number;
+    totalAssignedCount: number;
+  };
+  sections: Array<{
+    specialty: Specialty;
+    evaluated: boolean;
+    teacherName: string | null;
+    updatedAt: string | null;
+    domains: ParentDomainReportDto[];
+    notes: {
+      generalNotes: string;
+      difficulties: string;
+      supportNeeded: string;
+      recommendations: string;
+    } | null;
+  }>;
+}
