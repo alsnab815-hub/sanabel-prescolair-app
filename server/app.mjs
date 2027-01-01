@@ -11,9 +11,11 @@ import {
   buildSecurityHeaders,
   buildSessionCookie,
   createLoginRateLimiter,
+  generateChildPin,
   generateParentUsername,
   generateSessionToken,
   generateStrongTempPassword,
+  generateTeacherPin,
   generateTeacherUsername,
   getClientIp,
   hashPassword,
@@ -1455,8 +1457,8 @@ export function createSanabelRequestHandler(dbOrRaw, options = {}) {
 
             if (!parent) {
               const parentId = uid('usr');
-              const username = await generateParentUsername(db);
-              temporaryPassword = generateStrongTempPassword(10);
+              const username = await generateParentUsername(db, ch.full_name);
+              temporaryPassword = generateChildPin();
               const parentFullName = `ولي أمر ${ch.full_name}`;
               await db.run(
                 `INSERT INTO users (id, email, username, password_hash, full_name, role)
@@ -1467,9 +1469,10 @@ export function createSanabelRequestHandler(dbOrRaw, options = {}) {
               , parentId, ch.id);
               parent = { id: parentId, full_name: parentFullName, username, email: null };
             } else if (resetPasswords) {
-              temporaryPassword = generateStrongTempPassword(10);
+              temporaryPassword = generateChildPin();
               await db.run('UPDATE users SET password_hash = ?, is_active = TRUE WHERE id = ?', hashPassword(temporaryPassword),
                 parent.id);
+              await db.run('DELETE FROM sessions WHERE user_id = ?', parent.id);
             }
 
             out.push({
@@ -1496,22 +1499,31 @@ export function createSanabelRequestHandler(dbOrRaw, options = {}) {
         return;
       }
 
-      // إعادة تعيين كلمة مرور ولي أمر واحد من طرف الإدارة
+      // إعادة تعيين كلمة مرور ولي أمر واحد من طرف الإدارة (4 أرقام فقط + إلغاء الجلسات القديمة + سجل العمليات)
       const parentResetMatch = pathname.match(/^\/api\/admin\/parents\/([^/]+)\/reset-password$/);
       if (parentResetMatch && method === 'POST') {
-        await requireRole(req, 'admin');
+        const { row: adminUser } = await requireRole(req, 'admin');
         const id = parentResetMatch[1];
         const b = await readJsonBody(req);
         const existing = await db.get("SELECT * FROM users WHERE id = ? AND role = 'parent'", id);
         if (!existing) throw new HttpError(404, 'حساب ولي الأمر غير موجود.');
 
         const tempPwd =
-          b.password && String(b.password).length >= 6
-            ? String(b.password)
-            : generateStrongTempPassword(10);
+          b.password && /^\d{4}$/.test(String(b.password).trim())
+            ? String(b.password).trim()
+            : generateChildPin();
 
-        await db.run('UPDATE users SET password_hash = ?, is_active = TRUE WHERE id = ?', hashPassword(tempPwd),
-          id);
+        await runInTransaction(db, async () => {
+          await db.run('UPDATE users SET password_hash = ?, is_active = TRUE WHERE id = ?', hashPassword(tempPwd),
+            id);
+          await db.run('DELETE FROM sessions WHERE user_id = ?', id);
+        });
+        await logActivity(db, {
+          userId: adminUser.id,
+          role: 'admin',
+          eventType: 'admin_parent_password_reset',
+          metadata: { targetUserId: id, targetUsername: existing.username || existing.email || '' },
+        });
         sendJson(res, 200, {
           ok: true,
           parentId: id,
@@ -1810,8 +1822,8 @@ export function createSanabelRequestHandler(dbOrRaw, options = {}) {
             };
           } else if (autoGenerate) {
             const parentId = uid('usr');
-            const username = await generateParentUsername(db);
-            const tempPwd = generateStrongTempPassword(10);
+            const username = await generateParentUsername(db, fullName);
+            const tempPwd = generateChildPin();
             await db.run(
               `INSERT INTO users (id, email, username, password_hash, full_name, role)
                VALUES (?, NULL, ?, ?, ?, 'parent')`
@@ -1930,9 +1942,10 @@ export function createSanabelRequestHandler(dbOrRaw, options = {}) {
           for (const t of teachers) {
             let temporaryPassword = null;
             if (resetPasswords) {
-              temporaryPassword = generateStrongTempPassword(10);
+              temporaryPassword = generateTeacherPin();
               await db.run('UPDATE users SET password_hash = ?, is_active = TRUE WHERE id = ?', hashPassword(temporaryPassword),
                 t.id);
+              await db.run('DELETE FROM sessions WHERE user_id = ?', t.id);
             }
             const classes = (await db.all(
                 `SELECT c.code FROM teacher_assignments ta JOIN classes c ON c.id = ta.class_id WHERE ta.teacher_id = ?`
@@ -1960,17 +1973,26 @@ export function createSanabelRequestHandler(dbOrRaw, options = {}) {
 
       const teacherResetMatch = pathname.match(/^\/api\/admin\/teachers\/([^/]+)\/reset-password$/);
       if (teacherResetMatch && method === 'POST') {
-        await requireRole(req, 'admin');
+        const { row: adminUser } = await requireRole(req, 'admin');
         const id = teacherResetMatch[1];
         const b = await readJsonBody(req);
         const existing = await db.get("SELECT * FROM users WHERE id = ? AND role = 'teacher'", id);
         if (!existing) throw new HttpError(404, 'حساب الأستاذ غير موجود.');
         const tempPwd =
-          b.password && String(b.password).length >= 6
-            ? String(b.password)
-            : generateStrongTempPassword(10);
-        await db.run('UPDATE users SET password_hash = ?, is_active = TRUE WHERE id = ?', hashPassword(tempPwd),
-          id);
+          b.password && /^\d{5}$/.test(String(b.password).trim())
+            ? String(b.password).trim()
+            : generateTeacherPin();
+        await runInTransaction(db, async () => {
+          await db.run('UPDATE users SET password_hash = ?, is_active = TRUE WHERE id = ?', hashPassword(tempPwd),
+            id);
+          await db.run('DELETE FROM sessions WHERE user_id = ?', id);
+        });
+        await logActivity(db, {
+          userId: adminUser.id,
+          role: 'admin',
+          eventType: 'admin_teacher_password_reset',
+          metadata: { targetUserId: id, targetName: existing.full_name },
+        });
         sendJson(res, 200, {
           ok: true,
           teacherId: id,
@@ -1983,20 +2005,20 @@ export function createSanabelRequestHandler(dbOrRaw, options = {}) {
 
       // --- إدارة المربيات والأساتذة وإسناد الأقسام (مع التوليد التلقائي الآمن لبيانات الدخول) ---
       if (pathname === '/api/admin/teachers' && method === 'POST') {
-        await requireRole(req, 'admin');
+        const { row: adminUser } = await requireRole(req, 'admin');
         const b = await readJsonBody(req);
         const fullName = String(b.fullName || '').trim();
         const rawEmailInput = normalizeLoginIdentifier(b.email || '');
         const email = rawEmailInput && rawEmailInput.includes('@') ? rawEmailInput : null;
         const autoGenerate = b.autoGenerate !== false;
-        const rawUsername = normalizeLoginIdentifier(b.username || '') || rawEmailInput || '';
-        const username = rawUsername || (autoGenerate ? await generateTeacherUsername(db) : '');
-        const rawPassword = String(b.password || '');
+        const rawUsername = String(b.username || '').replace(/[\u200B-\u200F\uFEFF]/g, '').trim().replace(/\s+/g, ' ') || email || '';
+        const username = rawUsername || (autoGenerate ? await generateTeacherUsername(db, fullName) : '');
+        const rawPassword = String(b.password || '').trim();
         const password =
-          rawPassword.length >= 6
+          rawPassword.length >= 5
             ? rawPassword
             : !rawPassword && autoGenerate
-              ? generateStrongTempPassword(10)
+              ? generateTeacherPin()
               : rawPassword;
         const specialties = Array.isArray(b.specialties)
           ? b.specialties.filter((s) => VALID_SPECIALTIES.includes(s))
@@ -2004,10 +2026,10 @@ export function createSanabelRequestHandler(dbOrRaw, options = {}) {
         const levels = Array.isArray(b.levels) ? b.levels : [];
         const assignments = Array.isArray(b.assignments) ? b.assignments : [];
 
-        if (!fullName || !username || password.length < 6) {
+        if (!fullName || !username || password.length < 5) {
           throw new HttpError(
             400,
-            'يرجى إدخال الاسم الكامل، وكلمة مرور لا تقل عن 6 أحرف (أو تركها للتوليد التلقائي).'
+            'يرجى إدخال الاسم الكامل، وكلمة مرور من 5 أرقام على الأقل (أو تركها للتوليد التلقائي من 5 أرقام).'
           );
         }
         if (specialties.length === 0) {
@@ -2016,7 +2038,7 @@ export function createSanabelRequestHandler(dbOrRaw, options = {}) {
 
         const dup = await db.get(
             'SELECT id FROM users WHERE (email IS NOT NULL AND LOWER(email) = ?) OR LOWER(username) = ?'
-          , email || '__none__', username);
+          , email || '__none__', username.toLowerCase());
         if (dup) throw new HttpError(400, 'بيانات الدخول مستعملة مسبقاً لحساب آخر.');
 
         const created = await runInTransaction(db, async () => {
@@ -2059,6 +2081,13 @@ export function createSanabelRequestHandler(dbOrRaw, options = {}) {
               temporaryPassword: password,
             },
           };
+        });
+
+        await logActivity(db, {
+          userId: adminUser.id,
+          role: 'admin',
+          eventType: 'admin_teacher_created',
+          metadata: { targetUserId: created.id, targetName: fullName, specialties },
         });
 
         sendJson(res, 201, created);
@@ -2131,9 +2160,10 @@ export function createSanabelRequestHandler(dbOrRaw, options = {}) {
             await db.run('DELETE FROM sessions WHERE user_id = ?', id);
           }
 
-          if (b.password && String(b.password).length >= 6) {
-            await db.run('UPDATE users SET password_hash = ? WHERE id = ?', hashPassword(String(b.password)),
+          if (b.password && String(b.password).trim().length >= 5) {
+            await db.run('UPDATE users SET password_hash = ? WHERE id = ?', hashPassword(String(b.password).trim()),
               id);
+            await db.run('DELETE FROM sessions WHERE user_id = ?', id);
           }
 
           // مزامنة الإسنادات مع التخصصات الجديدة: لا يُسمح ببقاء إسناد لتخصص لم يعد في حساب الأستاذ
@@ -2322,9 +2352,10 @@ export function createSanabelRequestHandler(dbOrRaw, options = {}) {
             await db.run('DELETE FROM sessions WHERE user_id = ?', id);
           }
 
-          if (b.password && String(b.password).length >= 6) {
-            await db.run('UPDATE users SET password_hash = ? WHERE id = ?', hashPassword(String(b.password)),
+          if (b.password && String(b.password).trim().length >= 5) {
+            await db.run('UPDATE users SET password_hash = ? WHERE id = ?', hashPassword(String(b.password).trim()),
               id);
+            await db.run('DELETE FROM sessions WHERE user_id = ?', id);
           }
 
           if (Array.isArray(b.childIds)) {

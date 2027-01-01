@@ -54,13 +54,47 @@ export function generateStrongTempPassword(length = 10) {
 }
 
 /**
- * توليد اسم مستخدم فريد لولي الأمر مرتبط بالطفل (دون عناوين بريد وهمية).
+ * توليد كلمة مرور رقمية فقط (4 أرقام للأطفال / 5 أرقام للمربيات والأساتذة)
+ * سهلة القراءة والحفظ والطباعة دون حروف أو رموز، وتُشفّر بـ scrypt قبل الحفظ.
  */
-export async function generateParentUsername(dbOrRaw) {
-  const db = ensureDbClient(dbOrRaw);
+export function generateNumericPin(digits = 4) {
+  const min = Math.pow(10, digits - 1);
+  const max = Math.pow(10, digits);
+  return String(crypto.randomInt(min, max));
+}
+
+export function generateChildPin() {
+  return generateNumericPin(4);
+}
+
+export function generateTeacherPin() {
+  return generateNumericPin(5);
+}
+
+function cleanNameBase(rawName) {
+  return String(rawName || '')
+    .replace(/[\u200B-\u200F\uFEFF]/g, '')
+    .trim()
+    .replace(/\s+/g, ' ');
+}
+
+async function generateUniqueNameUsername(db, rawName, fallbackPrefix) {
+  const base = cleanNameBase(rawName);
+  if (base) {
+    for (let suffix = 1; suffix <= 999; suffix++) {
+      const candidate = suffix === 1 ? base : `${base} ${suffix}`;
+      const norm = candidate.toLowerCase();
+      const exists = await db.get(
+        'SELECT id FROM users WHERE LOWER(username) = ? OR LOWER(email) = ?',
+        norm,
+        norm
+      );
+      if (!exists) return candidate;
+    }
+  }
   for (let attempt = 0; attempt < 30; attempt++) {
-    const num = crypto.randomInt(10000, 99999);
-    const candidate = `sanabel-${num}`;
+    const num = crypto.randomInt(1000, 9999);
+    const candidate = `${fallbackPrefix}-${num}`;
     const exists = await db.get(
       'SELECT id FROM users WHERE LOWER(username) = ? OR LOWER(email) = ?',
       candidate,
@@ -68,25 +102,23 @@ export async function generateParentUsername(dbOrRaw) {
     );
     if (!exists) return candidate;
   }
-  return `sanabel-${crypto.randomBytes(4).toString('hex')}`;
+  return `${fallbackPrefix}-${crypto.randomBytes(3).toString('hex')}`;
 }
 
 /**
- * توليد اسم مستخدم فريد للمربية أو الأستاذ تلقائياً.
+ * توليد اسم مستخدم تلقائي لولي الأمر يكون اسم الطفل نفسه مع معالجة بسيطة للتكرار.
  */
-export async function generateTeacherUsername(dbOrRaw) {
+export async function generateParentUsername(dbOrRaw, childFullName = '') {
   const db = ensureDbClient(dbOrRaw);
-  for (let attempt = 0; attempt < 30; attempt++) {
-    const num = crypto.randomInt(1000, 9999);
-    const candidate = `prof-${num}`;
-    const exists = await db.get(
-      'SELECT id FROM users WHERE LOWER(username) = ? OR LOWER(email) = ?',
-      candidate,
-      candidate
-    );
-    if (!exists) return candidate;
-  }
-  return `prof-${crypto.randomBytes(4).toString('hex')}`;
+  return generateUniqueNameUsername(db, childFullName, 'sanabel');
+}
+
+/**
+ * توليد اسم مستخدم تلقائي للمربية أو الأستاذ يكون اسمه نفسه مع معالجة بسيطة للتكرار.
+ */
+export async function generateTeacherUsername(dbOrRaw, teacherFullName = '') {
+  const db = ensureDbClient(dbOrRaw);
+  return generateUniqueNameUsername(db, teacherFullName, 'prof');
 }
 
 // =============================================================================
@@ -97,6 +129,7 @@ export function normalizeLoginIdentifier(raw) {
   return String(raw || '')
     .replace(/[\u200B-\u200F\uFEFF]/g, '')
     .trim()
+    .replace(/\s+/g, ' ')
     .toLowerCase();
 }
 

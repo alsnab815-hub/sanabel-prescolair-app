@@ -677,7 +677,7 @@ try {
   });
   assert.equal(autoChildRes.status, 201);
   const autoCred = autoChildRes.json.generatedCredentials;
-  assert.ok(autoCred && autoCred.username && autoCred.temporaryPassword.length >= 8);
+  assert.ok(autoCred && autoCred.username && /^\d{4}$/.test(autoCred.temporaryPassword));
 
   // نقل الطفل إلى قسم آخر لا ينشئ حساباً مكرراً
   const clm2 = boot0.json.classes.find((c) => c.code === 'CLM2');
@@ -963,7 +963,7 @@ try {
   });
   assert.equal(autoTeacherRes.status, 201);
   const tCred = autoTeacherRes.json.generatedCredentials;
-  assert.ok(tCred.username.startsWith('prof-') && tCred.temporaryPassword.length >= 8);
+  assert.ok(tCred.username && /^\d{5}$/.test(tCred.temporaryPassword));
   const autoTeacherLogin = await api('/api/auth/login', {
     method: 'POST',
     body: { identifier: tCred.username, password: tCred.temporaryPassword },

@@ -268,10 +268,104 @@ async function main() {
       headers: { Authorization: `Bearer ${adminToken}` },
     });
     assert.equal(delTeacher.status, 200, 'Deleting an unused teacher must succeed cleanly');
-    console.log('✓ [10/10] إدارة الأساتذة (منع التكرار 400، التعطيل مع إلغاء الجلسة، والحذف الآمن) تعمل بدقة');
+    console.log('✓ [10/11] إدارة الأساتذة (منع التكرار 400، التعطيل مع إلغاء الجلسة، والحذف الآمن) تعمل بدقة');
+
+    // 11. اختبار بيانات الدخول الجديدة: أسماء المستخدمين بالاسم الحقيقي + معالجة التكرار + 4 أرقام للأطفال + 5 أرقام للأساتذة
+    const bootRes = await reqRaw(baseUrl, 'GET', '/api/admin/bootstrap', {
+      headers: { Authorization: `Bearer ${adminToken}` },
+    });
+    const firstClassId = bootRes.json.classes[0].id;
+
+    // طفلان بنفس الاسم -> اسم المستخدم = الاسم ثم "الاسم 2"، وكلمة المرور = 4 أرقام فقط
+    const ch1 = await reqRaw(baseUrl, 'POST', '/api/admin/children', {
+      headers: { Authorization: `Bearer ${adminToken}` },
+      body: { fullName: 'آدم العلوي', classId: firstClassId, autoGenerateParent: true },
+    });
+    assert.equal(ch1.status, 201);
+    assert.equal(ch1.json.generatedCredentials.username, 'آدم العلوي');
+    assert.match(ch1.json.generatedCredentials.temporaryPassword, /^\d{4}$/, 'Child PIN must be exactly 4 digits');
+
+    const ch2 = await reqRaw(baseUrl, 'POST', '/api/admin/children', {
+      headers: { Authorization: `Bearer ${adminToken}` },
+      body: { fullName: 'آدم العلوي', classId: firstClassId, autoGenerateParent: true },
+    });
+    assert.equal(ch2.status, 201);
+    assert.equal(ch2.json.generatedCredentials.username, 'آدم العلوي 2');
+    assert.match(ch2.json.generatedCredentials.temporaryPassword, /^\d{4}$/, 'Duplicate child PIN must be exactly 4 digits');
+
+    const ch1Login = await reqRaw(baseUrl, 'POST', '/api/auth/login', {
+      body: {
+        identifier: ch1.json.generatedCredentials.username,
+        password: ch1.json.generatedCredentials.temporaryPassword,
+      },
+    });
+    assert.equal(ch1Login.status, 200, 'Child/Parent must log in with child name + 4-digit PIN');
+
+    // أستاذتان بنفس الاسم -> اسم المستخدم = الاسم ثم "الاسم 2"، وكلمة المرور = 5 أرقام فقط
+    const t1 = await reqRaw(baseUrl, 'POST', '/api/admin/teachers', {
+      headers: { Authorization: `Bearer ${adminToken}` },
+      body: { fullName: 'أ. سلمى الإدريسي', specialties: ['Arabe'], levels: ['PS'] },
+    });
+    assert.equal(t1.status, 201);
+    assert.equal(t1.json.generatedCredentials.username, 'أ. سلمى الإدريسي');
+    assert.match(t1.json.generatedCredentials.temporaryPassword, /^\d{5}$/, 'Teacher PIN must be exactly 5 digits');
+
+    const t2 = await reqRaw(baseUrl, 'POST', '/api/admin/teachers', {
+      headers: { Authorization: `Bearer ${adminToken}` },
+      body: { fullName: 'أ. سلمى الإدريسي', specialties: ['Français'], levels: ['MS'] },
+    });
+    assert.equal(t2.status, 201);
+    assert.equal(t2.json.generatedCredentials.username, 'أ. سلمى الإدريسي 2');
+    assert.match(t2.json.generatedCredentials.temporaryPassword, /^\d{5}$/, 'Duplicate teacher PIN must be exactly 5 digits');
+
+    const t1LoginOld = await reqRaw(baseUrl, 'POST', '/api/auth/login', {
+      body: {
+        identifier: t1.json.generatedCredentials.username,
+        password: t1.json.generatedCredentials.temporaryPassword,
+      },
+    });
+    assert.equal(t1LoginOld.status, 200);
+
+    // منع غير المدير من إعادة تعيين كلمة المرور (403)
+    const forbiddenReset = await reqRaw(baseUrl, 'POST', `/api/admin/teachers/${t2.json.id}/reset-password`, {
+      headers: { Authorization: `Bearer ${t1LoginOld.json.token}` },
+      body: {},
+    });
+    assert.equal(forbiddenReset.status, 403, 'Only admin can reset teacher password');
+
+    // إعادة تعيين كلمة مرور الأستاذة من الإدارة -> 5 أرقام جديدة + إلغاء القديمة والجلسة + سجل دون كلمة المرور
+    const t1Reset = await reqRaw(baseUrl, 'POST', `/api/admin/teachers/${t1.json.id}/reset-password`, {
+      headers: { Authorization: `Bearer ${adminToken}` },
+      body: {},
+    });
+    assert.equal(t1Reset.status, 200);
+    assert.match(t1Reset.json.temporaryPassword, /^\d{5}$/, 'Reset teacher PIN must be 5 digits');
+
+    const oldTokenCheck = await reqRaw(baseUrl, 'GET', '/api/auth/me', {
+      headers: { Authorization: `Bearer ${t1LoginOld.json.token}` },
+    });
+    assert.equal(oldTokenCheck.status, 401, 'Old teacher session must be invalidated after reset');
+
+    const t1LoginNew = await reqRaw(baseUrl, 'POST', '/api/auth/login', {
+      body: {
+        identifier: t1.json.generatedCredentials.username,
+        password: t1Reset.json.temporaryPassword,
+      },
+    });
+    assert.equal(t1LoginNew.status, 200, 'New 5-digit PIN must allow login immediately');
+
+    const logRow = db
+      .prepare("SELECT metadata_json FROM activity_logs WHERE event_type = 'admin_teacher_password_reset' ORDER BY created_at DESC LIMIT 1")
+      .get();
+    assert.ok(logRow, 'Teacher password reset must be recorded in activity_logs');
+    assert.ok(
+      !String(logRow.metadata_json).includes(t1Reset.json.temporaryPassword),
+      'Activity log must NEVER store the plaintext password'
+    );
+    console.log('✓ [11/11] بيانات الدخول الرقمية (4 أرقام للأطفال، 5 أرقام للأساتذة، معالجة التكرار، إعادة التعيين الآمنة)');
 
     console.log('\n=================================================');
-    console.log('ALL STAGE 4 & PRODUCTION FIX TESTS PASSED (10/10)');
+    console.log('ALL STAGE 4 & PRODUCTION FIX TESTS PASSED (11/11)');
     console.log('=================================================');
   } finally {
     server.close();

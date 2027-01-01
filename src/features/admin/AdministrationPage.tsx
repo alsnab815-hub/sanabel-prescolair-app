@@ -103,6 +103,9 @@ export function AdministrationPage() {
   const [createdCredModal, setCreatedCredModal] = useState<GeneratedCredentialDto | null>(null);
   const [createdTeacherCredModal, setCreatedTeacherCredModal] =
     useState<TeacherGeneratedCredentialDto | null>(null);
+  const [teacherSessionPasswords, setTeacherSessionPasswords] = useState<
+    Record<string, string>
+  >({});
 
   // نموذج المستوى والقسم
   const [levelModalOpen, setLevelModalOpen] = useState(false);
@@ -430,8 +433,14 @@ export function AdministrationPage() {
     }
   };
 
-  const handleResetTeacherPassword = async (t: TeacherDto) => {
-    if (!window.confirm(`إصدار كلمة مرور مؤقتة جديدة لحساب "${t.fullName}"؟`)) return;
+  const handleResetTeacherPassword = async (
+    t: TeacherDto,
+    { printAfter = false }: { printAfter?: boolean } = {}
+  ) => {
+    const confirmMsg = printAfter
+      ? `لا يمكن استرجاع كلمة المرور المشفّرة؛ سيتم توليد كلمة مرور مؤقتة جديدة من 5 أرقام لحساب "${t.fullName}" وإلغاء القديمة فوراً لطباعة بطاقة الدخول. متابعة؟`
+      : `هل تريد إعادة تعيين كلمة مرور "${t.fullName}"؟ سيتم توليد كلمة مرور جديدة من 5 أرقام فقط وإلغاء صلاحية كلمة المرور القديمة فوراً.`;
+    if (!window.confirm(confirmMsg)) return;
     try {
       const res = await apiRequest<{
         ok: boolean;
@@ -443,18 +452,50 @@ export function AdministrationPage() {
         method: 'POST',
         body: JSON.stringify({}),
       });
-      setCreatedTeacherCredModal({
+      const cred: TeacherGeneratedCredentialDto = {
         teacherId: res.teacherId,
         fullName: res.fullName,
         username: res.username,
         specialties: t.specialties,
         classes: [...new Set(t.assignments.map((a) => a.classCode))],
         temporaryPassword: res.temporaryPassword,
-      });
-      notify('تم توليد كلمة مرور مؤقتة جديدة بنجاح.');
+      };
+      setTeacherSessionPasswords((prev) => ({
+        ...prev,
+        [t.id]: res.temporaryPassword,
+      }));
+      setCreatedTeacherCredModal(cred);
+      notify('تم توليد كلمة مرور جديدة من 5 أرقام وإلغاء كلمة المرور القديمة فوراً.');
+      if (printAfter && data) {
+        const opened = printTeacherCredentialsBatch(data.institution, [cred]);
+        if (!opened) {
+          notify('يرجى السماح بالنوافذ المنبثقة لفتح ورقة الطباعة A4.', 'warning');
+        }
+      }
     } catch (err) {
       notify(err instanceof Error ? err.message : 'تعذّر إعادة تعيين كلمة المرور.', 'error');
     }
+  };
+
+  const handlePrintSingleTeacherCredentials = async (t: TeacherDto) => {
+    if (!data) return;
+    const knownPin = teacherSessionPasswords[t.id];
+    if (knownPin) {
+      const cred: TeacherGeneratedCredentialDto = {
+        teacherId: t.id,
+        fullName: t.fullName,
+        username: t.username || t.email || t.fullName,
+        specialties: t.specialties,
+        classes: [...new Set(t.assignments.map((a) => a.classCode))],
+        temporaryPassword: knownPin,
+      };
+      const opened = printTeacherCredentialsBatch(data.institution, [cred]);
+      if (!opened) {
+        notify('يرجى السماح بالنوافذ المنبثقة لفتح ورقة الطباعة A4.', 'warning');
+      }
+      return;
+    }
+    await handleResetTeacherPassword(t, { printAfter: true });
   };
 
   const handleDeleteTeacher = async (t: TeacherDto) => {
@@ -510,6 +551,12 @@ export function AdministrationPage() {
           }),
         });
         if (res.generatedCredentials) {
+          if (res.generatedCredentials.temporaryPassword) {
+            setTeacherSessionPasswords((prev) => ({
+              ...prev,
+              [res.id]: res.generatedCredentials!.temporaryPassword!,
+            }));
+          }
           setCreatedTeacherCredModal(res.generatedCredentials);
         }
         notify('تم إنشاء حساب المربية / الأستاذ وتوليد بيانات الدخول تلقائياً.');
@@ -1209,8 +1256,16 @@ export function AdministrationPage() {
                             <Button
                               size="sm"
                               variant="outline"
+                              onClick={() => void handlePrintSingleTeacherCredentials(t)}
+                              title="طباعة بيانات الدخول A4"
+                            >
+                              <Printer className="h-3.5 w-3.5 text-emerald-brand" />
+                            </Button>
+                            <Button
+                              size="sm"
+                              variant="outline"
                               onClick={() => void handleResetTeacherPassword(t)}
-                              title="إعادة تعيين كلمة المرور"
+                              title="إعادة تعيين كلمة المرور (5 أرقام)"
                             >
                               <KeyRound className="h-3.5 w-3.5" />
                             </Button>
@@ -2003,7 +2058,7 @@ export function AdministrationPage() {
                 value={tUsername}
                 onChange={(e) => setTUsername(e.target.value)}
                 dir="ltr"
-                placeholder="يولّد تلقائياً مثال: prof-4821"
+                placeholder="يولّد تلقائياً باسم الأستاذ نفسه"
                 className="h-10 w-full rounded-xl border border-sage-200 px-3 text-left font-mono text-sm"
                 required={Boolean(editingTeacher)}
               />
@@ -2032,7 +2087,7 @@ export function AdministrationPage() {
               value={tPassword}
               onChange={(e) => setTPassword(e.target.value)}
               dir="ltr"
-              placeholder="كلمة مرور عشوائية قوية تلقائياً"
+              placeholder="تُولّد تلقائياً من 5 أرقام فقط"
               className="h-10 w-full rounded-xl border border-sage-200 px-3 text-left text-sm"
             />
           </div>
