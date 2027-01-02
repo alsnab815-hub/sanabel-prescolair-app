@@ -1,0 +1,21 @@
+{
+  "name": "مؤسسة السنابل للتربية والتعليم الأولي — Sanabel Préscolaire",
+  "short_name": "السنابل",
+  "description": "المنصة التربوية الرسمية لتقويم مكتسبات الأطفال والتواصل مع أولياء الأمور — Institution Al-Sanabel",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "dir": "rtl",
+  "lang": "ar",
+  "background_color": "#FFFDF9",
+  "theme_color": "#7A1C32",
+  "icons": [
+    {
+      "src": "/sanabel-mark.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

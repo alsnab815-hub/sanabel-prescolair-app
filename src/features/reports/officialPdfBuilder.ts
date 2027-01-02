@@ -1768,6 +1768,130 @@ export function printChildCertificate(params: {
 }
 
 /**
+ * تنزيل بطاقات دخول أولياء الأمور (الأطفال) مباشرة بصيغة PDF A4 قابلة للقصّ (8 بطاقات في كل صفحة)
+ * دون نوافذ منبثقة ودون إعادة تعيين كلمات المرور الدائمة.
+ */
+export async function downloadParentCredentialsPdfDirect(
+  inst: InstitutionSettingsDto,
+  credentials: GeneratedCredentialDto[],
+  filename = 'بطاقات_دخول_أولياء_الأمور.pdf'
+): Promise<boolean> {
+  if (!credentials || credentials.length === 0) return false;
+  const [{ jsPDF }, html2canvasMod] = await Promise.all([
+    import('jspdf'),
+    import('html2canvas'),
+  ]);
+  const html2canvas = html2canvasMod.default;
+
+  const pdf = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
+  const pageWidth = pdf.internal.pageSize.getWidth();
+  const pageHeight = pdf.internal.pageSize.getHeight();
+  const cardsPerPage = 8; // شبكتان × 4 صفوف على ورق A4
+  const totalPages = Math.ceil(credentials.length / cardsPerPage);
+
+  const host = document.createElement('div');
+  host.setAttribute('dir', 'rtl');
+  host.style.position = 'fixed';
+  host.style.left = '-14000px';
+  host.style.top = '0';
+  host.style.width = '794px';
+  host.style.minHeight = '1122px';
+  host.style.background = '#ffffff';
+  host.style.color = '#0f172a';
+  host.style.padding = '28px 30px';
+  host.style.boxSizing = 'border-box';
+  host.style.fontFamily = "'Noto Sans Arabic','Cairo','Segoe UI',Tahoma,Arial,sans-serif";
+  document.body.appendChild(host);
+
+  try {
+    if (document.fonts && document.fonts.ready) {
+      await document.fonts.ready;
+    }
+
+    for (let pageIdx = 0; pageIdx < totalPages; pageIdx++) {
+      const slice = credentials.slice(
+        pageIdx * cardsPerPage,
+        (pageIdx + 1) * cardsPerPage
+      );
+
+      const cardsHtml = slice
+        .map(
+          (c) => `<div style="border:1.5px dashed #7A1C32;border-radius:12px;padding:12px 14px;background:#ffffff;display:flex;flex-direction:column;justify-content:space-between;min-height:220px;box-sizing:border-box;">
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;border-bottom:1.5px solid #F5B8C6;padding-bottom:7px;margin-bottom:8px;">
+              <div style="display:flex;align-items:center;gap:8px;">
+                ${renderLogoHtml(inst, 34)}
+                <div>
+                  <div style="font-weight:800;font-size:11.5px;color:#5C1224;line-height:1.25;">${esc(inst.nameAr)}</div>
+                  <div dir="ltr" style="font-size:9px;color:#0369A1;font-weight:600;text-align:right;">${esc(inst.nameFr)}</div>
+                </div>
+              </div>
+              <span style="background:#E0F2FE;color:#075985;font-family:Consolas,monospace;font-weight:800;font-size:11px;padding:2px 8px;border-radius:6px;">${esc(c.classCode)}</span>
+            </div>
+
+            <div style="font-size:12px;line-height:1.6;">
+              <div><strong>الطفل(ة):</strong> <span style="color:#5C1224;font-weight:800;">${esc(c.childName)}</span></div>
+              <div style="font-size:10.5px;color:#475569;"><strong>المستوى:</strong> <span dir="ltr">${esc(c.levelNameFr)}</span> — <strong>القسم:</strong> <span dir="ltr">${esc(c.classCode)}</span></div>
+              <div style="margin-top:8px;background:#F0F9FF;border:1px solid #BAE6FD;border-radius:8px;padding:8px 10px;">
+                <div style="display:flex;justify-content:space-between;align-items:center;">
+                  <span style="font-size:10.5px;color:#475569;">اسم المستخدم (Identifiant):</span>
+                  <strong dir="ltr" style="font-family:Consolas,monospace;font-size:13px;color:#0f172a;">${esc(c.username)}</strong>
+                </div>
+                <div style="display:flex;justify-content:space-between;align-items:center;margin-top:5px;border-top:1px dashed #BAE6FD;padding-top:5px;">
+                  <span style="font-size:10.5px;color:#475569;">كلمة المرور (Mot de passe):</span>
+                  ${
+                    c.temporaryPassword
+                      ? `<strong dir="ltr" style="font-family:Consolas,monospace;font-size:15px;letter-spacing:2px;color:#7A1C32;">${esc(c.temporaryPassword)}</strong>`
+                      : `<span style="font-size:9.5px;color:#64748b;">مشفّرة</span>`
+                  }
+                </div>
+              </div>
+            </div>
+
+            <div style="margin-top:6px;font-size:9px;color:#64748b;text-align:center;">
+              بطاقة سرية لمتابعة مكتسبات الطفل عبر بوابة مؤسسة السنابل
+            </div>
+          </div>`
+        )
+        .join('');
+
+      host.innerHTML = `
+        <div style="display:flex;justify-content:space-between;align-items:center;border-bottom:2px solid #7A1C32;padding-bottom:8px;margin-bottom:14px;">
+          <div style="font-weight:800;font-size:14px;color:#5C1224;">بطاقات دخول أولياء الأمور القابلة للقصّ (${credentials.length} بطاقة)</div>
+          <div dir="ltr" style="font-size:11px;font-weight:700;color:#475569;">Page ${pageIdx + 1} / ${totalPages}</div>
+        </div>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:14px;">
+          ${cardsHtml}
+        </div>
+      `;
+
+      const canvas = await html2canvas(host, {
+        scale: 2,
+        useCORS: true,
+        backgroundColor: '#ffffff',
+        logging: false,
+      });
+      if (pageIdx > 0) pdf.addPage();
+      const imgH = (canvas.height * pageWidth) / canvas.width;
+      pdf.addImage(
+        canvas.toDataURL('image/png'),
+        'PNG',
+        0,
+        0,
+        pageWidth,
+        Math.min(pageHeight, imgH),
+        undefined,
+        'FAST'
+      );
+    }
+
+    pdf.save(filename);
+    return true;
+  } finally {
+    document.body.removeChild(host);
+  }
+}
+
+/**
  * تنزيل ملف نصي مرتب (UTF-8) لبيانات دخول فردية دون الحاجة لنوافذ منبثقة.
  */
 export function downloadCredentialsTextFile(filename: string, lines: string[]): void {

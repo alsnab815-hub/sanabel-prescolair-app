@@ -10,6 +10,7 @@ import {
   Clock,
   GraduationCap,
   Layers,
+  Megaphone,
   Printer,
   School,
   Send,
@@ -28,6 +29,7 @@ export type HubSectionId =
   | 'credentials'
   | 'curriculum'
   | 'results'
+  | 'announcements'
   | 'duas'
   | 'activity'
   | 'settings';
@@ -235,6 +237,16 @@ export function AdminHubHome({
       iconBg: 'bg-[#DBEAFE]',
       iconColor: 'text-[#1D4ED8]',
       borderHover: 'hover:border-[#1D4ED8]/40',
+    },
+    {
+      id: 'announcements',
+      target: 'announcements',
+      titleAr: 'إعلانات وإشعارات المؤسسة',
+      subtitle: 'نشر مراسلات وتنبيهات رسمية لأولياء الأمور والمربيات',
+      icon: Megaphone,
+      iconBg: 'bg-[#FDF2F4]',
+      iconColor: 'text-[#7A1C32]',
+      borderHover: 'hover:border-[#7A1C32]/40',
     },
     {
       id: 'curriculum',

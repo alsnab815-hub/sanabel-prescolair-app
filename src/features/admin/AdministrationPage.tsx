@@ -16,6 +16,7 @@ import {
   GraduationCap,
   KeyRound,
   LayoutGrid,
+  Megaphone,
   Plus,
   Printer,
   School,
@@ -53,6 +54,7 @@ import { CredentialsPrintPanel } from './CredentialsPrintPanel';
 import { InstitutionSettingsPanel } from './InstitutionSettingsPanel';
 import { ChildrenDuasSection } from '../duas/ChildrenDuasSection';
 import { ChildCertificatesSection } from '../certificates/ChildCertificatesSection';
+import { AdminAnnouncementsPanel } from '../announcements/AdminAnnouncementsPanel';
 import {
   downloadCredentialsTextFile,
   downloadOfficialChildReportPdfDirect,
@@ -83,6 +85,7 @@ type AdminTab =
   | 'credentials'
   | 'curriculum'
   | 'results'
+  | 'announcements'
   | 'duas'
   | 'activity'
   | 'settings';
@@ -1008,6 +1011,12 @@ export function AdministrationPage() {
       icon: ClipboardList,
     },
     {
+      id: 'announcements',
+      labelAr: 'الإعلانات',
+      labelFr: 'Annonces',
+      icon: Megaphone,
+    },
+    {
       id: 'duas',
       labelAr: 'أدعية الأطفال',
       labelFr: 'Invocations',
@@ -1113,6 +1122,13 @@ export function AdministrationPage() {
       {/* سجل نشاط المستخدمين وتفاعلات أولياء الأمور (داخلي وحصري للإدارة) */}
       {tab === 'activity' && <AdminActivityPanel />}
       {tab === 'duas' && <ChildrenDuasSection />}
+      {tab === 'announcements' && (
+        <AdminAnnouncementsPanel
+          levels={data.levels}
+          classes={data.classes}
+          onNotify={(msg, tone) => notify(msg, tone)}
+        />
+      )}
 
       {/* =================================================================== */}
       {/* 1. تبويب الأطفال (دليل منظّم بالبحث والتصفية والمجموعات والصفحات) */}

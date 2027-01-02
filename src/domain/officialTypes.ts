@@ -208,6 +208,20 @@ export interface TeacherGeneratedCredentialDto {
 
 export type ParentReaction = 'happy' | 'neutral' | 'concerned' | 'grateful';
 
+export interface AnnouncementDto {
+  id: string;
+  title: string;
+  body: string;
+  targetAudience: 'all' | 'parents' | 'teachers' | 'level' | 'class';
+  targetLevelId: string | null;
+  targetLevelCode?: string | null;
+  targetClassId: string | null;
+  targetClassCode?: string | null;
+  priority: 'normal' | 'important';
+  isActive: boolean;
+  createdAt: string;
+}
+
 export interface ParentFeedbackDto {
   reaction: ParentReaction;
   comment: string;

@@ -11,3 +11,12 @@ createRoot(document.getElementById('root')!).render(
     </AuthProvider>
   </StrictMode>
 );
+
+// تسجيل Service Worker خفيف لتفعيل تثبيت التطبيق على الهاتف (PWA) دون تخزين بيانات API الحية
+if ('serviceWorker' in navigator && import.meta.env.PROD) {
+  window.addEventListener('load', () => {
+    navigator.serviceWorker.register('/sw.js').catch(() => {
+      // ignore SW registration failure in restricted environments
+    });
+  });
+}

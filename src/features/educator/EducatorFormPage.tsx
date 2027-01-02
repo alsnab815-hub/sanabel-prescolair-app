@@ -42,6 +42,7 @@ import {
 } from '../../domain/specialtyLocale';
 import { Button } from '../../components/ui/Primitives';
 import { SignaturePadCard } from './SignaturePadCard';
+import { AnnouncementsBanner } from '../announcements/AnnouncementsBanner';
 
 interface LoadedAssessmentResponse {
   assessment: {
@@ -1168,6 +1169,7 @@ export function EducatorFormPage() {
 
   return (
     <main dir={loc.dir} lang={loc.lang} className="mx-auto max-w-4xl px-3 py-5 sm:px-6">
+      <AnnouncementsBanner />
       {/* 1. بطاقة هوية المربي والمواد والأقسام المسندة وملخص الإنجاز */}
       <section className="overflow-hidden rounded-2xl border border-sage-200 bg-white shadow-xs">
         <div className="h-2.5 bg-gradient-to-l from-[#7A1C32] via-[#5C1224] to-[#0284C7]" />

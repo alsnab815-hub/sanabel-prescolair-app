@@ -11,6 +11,7 @@ import type {
 import {
   downloadCredentialsCsvFile,
   downloadCredentialsTextFile,
+  downloadParentCredentialsPdfDirect,
   printCredentialsBatch,
   printTeacherCredentialsBatch,
 } from '../reports/officialPdfBuilder';
@@ -32,7 +33,33 @@ export function CredentialsPrintPanel({
   const [classId, setClassId] = useState('all');
   const [search, setSearch] = useState('');
   const [busy, setBusy] = useState(false);
+  const [downloadingCardsPdf, setDownloadingCardsPdf] = useState(false);
   const [previewChildId, setPreviewChildId] = useState<string | null>(null);
+
+  const handleDownloadDirectPdf = async () => {
+    if (filteredRows.length === 0 || downloadingCardsPdf) return;
+    try {
+      setDownloadingCardsPdf(true);
+      const classSlug =
+        classId !== 'all'
+          ? data.classes.find((c) => c.id === classId)?.code || 'classe'
+          : levelId !== 'all'
+            ? data.levels.find((l) => l.id === levelId)?.code || 'niveau'
+            : 'tous';
+      const ok = await downloadParentCredentialsPdfDirect(
+        data.institution,
+        filteredRows,
+        `بطاقات_دخول_الأطفال_${classSlug}.pdf`
+      );
+      if (ok) {
+        notify(`تم تنزيل ${filteredRows.length} بطاقة دخول بصيغة PDF قابلة للقصّ بنجاح.`);
+      }
+    } catch {
+      notify('تعذّر تنزيل ملف PDF مباشرة. يمكنك استخدام زر الطباعة.', 'error');
+    } finally {
+      setDownloadingCardsPdf(false);
+    }
+  };
 
   const filteredRows = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -246,6 +273,17 @@ export function CredentialsPrintPanel({
           subtitle="استخراج بطاقات دخول أولياء الأمور القابلة للقص والتوزيع بصيغة PDF (للإدارة فقط)"
           action={
             <div className="flex flex-wrap gap-2">
+              <Button
+                size="sm"
+                variant="primary"
+                disabled={downloadingCardsPdf || filteredRows.length === 0}
+                onClick={() => void handleDownloadDirectPdf()}
+              >
+                <Download className="h-3.5 w-3.5" />
+                {downloadingCardsPdf
+                  ? 'جارٍ إعداد PDF...'
+                  : `تنزيل بطاقات الأطفال PDF (${filteredRows.length})`}
+              </Button>
               <Button
                 size="sm"
                 variant="secondary"

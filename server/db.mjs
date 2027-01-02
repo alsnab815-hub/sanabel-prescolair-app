@@ -255,6 +255,20 @@ function initSchema(db) {
       class_weakness_ratio REAL NOT NULL DEFAULT 0.4,
       updated_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
+
+    -- 19. إعلانات وإشعارات المؤسسة الرسمية (Administration Announcements)
+    CREATE TABLE IF NOT EXISTS announcements (
+      id TEXT PRIMARY KEY,
+      title TEXT NOT NULL,
+      body TEXT NOT NULL,
+      target_audience TEXT NOT NULL DEFAULT 'all' CHECK (target_audience IN ('all', 'parents', 'teachers', 'level', 'class')),
+      target_level_id TEXT REFERENCES levels(id) ON DELETE SET NULL,
+      target_class_id TEXT REFERENCES classes(id) ON DELETE SET NULL,
+      priority TEXT NOT NULL DEFAULT 'normal' CHECK (priority IN ('normal', 'important')),
+      is_active INTEGER NOT NULL DEFAULT 1,
+      created_by TEXT REFERENCES users(id) ON DELETE SET NULL,
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
   `);
 }
 

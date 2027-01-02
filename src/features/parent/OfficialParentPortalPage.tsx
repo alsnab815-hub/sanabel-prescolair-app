@@ -37,6 +37,7 @@ import {
 } from '../reports/officialPdfBuilder';
 import { ChildrenDuasSection } from '../duas/ChildrenDuasSection';
 import { ChildCertificatesSection } from '../certificates/ChildCertificatesSection';
+import { AnnouncementsBanner } from '../announcements/AnnouncementsBanner';
 import { OfficialInstitutionStamp } from '../../components/ui/OfficialInstitutionStamp';
 import { Button } from '../../components/ui/Primitives';
 
@@ -231,6 +232,7 @@ export function OfficialParentPortalPage() {
 
   return (
     <main className="mx-auto max-w-4xl px-3 py-6 sm:px-6">
+      <AnnouncementsBanner />
       {/* رسالة ترحيبية شخصية أنيقة قابلة للإغلاق */}
       {showWelcome && (
         <section className="no-print relative mb-5 overflow-hidden rounded-2xl border border-sage-200 bg-gradient-to-l from-emerald-soft via-white to-sage-50 p-5 shadow-xs">

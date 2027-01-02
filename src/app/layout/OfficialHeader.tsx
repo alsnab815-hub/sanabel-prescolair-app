@@ -3,6 +3,7 @@ import { KeyRound, LogOut } from 'lucide-react';
 import { useAuth } from '../../application/AuthContext';
 import { SanabelLogo } from '../../components/brand/SanabelLogo';
 import { Button, Modal } from '../../components/ui/Primitives';
+import { PwaInstallButton } from '../../components/ui/PwaInstallButton';
 
 const ROLE_LABELS = {
   admin: { ar: 'الإدارة', fr: 'Administration' },
@@ -80,6 +81,7 @@ export function OfficialHeader() {
           <SanabelLogo size={42} showText inverted />
 
           <div className="flex items-center gap-2.5">
+            <PwaInstallButton />
             <div className="flex items-center gap-2.5">
               <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-sky-200/60 bg-sky-100/20 text-xs font-extrabold text-white">
                 {user.fullName

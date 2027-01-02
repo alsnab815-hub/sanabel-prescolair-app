@@ -5064,6 +5064,178 @@ export function createSanabelRequestHandler(dbOrRaw, options = {}) {
         return;
       }
 
+      // =========================================================================
+      // إعلانات وإشعارات المؤسسة (/api/announcements و /api/admin/announcements)
+      // =========================================================================
+      if (pathname === '/api/announcements' && method === 'GET') {
+        const { row: user } = await requireAuth(req);
+        const rows = await db.all(
+          `SELECT a.*, l.code AS target_level_code, c.code AS target_class_code
+           FROM announcements a
+           LEFT JOIN levels l ON l.id = a.target_level_id
+           LEFT JOIN classes c ON c.id = a.target_class_id
+           WHERE a.is_active = TRUE
+           ORDER BY CASE WHEN a.priority = 'important' THEN 0 ELSE 1 END, a.created_at DESC
+           LIMIT 30`
+        );
+
+        let allowedClassIds = new Set();
+        let allowedLevelIds = new Set();
+
+        if (user.role === 'parent') {
+          const kids = await db.all(
+            `SELECT ch.class_id, c.level_id
+             FROM parent_child_relationships pcr
+             JOIN children ch ON ch.id = pcr.child_id
+             JOIN classes c ON c.id = ch.class_id
+             WHERE pcr.parent_id = ?`,
+            user.id
+          );
+          for (const k of kids) {
+            allowedClassIds.add(k.class_id);
+            allowedLevelIds.add(k.level_id);
+          }
+        } else if (user.role === 'teacher') {
+          const asgns = await db.all(
+            `SELECT ta.class_id, c.level_id
+             FROM teacher_assignments ta
+             JOIN classes c ON c.id = ta.class_id
+             WHERE ta.teacher_id = ?`,
+            user.id
+          );
+          for (const a of asgns) {
+            allowedClassIds.add(a.class_id);
+            allowedLevelIds.add(a.level_id);
+          }
+        }
+
+        const filtered = rows
+          .filter((r) => {
+            if (user.role === 'admin') return true;
+            if (r.target_audience === 'all') return true;
+            if (r.target_audience === 'parents') return user.role === 'parent';
+            if (r.target_audience === 'teachers') return user.role === 'teacher';
+            if (r.target_audience === 'level') {
+              return Boolean(r.target_level_id && allowedLevelIds.has(r.target_level_id));
+            }
+            if (r.target_audience === 'class') {
+              return Boolean(r.target_class_id && allowedClassIds.has(r.target_class_id));
+            }
+            return false;
+          })
+          .map((r) => ({
+            id: r.id,
+            title: r.title,
+            body: r.body,
+            targetAudience: r.target_audience,
+            targetLevelId: r.target_level_id || null,
+            targetLevelCode: r.target_level_code || null,
+            targetClassId: r.target_class_id || null,
+            targetClassCode: r.target_class_code || null,
+            priority: r.priority || 'normal',
+            isActive: Boolean(r.is_active),
+            createdAt: r.created_at,
+          }));
+
+        sendJson(res, 200, { announcements: filtered });
+        return;
+      }
+
+      if (pathname === '/api/admin/announcements' && method === 'GET') {
+        await requireRole(req, 'admin');
+        const rows = await db.all(
+          `SELECT a.*, l.code AS target_level_code, c.code AS target_class_code
+           FROM announcements a
+           LEFT JOIN levels l ON l.id = a.target_level_id
+           LEFT JOIN classes c ON c.id = a.target_class_id
+           ORDER BY a.created_at DESC
+           LIMIT 100`
+        );
+        sendJson(res, 200, {
+          announcements: rows.map((r) => ({
+            id: r.id,
+            title: r.title,
+            body: r.body,
+            targetAudience: r.target_audience,
+            targetLevelId: r.target_level_id || null,
+            targetLevelCode: r.target_level_code || null,
+            targetClassId: r.target_class_id || null,
+            targetClassCode: r.target_class_code || null,
+            priority: r.priority || 'normal',
+            isActive: Boolean(r.is_active),
+            createdAt: r.created_at,
+          })),
+        });
+        return;
+      }
+
+      if (pathname === '/api/admin/announcements' && method === 'POST') {
+        const { row: adminUser } = await requireRole(req, 'admin');
+        const b = await readJsonBody(req);
+        const title = String(b.title || '').trim().slice(0, 160);
+        const body = String(b.body || '').trim().slice(0, 2000);
+        const targetAudience = ['all', 'parents', 'teachers', 'level', 'class'].includes(
+          b.targetAudience
+        )
+          ? b.targetAudience
+          : 'all';
+        const targetLevelId =
+          targetAudience === 'level' && b.targetLevelId ? String(b.targetLevelId).trim() : null;
+        const targetClassId =
+          targetAudience === 'class' && b.targetClassId ? String(b.targetClassId).trim() : null;
+        const priority = b.priority === 'important' ? 'important' : 'normal';
+
+        if (!title || !body) {
+          throw new HttpError(400, 'يرجى إدخال عنوان ونص الإعلان.');
+        }
+        if (targetAudience === 'level' && !targetLevelId) {
+          throw new HttpError(400, 'يرجى اختيار المستوى المستهدف.');
+        }
+        if (targetAudience === 'class' && !targetClassId) {
+          throw new HttpError(400, 'يرجى اختيار القسم المستهدف.');
+        }
+
+        const id = uid('ann');
+        const now = new Date().toISOString();
+        await db.run(
+          `INSERT INTO announcements
+           (id, title, body, target_audience, target_level_id, target_class_id, priority, is_active, created_by, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, TRUE, ?, ?)`,
+          id,
+          title,
+          body,
+          targetAudience,
+          targetLevelId,
+          targetClassId,
+          priority,
+          adminUser.id,
+          now
+        );
+        sendJson(res, 201, {
+          ok: true,
+          announcement: {
+            id,
+            title,
+            body,
+            targetAudience,
+            targetLevelId,
+            targetClassId,
+            priority,
+            isActive: true,
+            createdAt: now,
+          },
+        });
+        return;
+      }
+
+      const annDeleteMatch = pathname.match(/^\/api\/admin\/announcements\/([^/]+)$/);
+      if (annDeleteMatch && method === 'DELETE') {
+        await requireRole(req, 'admin');
+        await db.run('DELETE FROM announcements WHERE id = ?', annDeleteMatch[1]);
+        sendJson(res, 200, { ok: true, deletedId: annDeleteMatch[1] });
+        return;
+      }
+
       // تفاعل ولي الأمر الاختياري مع استمارة طفله (لا يكشف أي بيانات تتبع)
       if (pathname === '/api/parent/feedback' && method === 'POST') {
         const { row: user } = await requireRole(req, 'parent');
