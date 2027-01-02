@@ -196,7 +196,7 @@ export function OfficialLoginPage() {
       />
 
       {/* بطاقة تسجيل الدخول الوسطية المتجاوبة مع الهاتف والحاسوب */}
-      <div className="relative z-10 w-full max-w-[460px] sm:max-w-[480px] lg:max-w-[470px]">
+      <div className="relative z-10 w-full max-w-[500px] sm:max-w-[530px] lg:max-w-[540px]">
         {/* الإطار الخارجي الذهبي الرقيق */}
         <div className="rounded-[26px] bg-gradient-to-br from-[#C89B3C]/55 via-[#7A1C32]/30 to-[#C89B3C]/55 p-[1.5px] shadow-[0_22px_60px_-15px_rgba(92,18,36,0.22)] sm:rounded-[28px]">
           <div className="relative overflow-hidden rounded-[24.5px] bg-[#FFFDF9]/96 backdrop-blur-md sm:rounded-[26.5px]">
