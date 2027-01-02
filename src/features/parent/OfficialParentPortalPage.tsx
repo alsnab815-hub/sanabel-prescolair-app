@@ -111,10 +111,12 @@ export function OfficialParentPortalPage() {
   };
 
   const fetchPortal = useCallback(
-    async (c?: string, y?: string, p?: string) => {
+    async (c?: string, y?: string, p?: string, silent = false) => {
       try {
-        setLoading(true);
-        setError(null);
+        if (!silent) {
+          setLoading(true);
+          setError(null);
+        }
         const params = new URLSearchParams();
         if (c) params.set('childId', c);
         if (y) params.set('schoolYearId', y);
@@ -127,12 +129,18 @@ export function OfficialParentPortalPage() {
         if (res.selectedChild) setChildId(res.selectedChild.id);
         if (res.selectedSchoolYearId) setSchoolYearId(res.selectedSchoolYearId);
         if (res.selectedPeriodId) setPeriodId(res.selectedPeriodId);
-        setReaction(res.feedback?.reaction || '');
-        setComment(res.feedback?.comment || '');
+        if (!silent) {
+          setReaction(res.feedback?.reaction || '');
+          setComment(res.feedback?.comment || '');
+        }
       } catch (err) {
-        setError(err instanceof Error ? err.message : 'تعذّر تحميل الاستمارة.');
+        if (!silent) {
+          setError(err instanceof Error ? err.message : 'تعذّر تحميل الاستمارة.');
+        }
       } finally {
-        setLoading(false);
+        if (!silent) {
+          setLoading(false);
+        }
       }
     },
     []
@@ -143,8 +151,14 @@ export function OfficialParentPortalPage() {
   }, [fetchPortal]);
 
   const { syncState, lastSyncedAt, syncNow } = useSyncStatus(
-    () => fetchPortal(childId || undefined, schoolYearId || undefined, periodId || undefined),
-    { intervalMs: 25_000 }
+    () =>
+      fetchPortal(
+        childId || undefined,
+        schoolYearId || undefined,
+        periodId || undefined,
+        true
+      ),
+    { intervalMs: 60_000, minFocusGapMs: 30_000 }
   );
 
   const [downloadingPdf, setDownloadingPdf] = useState(false);

@@ -129,14 +129,17 @@ export function EducatorFormPage() {
     text: string;
   } | null>(null);
 
-  const loadWorkspace = useCallback(async () => {
+  const loadWorkspace = useCallback(async (silent = false) => {
     try {
-      setLoadingWorkspace(true);
-      setWorkspaceError(null);
+      if (!silent) {
+        setLoadingWorkspace(true);
+        setWorkspaceError(null);
+      }
       const data = await apiRequest<TeacherWorkspaceResponse>(
         '/api/teacher/workspace'
       );
       setWorkspace(data);
+      setWorkspaceError(null);
 
       if (data.children.length > 0) {
         setSelectedChildId((prev) =>
@@ -156,21 +159,29 @@ export function EducatorFormPage() {
         );
       }
     } catch (err) {
-      setWorkspaceError(
-        err instanceof Error ? err.message : 'Unable to load workspace.'
-      );
+      if (!silent) {
+        setWorkspaceError(
+          err instanceof Error ? err.message : 'Unable to load workspace.'
+        );
+      }
     } finally {
-      setLoadingWorkspace(false);
+      if (!silent) {
+        setLoadingWorkspace(false);
+      }
     }
   }, []);
 
   useEffect(() => {
-    void loadWorkspace();
+    void loadWorkspace(false);
   }, [loadWorkspace]);
 
-  const { syncState, lastSyncedAt, syncNow } = useSyncStatus(loadWorkspace, {
-    intervalMs: 25_000,
-  });
+  const { syncState, lastSyncedAt, syncNow } = useSyncStatus(
+    () => loadWorkspace(true),
+    {
+      intervalMs: 60_000,
+      minFocusGapMs: 30_000,
+    }
+  );
 
   const isLockedValidated =
     validationStatus === 'submitted' ||
@@ -1344,7 +1355,7 @@ export function EducatorFormPage() {
     return ch.levelNameAr;
   };
 
-  if (loadingWorkspace) {
+  if (loadingWorkspace && !workspace) {
     return (
       <div dir={loc.dir} className="mx-auto max-w-3xl px-4 py-12 text-center text-sm text-sage-700">
         {loc.loadingWorkspaceMsg}
@@ -1359,7 +1370,7 @@ export function EducatorFormPage() {
           <p className="text-sm font-bold text-red-800">
             {workspaceError || loc.saveErrorFallback}
           </p>
-          <Button className="mt-4" onClick={loadWorkspace}>
+          <Button className="mt-4" onClick={() => void loadWorkspace(false)}>
             {isPureEnglish ? 'Retry' : primaryTeacherSpecialty === 'Français' ? 'Réessayer' : 'إعادة المحاولة'}
           </Button>
         </div>
