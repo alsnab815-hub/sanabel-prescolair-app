@@ -57,6 +57,7 @@ import { ChildCertificatesSection } from '../certificates/ChildCertificatesSecti
 import { ChildPedagogicalInsights } from '../parent/ChildPedagogicalInsights';
 import { OfficialInstitutionStamp } from '../../components/ui/OfficialInstitutionStamp';
 import { AdminAnnouncementsPanel } from '../announcements/AdminAnnouncementsPanel';
+import { AdminLessonPlansPanel } from './AdminLessonPlansPanel';
 import {
   downloadCredentialsTextFile,
   downloadOfficialChildReportPdfDirect,
@@ -87,6 +88,7 @@ type AdminTab =
   | 'parents'
   | 'credentials'
   | 'curriculum'
+  | 'lesson_plans'
   | 'results'
   | 'announcements'
   | 'duas'
@@ -1027,6 +1029,12 @@ export function AdministrationPage() {
       icon: BookOpen,
     },
     {
+      id: 'lesson_plans',
+      labelAr: 'الجذاذات التربوية',
+      labelFr: 'Fiches Pédagogiques',
+      icon: ClipboardList,
+    },
+    {
       id: 'results',
       labelAr: 'استمارات التقييم والاكتمال',
       labelFr: 'Fiches & Statut',
@@ -1174,6 +1182,9 @@ export function AdministrationPage() {
           classes={data.classes}
           onNotify={(msg, tone) => notify(msg, tone)}
         />
+      )}
+      {tab === 'lesson_plans' && (
+        <AdminLessonPlansPanel institution={data.institution} />
       )}
 
       {/* =================================================================== */}

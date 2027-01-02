@@ -4,6 +4,7 @@ import { useAuth } from '../../application/AuthContext';
 import { SanabelLogo } from '../../components/brand/SanabelLogo';
 import { Button, Modal } from '../../components/ui/Primitives';
 import { PwaInstallButton } from '../../components/ui/PwaInstallButton';
+import { AdminNotificationBell } from '../../features/admin/AdminNotificationBell';
 
 const ROLE_LABELS = {
   admin: { ar: 'الإدارة', fr: 'Administration' },
@@ -81,6 +82,7 @@ export function OfficialHeader() {
           <SanabelLogo size={42} showText inverted />
 
           <div className="flex items-center gap-2.5">
+            {user.role === 'admin' && <AdminNotificationBell />}
             <PwaInstallButton />
             <div className="flex items-center gap-2.5">
               <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-[#E8C97E]/70 bg-[#B8862D]/25 text-xs font-extrabold text-[#FBF4E4]">

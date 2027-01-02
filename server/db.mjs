@@ -269,6 +269,47 @@ function initSchema(db) {
       created_by TEXT REFERENCES users(id) ON DELETE SET NULL,
       created_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
+
+    -- 20. الجذاذات التربوية وفق الإطار المنهاجي للتعليم الأولي بالمغرب
+    CREATE TABLE IF NOT EXISTS lesson_plans (
+      id TEXT PRIMARY KEY,
+      teacher_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      class_id TEXT REFERENCES classes(id) ON DELETE SET NULL,
+      level_code TEXT NOT NULL DEFAULT 'GS',
+      specialty TEXT NOT NULL DEFAULT 'Arabe',
+      project_theme TEXT NOT NULL,
+      sub_theme TEXT NOT NULL DEFAULT '',
+      learning_domain TEXT NOT NULL,
+      activity_title TEXT NOT NULL,
+      week_label TEXT NOT NULL DEFAULT '',
+      duration_minutes INTEGER NOT NULL DEFAULT 30,
+      objectives TEXT NOT NULL DEFAULT '',
+      didactic_tools TEXT NOT NULL DEFAULT '',
+      phase_observation TEXT NOT NULL DEFAULT '',
+      phase_practice TEXT NOT NULL DEFAULT '',
+      phase_application TEXT NOT NULL DEFAULT '',
+      evaluation_notes TEXT NOT NULL DEFAULT '',
+      status TEXT NOT NULL DEFAULT 'draft' CHECK (status IN ('draft', 'submitted', 'reviewed', 'approved')),
+      admin_feedback TEXT NOT NULL DEFAULT '',
+      submitted_at TEXT,
+      reviewed_at TEXT,
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    -- 21. إشعارات وتنبيهات الإدارة الفورية (جذاذات + استمارات)
+    CREATE TABLE IF NOT EXISTS admin_notifications (
+      id TEXT PRIMARY KEY,
+      event_type TEXT NOT NULL CHECK (event_type IN ('lesson_plan_submitted', 'assessment_saved', 'assessment_submitted')),
+      actor_user_id TEXT REFERENCES users(id) ON DELETE SET NULL,
+      actor_name TEXT NOT NULL DEFAULT '',
+      title TEXT NOT NULL,
+      body TEXT NOT NULL DEFAULT '',
+      target_tab TEXT NOT NULL DEFAULT 'results',
+      entity_id TEXT,
+      is_read INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
   `);
 }
 

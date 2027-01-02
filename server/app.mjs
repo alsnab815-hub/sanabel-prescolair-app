@@ -4983,7 +4983,7 @@ export function createSanabelRequestHandler(dbOrRaw, options = {}) {
         }
 
         const child = await db.get(
-            `SELECT ch.id, ch.class_id, c.level_id, l.code AS level_code
+            `SELECT ch.id, ch.full_name, ch.class_id, c.code AS class_code, c.level_id, l.code AS level_code
              FROM children ch
              JOIN classes c ON c.id = ch.class_id
              JOIN levels l ON l.id = c.level_id
@@ -5244,6 +5244,28 @@ export function createSanabelRequestHandler(dbOrRaw, options = {}) {
               validationStatus: saved.validationStatus,
             },
           });
+          // إشعار فوري للمدير عند تعبئة أو إرسال المربية لاستمارة تقييم طفل
+          try {
+            const isSub = saved.validationStatus === 'submitted';
+            const notifTitle = isSub
+              ? `إرسال استمارة تقييم للمراجعة — ${user.full_name}`
+              : `تعبئة وحفظ استمارة تقييم — ${user.full_name}`;
+            const notifBody = `الطفل: ${child.full_name} (${child.class_code}) • التخصص: ${specialty} • ${saved.evaluatedCount} مهارة مقوَّمة`;
+            await db.run(
+              `INSERT INTO admin_notifications (id, event_type, actor_user_id, actor_name, title, body, target_tab, entity_id, is_read, created_at)
+               VALUES (?, ?, ?, ?, ?, ?, 'results', ?, FALSE, ?)`,
+              uid('ntf'),
+              isSub ? 'assessment_submitted' : 'assessment_saved',
+              user.id,
+              user.full_name,
+              notifTitle,
+              notifBody,
+              saved.id,
+              new Date().toISOString()
+            );
+          } catch {
+            // non-fatal
+          }
         }
 
         const formProgress = await computeSafeTeacherFormProgress(db, {
@@ -5453,6 +5475,314 @@ export function createSanabelRequestHandler(dbOrRaw, options = {}) {
           },
           selectedPeriodId: selectedPeriod?.id || null,
         });
+        return;
+      }
+
+      // =========================================================================
+      // الجذاذات التربوية وفق الإطار المنهاجي المغربي + إشعارات الإدارة الفورية
+      // =========================================================================
+      if (pathname === '/api/teacher/lesson-plans' && method === 'GET') {
+        const { row: user } = await requireRole(req, 'teacher');
+        const rows = await db.all(
+          `SELECT lp.*, c.code AS class_code
+           FROM lesson_plans lp
+           LEFT JOIN classes c ON c.id = lp.class_id
+           WHERE lp.teacher_id = ?
+           ORDER BY lp.updated_at DESC
+           LIMIT 100`,
+          user.id
+        );
+        sendJson(res, 200, {
+          lessonPlans: rows.map((r) => ({
+            id: r.id,
+            teacherId: r.teacher_id,
+            teacherName: user.full_name,
+            classId: r.class_id || null,
+            classCode: r.class_code || null,
+            levelCode: r.level_code,
+            specialty: r.specialty,
+            projectTheme: r.project_theme,
+            subTheme: r.sub_theme || '',
+            learningDomain: r.learning_domain,
+            activityTitle: r.activity_title,
+            weekLabel: r.week_label || '',
+            durationMinutes: Number(r.duration_minutes || 30),
+            objectives: r.objectives || '',
+            didacticTools: r.didactic_tools || '',
+            phaseObservation: r.phase_observation || '',
+            phasePractice: r.phase_practice || '',
+            phaseApplication: r.phase_application || '',
+            evaluationNotes: r.evaluation_notes || '',
+            status: r.status || 'draft',
+            adminFeedback: r.admin_feedback || '',
+            submittedAt: r.submitted_at || null,
+            reviewedAt: r.reviewed_at || null,
+            createdAt: r.created_at,
+            updatedAt: r.updated_at,
+          })),
+        });
+        return;
+      }
+
+      if (pathname === '/api/teacher/lesson-plans' && method === 'POST') {
+        const { row: user } = await requireRole(req, 'teacher');
+        const b = await readJsonBody(req);
+        const existingId = b.id ? String(b.id).trim() : null;
+        const classId = b.classId ? String(b.classId).trim() : null;
+        const levelCode = ['PS', 'MS', 'GS'].includes(String(b.levelCode || '').toUpperCase())
+          ? String(b.levelCode).toUpperCase()
+          : 'GS';
+        const specialty = VALID_SPECIALTIES.includes(String(b.specialty || ''))
+          ? String(b.specialty)
+          : 'Arabe';
+        const projectTheme = String(b.projectTheme || '').trim().slice(0, 180);
+        const subTheme = String(b.subTheme || '').trim().slice(0, 180);
+        const learningDomain = String(b.learningDomain || '').trim().slice(0, 200);
+        const activityTitle = String(b.activityTitle || '').trim().slice(0, 220);
+        const weekLabel = String(b.weekLabel || '').trim().slice(0, 80);
+        const durationMinutes = Math.max(5, Math.min(180, Number(b.durationMinutes) || 30));
+        const objectives = String(b.objectives || '').trim().slice(0, 2000);
+        const didacticTools = String(b.didacticTools || '').trim().slice(0, 1200);
+        const phaseObservation = String(b.phaseObservation || '').trim().slice(0, 2500);
+        const phasePractice = String(b.phasePractice || '').trim().slice(0, 2500);
+        const phaseApplication = String(b.phaseApplication || '').trim().slice(0, 2500);
+        const evaluationNotes = String(b.evaluationNotes || '').trim().slice(0, 1500);
+        const submitToAdmin = Boolean(b.submitToAdmin);
+
+        if (!projectTheme || !learningDomain || !activityTitle) {
+          throw new HttpError(400, 'يرجى تحديد المشروع الموضوعاتي والمجال التعلمي وعنوان النشاط.');
+        }
+
+        const now = new Date().toISOString();
+        const planId = existingId || uid('lpn');
+        let nextStatus = submitToAdmin ? 'submitted' : 'draft';
+
+        if (existingId) {
+          const existing = await db.get(
+            'SELECT * FROM lesson_plans WHERE id = ? AND teacher_id = ?',
+            existingId,
+            user.id
+          );
+          if (!existing) throw new HttpError(404, 'الجذاذة غير موجودة.');
+          if (existing.status === 'approved') {
+            throw new HttpError(403, 'لا يمكن تعديل جذاذة تمت المصادقة عليها من طرف المدير.');
+          }
+          if (!submitToAdmin && existing.status === 'submitted') {
+            nextStatus = 'submitted';
+          }
+          await db.run(
+            `UPDATE lesson_plans
+             SET class_id = ?, level_code = ?, specialty = ?, project_theme = ?, sub_theme = ?,
+                 learning_domain = ?, activity_title = ?, week_label = ?, duration_minutes = ?,
+                 objectives = ?, didactic_tools = ?, phase_observation = ?, phase_practice = ?,
+                 phase_application = ?, evaluation_notes = ?, status = ?,
+                 submitted_at = COALESCE(?, submitted_at), updated_at = ?
+             WHERE id = ? AND teacher_id = ?`,
+            classId,
+            levelCode,
+            specialty,
+            projectTheme,
+            subTheme,
+            learningDomain,
+            activityTitle,
+            weekLabel,
+            durationMinutes,
+            objectives,
+            didacticTools,
+            phaseObservation,
+            phasePractice,
+            phaseApplication,
+            evaluationNotes,
+            nextStatus,
+            submitToAdmin ? now : null,
+            now,
+            existingId,
+            user.id
+          );
+        } else {
+          await db.run(
+            `INSERT INTO lesson_plans
+             (id, teacher_id, class_id, level_code, specialty, project_theme, sub_theme, learning_domain,
+              activity_title, week_label, duration_minutes, objectives, didactic_tools, phase_observation,
+              phase_practice, phase_application, evaluation_notes, status, submitted_at, created_at, updated_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            planId,
+            user.id,
+            classId,
+            levelCode,
+            specialty,
+            projectTheme,
+            subTheme,
+            learningDomain,
+            activityTitle,
+            weekLabel,
+            durationMinutes,
+            objectives,
+            didacticTools,
+            phaseObservation,
+            phasePractice,
+            phaseApplication,
+            evaluationNotes,
+            nextStatus,
+            submitToAdmin ? now : null,
+            now,
+            now
+          );
+        }
+
+        if (submitToAdmin) {
+          try {
+            await db.run(
+              `INSERT INTO admin_notifications (id, event_type, actor_user_id, actor_name, title, body, target_tab, entity_id, is_read, created_at)
+               VALUES (?, 'lesson_plan_submitted', ?, ?, ?, ?, 'lesson_plans', ?, FALSE, ?)`,
+              uid('ntf'),
+              user.id,
+              user.full_name,
+              `جذاذة تربوية جديدة من ${user.full_name}`,
+              `${activityTitle} • ${levelCode} • ${learningDomain}`,
+              planId,
+              now
+            );
+          } catch {
+            // non-fatal
+          }
+        }
+
+        sendJson(res, existingId ? 200 : 201, {
+          ok: true,
+          id: planId,
+          status: nextStatus,
+        });
+        return;
+      }
+
+      const teacherPlanDelMatch = pathname.match(/^\/api\/teacher\/lesson-plans\/([^/]+)$/);
+      if (teacherPlanDelMatch && method === 'DELETE') {
+        const { row: user } = await requireRole(req, 'teacher');
+        const id = decodeURIComponent(teacherPlanDelMatch[1]);
+        const existing = await db.get(
+          'SELECT id, status FROM lesson_plans WHERE id = ? AND teacher_id = ?',
+          id,
+          user.id
+        );
+        if (!existing) throw new HttpError(404, 'الجذاذة غير موجودة.');
+        if (existing.status === 'approved') {
+          throw new HttpError(403, 'لا يمكن حذف جذاذة مصادق عليها من طرف الإدارة.');
+        }
+        await db.run('DELETE FROM lesson_plans WHERE id = ? AND teacher_id = ?', id, user.id);
+        sendJson(res, 200, { ok: true });
+        return;
+      }
+
+      if (pathname === '/api/admin/lesson-plans' && method === 'GET') {
+        await requireRole(req, 'admin');
+        const rows = await db.all(
+          `SELECT lp.*, u.full_name AS teacher_name, c.code AS class_code
+           FROM lesson_plans lp
+           JOIN users u ON u.id = lp.teacher_id
+           LEFT JOIN classes c ON c.id = lp.class_id
+           WHERE lp.status != 'draft'
+           ORDER BY COALESCE(lp.submitted_at, lp.updated_at) DESC
+           LIMIT 200`
+        );
+        sendJson(res, 200, {
+          lessonPlans: rows.map((r) => ({
+            id: r.id,
+            teacherId: r.teacher_id,
+            teacherName: r.teacher_name,
+            classId: r.class_id || null,
+            classCode: r.class_code || null,
+            levelCode: r.level_code,
+            specialty: r.specialty,
+            projectTheme: r.project_theme,
+            subTheme: r.sub_theme || '',
+            learningDomain: r.learning_domain,
+            activityTitle: r.activity_title,
+            weekLabel: r.week_label || '',
+            durationMinutes: Number(r.duration_minutes || 30),
+            objectives: r.objectives || '',
+            didacticTools: r.didactic_tools || '',
+            phaseObservation: r.phase_observation || '',
+            phasePractice: r.phase_practice || '',
+            phaseApplication: r.phase_application || '',
+            evaluationNotes: r.evaluation_notes || '',
+            status: r.status,
+            adminFeedback: r.admin_feedback || '',
+            submittedAt: r.submitted_at || null,
+            reviewedAt: r.reviewed_at || null,
+            createdAt: r.created_at,
+            updatedAt: r.updated_at,
+          })),
+        });
+        return;
+      }
+
+      const adminPlanReviewMatch = pathname.match(/^\/api\/admin\/lesson-plans\/([^/]+)\/review$/);
+      if (adminPlanReviewMatch && method === 'POST') {
+        await requireRole(req, 'admin');
+        const id = decodeURIComponent(adminPlanReviewMatch[1]);
+        const b = await readJsonBody(req);
+        const status = b.status === 'approved' ? 'approved' : 'reviewed';
+        const adminFeedback = String(b.adminFeedback || '').trim().slice(0, 1500);
+        const now = new Date().toISOString();
+        await db.run(
+          'UPDATE lesson_plans SET status = ?, admin_feedback = ?, reviewed_at = ?, updated_at = ? WHERE id = ?',
+          status,
+          adminFeedback,
+          now,
+          now,
+          id
+        );
+        sendJson(res, 200, { ok: true, status });
+        return;
+      }
+
+      const adminPlanDelMatch = pathname.match(/^\/api\/admin\/lesson-plans\/([^/]+)$/);
+      if (adminPlanDelMatch && method === 'DELETE') {
+        await requireRole(req, 'admin');
+        const id = decodeURIComponent(adminPlanDelMatch[1]);
+        await db.run('DELETE FROM lesson_plans WHERE id = ?', id);
+        sendJson(res, 200, { ok: true });
+        return;
+      }
+
+      if (pathname === '/api/admin/notifications' && method === 'GET') {
+        await requireRole(req, 'admin');
+        const rows = await db.all(
+          `SELECT * FROM admin_notifications
+           ORDER BY created_at DESC
+           LIMIT 35`
+        );
+        const unreadRow = await db.get(
+          'SELECT COUNT(*) AS cnt FROM admin_notifications WHERE is_read = FALSE'
+        );
+        sendJson(res, 200, {
+          unreadCount: Number(unreadRow?.cnt || 0),
+          notifications: rows.map((r) => ({
+            id: r.id,
+            eventType: r.event_type,
+            actorUserId: r.actor_user_id || null,
+            actorName: r.actor_name || '',
+            title: r.title,
+            body: r.body || '',
+            targetTab: r.target_tab || 'results',
+            entityId: r.entity_id || null,
+            isRead: Boolean(r.is_read),
+            createdAt: r.created_at,
+          })),
+        });
+        return;
+      }
+
+      if (pathname === '/api/admin/notifications/read' && method === 'POST') {
+        await requireRole(req, 'admin');
+        const b = await readJsonBody(req);
+        if (b.all) {
+          await db.run('UPDATE admin_notifications SET is_read = TRUE WHERE is_read = FALSE');
+        } else if (b.id) {
+          await db.run('UPDATE admin_notifications SET is_read = TRUE WHERE id = ?', String(b.id));
+        }
+        sendJson(res, 200, { ok: true });
         return;
       }
 

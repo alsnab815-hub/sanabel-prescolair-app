@@ -42,6 +42,7 @@ import {
 } from '../../domain/specialtyLocale';
 import { Button } from '../../components/ui/Primitives';
 import { SignaturePadCard } from './SignaturePadCard';
+import { EducatorLessonPlansPanel } from './EducatorLessonPlansPanel';
 import { AnnouncementsBanner } from '../announcements/AnnouncementsBanner';
 
 interface LoadedAssessmentResponse {
@@ -69,7 +70,8 @@ interface LoadedAssessmentResponse {
 }
 
 export function EducatorFormPage() {
-  const { notify } = useAuth();
+  const { notify, institution } = useAuth();
+  const [educatorMode, setEducatorMode] = useState<'assessments' | 'lesson_plans'>('assessments');
   const [workspace, setWorkspace] = useState<TeacherWorkspaceResponse | null>(
     null
   );
@@ -1526,6 +1528,47 @@ export function EducatorFormPage() {
   return (
     <main dir={loc.dir} lang={loc.lang} className="mx-auto max-w-4xl px-3 py-5 sm:px-6">
       <AnnouncementsBanner />
+
+      {/* شريط التبديل بين استمارات التقييم وتوليد الجذاذات التربوية */}
+      <div className="mb-4 flex flex-wrap gap-2">
+        <button
+          type="button"
+          onClick={() => setEducatorMode('assessments')}
+          className={`inline-flex cursor-pointer items-center gap-2 rounded-xl border px-4 py-2 text-xs font-extrabold transition ${
+            educatorMode === 'assessments'
+              ? 'border-[#7A1C32] bg-[#7A1C32] text-white shadow-xs'
+              : 'border-[#E4D4B7] bg-white text-[#5C1224] hover:bg-[#FAF6EE]'
+          }`}
+        >
+          <CheckCircle2 className="h-4 w-4" />
+          <span>تقييم مكتسبات الأطفال</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => setEducatorMode('lesson_plans')}
+          className={`inline-flex cursor-pointer items-center gap-2 rounded-xl border px-4 py-2 text-xs font-extrabold transition ${
+            educatorMode === 'lesson_plans'
+              ? 'border-[#5B21B6] bg-[#5B21B6] text-white shadow-xs'
+              : 'border-[#E4D4B7] bg-white text-[#4C1D95] hover:bg-[#F3E8FF]/60'
+          }`}
+        >
+          <BookOpenCheck className="h-4 w-4" />
+          <span>توليد الجذاذات التربوية (المنهج المغربي)</span>
+        </button>
+      </div>
+
+      {educatorMode === 'lesson_plans' ? (
+        <EducatorLessonPlansPanel
+          assignedClasses={assignedClassesList}
+          teacherSpecialties={
+            (workspace.teacher.specialties && workspace.teacher.specialties.length > 0
+              ? workspace.teacher.specialties
+              : ['Arabe']) as Specialty[]
+          }
+          institution={institution}
+        />
+      ) : (
+      <>
       {/* 1. بطاقة هوية المربي والمواد والأقسام المسندة وملخص الإنجاز (بساطة ملكية مغربية معاصرة) */}
       <section className="overflow-hidden rounded-2xl border border-sage-200/90 bg-white shadow-[0_6px_22px_-10px_rgba(92,18,36,0.16)]">
         <div className="h-2 bg-gradient-to-l from-[#7A1C32] via-[#4C1D95] via-55% via-[#B8862D] to-[#14161D]" />
@@ -2796,6 +2839,8 @@ export function EducatorFormPage() {
             </>
           )}
         </div>
+      )}
+      </>
       )}
     </main>
   );

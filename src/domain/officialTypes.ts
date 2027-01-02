@@ -222,6 +222,47 @@ export interface AnnouncementDto {
   createdAt: string;
 }
 
+export interface LessonPlanDto {
+  id: string;
+  teacherId: string;
+  teacherName: string;
+  classId: string | null;
+  classCode: string | null;
+  levelCode: string;
+  specialty: Specialty;
+  projectTheme: string;
+  subTheme: string;
+  learningDomain: string;
+  activityTitle: string;
+  weekLabel: string;
+  durationMinutes: number;
+  objectives: string;
+  didacticTools: string;
+  phaseObservation: string;
+  phasePractice: string;
+  phaseApplication: string;
+  evaluationNotes: string;
+  status: 'draft' | 'submitted' | 'reviewed' | 'approved';
+  adminFeedback: string;
+  submittedAt: string | null;
+  reviewedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface AdminNotificationDto {
+  id: string;
+  eventType: 'lesson_plan_submitted' | 'assessment_saved' | 'assessment_submitted';
+  actorUserId: string | null;
+  actorName: string;
+  title: string;
+  body: string;
+  targetTab: string;
+  entityId: string | null;
+  isRead: boolean;
+  createdAt: string;
+}
+
 export interface ParentFeedbackDto {
   reaction: ParentReaction;
   comment: string;

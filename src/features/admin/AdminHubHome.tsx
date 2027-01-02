@@ -28,6 +28,7 @@ export type HubSectionId =
   | 'parents'
   | 'credentials'
   | 'curriculum'
+  | 'lesson_plans'
   | 'results'
   | 'announcements'
   | 'duas'
@@ -273,6 +274,16 @@ export function AdminHubHome({
       borderHover: 'hover:border-[#5B21B6]/45',
     },
     {
+      id: 'lesson_plans',
+      target: 'lesson_plans',
+      titleAr: 'الجذاذات التربوية المرسلة',
+      subtitle: 'مراجعة جذاذات المربيات وفق الإطار المنهاجي المغربي والمصادقة عليها PDF',
+      icon: ClipboardList,
+      iconBg: 'bg-[#FBF4E4]',
+      iconColor: 'text-[#8F641B]',
+      borderHover: 'hover:border-[#B8862D]/50',
+    },
+    {
       id: 'credentials',
       target: 'credentials',
       titleAr: 'التقارير وطباعة بيانات الدخول',
@@ -510,7 +521,7 @@ export function AdminHubHome({
               title: 'التقييم والمتابعة التربوية',
               subtitle: 'الإحصائيات، استمارات المكتسبات، المتابعة، والمناهج',
               accent: 'bg-[#7A1C32]',
-              ids: ['dashboard', 'results', 'followup', 'curriculum'],
+              ids: ['dashboard', 'results', 'lesson_plans', 'followup', 'curriculum'],
             },
             {
               title: 'الأطفال والأطر التربوية والأقسام',
