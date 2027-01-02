@@ -3,9 +3,13 @@ import {
   Award,
   BookOpen,
   Calendar,
+  CalendarDays,
+  ChevronDown,
+  ChevronUp,
   Download,
   GraduationCap,
   Heart,
+  Home,
   Lightbulb,
   Printer,
   Send,
@@ -73,6 +77,10 @@ export function OfficialParentPortalPage() {
   const [periodId, setPeriodId] = useState('');
   const [uiLang, setUiLang] = useState<'ar' | 'fr'>('ar');
   const [fontScale, setFontScale] = useState<'normal' | 'large' | 'xlarge'>('normal');
+  const [activeTab, setActiveTab] = useState<
+    'overview' | 'evaluation' | 'certificates' | 'absences' | 'duas_home'
+  >('overview');
+  const [expandedSpecialties, setExpandedSpecialties] = useState<Record<string, boolean>>({});
   const isFr = uiLang === 'fr';
 
   useEffect(() => {
@@ -285,63 +293,83 @@ export function OfficialParentPortalPage() {
     .map((x) => x[0])
     .join('');
 
+  const toggleSpecialtyCard = (spCode: string) => {
+    setExpandedSpecialties((prev) => ({
+      ...prev,
+      [spCode]: prev[spCode] === false ? true : false,
+    }));
+  };
+
+  const certificatesCount = data.certificates?.length ?? 0;
+  const absenceDays = data.absenceSummary?.totalDays ?? 0;
+  const progressPct = sum?.overallProgressPercent ?? 0;
+
+  const homePlanSteps: string[] = [];
+  if (sum?.skillsNeedingSupport?.length) {
+    sum.skillsNeedingSupport.slice(0, 2).forEach((sk) => {
+      homePlanSteps.push(
+        sk.supportTipAr
+          ? `${sk.titleAr}: ${sk.supportTipAr}`
+          : `تخصيص 10 دقائق يومياً للعب التربوي حول مهارة «${sk.titleAr}» بأسلوب مشجّع.`
+      );
+    });
+  }
+  if (homePlanSteps.length < 3 && sum?.skillsInTraining?.length) {
+    sum.skillsInTraining.slice(0, 3 - homePlanSteps.length).forEach((sk) => {
+      homePlanSteps.push(
+        sk.supportTipAr
+          ? `${sk.titleAr}: ${sk.supportTipAr}`
+          : `مراجعة ممتعة لمهارة «${sk.titleAr}» مع تعزيز ثقة الطفل بنفسه.`
+      );
+    });
+  }
+  if (homePlanSteps.length === 0) {
+    homePlanSteps.push(
+      isFr
+        ? 'Lire une petite histoire illustrée 10 minutes chaque soir avec votre enfant.'
+        : 'قراءة قصة مصوّرة قصيرة لمدة 10 دقائق يومياً ومناقشة صورها مع الطفل.',
+      isFr
+        ? 'Encourager le coloriage, le découpage sécurisé et le comptage par le jeu.'
+        : 'تشجيع الطفل على التلوين والتخطيط والعدّ بأدوات المنزل اليومية.',
+      isFr
+        ? 'Valoriser chaque petit effort et utiliser le mode Enfant de Sanabel AI.'
+        : 'الاحتفاء بكل خطوة صغيرة وتجربة «وضع الطفل الآمن» في Sanabel AI للألعاب التعليمية.'
+    );
+  }
+
+  const navTabs: Array<{
+    id: 'overview' | 'evaluation' | 'certificates' | 'absences' | 'duas_home';
+    labelAr: string;
+    labelFr: string;
+    icon: typeof Home;
+    badge?: string | number;
+  }> = [
+    { id: 'overview', labelAr: 'الرئيسية', labelFr: 'Accueil', icon: Home },
+    { id: 'evaluation', labelAr: 'التقييم', labelFr: 'Évaluation', icon: BookOpen },
+    {
+      id: 'certificates',
+      labelAr: 'الشهادات',
+      labelFr: 'Certificats',
+      icon: Award,
+      badge: certificatesCount > 0 ? certificatesCount : undefined,
+    },
+    {
+      id: 'absences',
+      labelAr: 'الغياب',
+      labelFr: 'Absences',
+      icon: CalendarDays,
+      badge: absenceDays > 0 ? `${absenceDays}ي` : undefined,
+    },
+    { id: 'duas_home', labelAr: 'الأدعية والانطباع', labelFr: 'Invocations', icon: Heart },
+  ];
+
   return (
     <main
       dir={isFr ? 'ltr' : 'rtl'}
       lang={isFr ? 'fr' : 'ar'}
-      className="mx-auto max-w-4xl px-3 py-6 sm:px-6"
+      className="mx-auto max-w-4xl px-3 py-5 pb-24 sm:px-6 sm:pb-10"
     >
       <AnnouncementsBanner />
-      <AssessmentReleaseCountdown
-        uiLang={uiLang}
-        hasPublishedReport={Boolean(data.generalSummary?.hasAnyEvaluation)}
-        childName={child.fullName}
-      />
-      <ChildTalentSpotlight
-        childId={child.id}
-        childName={child.fullName}
-        insights={data.pedagogicalInsights}
-        quranMemorizedCount={sum?.quranSummary?.memorizedCount ?? 0}
-        quranEvaluatedCount={sum?.quranSummary?.evaluatedCount ?? 0}
-        uiLang={uiLang}
-      />
-      {data.absenceSummary && (
-        <div className="mb-5">
-          <ChildAbsenceSummaryCard summary={data.absenceSummary} lang={uiLang} />
-        </div>
-      )}
-      {/* رسالة ترحيبية شخصية أنيقة بلمسة عاجية وذهبية ملكية قابلة للإغلاق */}
-      {showWelcome && (
-        <section className="no-print relative mb-5 overflow-hidden rounded-2xl border border-[#E4D4B7] bg-gradient-to-l from-[#FDF2F4] via-[#FAF7F0] to-[#FBF4E4] p-5 shadow-[0_4px_16px_-8px_rgba(92,18,36,0.14)]">
-          <div
-            aria-hidden="true"
-            className="absolute inset-x-0 top-0 h-[2px] bg-gradient-to-l from-[#7A1C32] via-[#B8862D] to-[#5B21B6]"
-          />
-          <button
-            type="button"
-            onClick={dismissWelcome}
-            aria-label="إغلاق الرسالة الترحيبية"
-            className="absolute top-3 left-3 cursor-pointer rounded-lg p-1.5 text-slate-400 transition hover:bg-white hover:text-emerald-deep"
-          >
-            <X className="h-4 w-4" />
-          </button>
-          <div className="flex items-start gap-3">
-            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-[#E8C97E]/50 bg-gradient-to-br from-[#7A1C32] to-[#5C1224] text-[#FAF7F0] shadow-xs">
-              <Heart className="h-5 w-5 text-[#E8C97E]" />
-            </div>
-            <div className="pl-6">
-              <h2 className="text-sm font-extrabold text-[#5C1224] sm:text-base">
-                مرحباً بك، {user?.fullName}!
-              </h2>
-              <p className="mt-1 text-xs leading-relaxed text-[#14161D]/85">
-                يسعدنا وجودك معنا لمتابعة مسار طفلك{' '}
-                <strong className="text-[#7A1C32]">{child.fullName}</strong>.{' '}
-                {WELCOME_QUOTES[quoteIndex]}
-              </p>
-            </div>
-          </div>
-        </section>
-      )}
 
       {data.children.length > 1 && (
         <div className="no-print mb-4 flex flex-wrap gap-2">
@@ -350,10 +378,10 @@ export function OfficialParentPortalPage() {
               key={c.id}
               type="button"
               onClick={() => fetchPortal(c.id, schoolYearId, periodId)}
-              className={`cursor-pointer rounded-xl border px-3.5 py-1.5 text-xs font-bold ${
+              className={`cursor-pointer rounded-xl border px-3.5 py-1.5 text-xs font-bold transition ${
                 c.id === child.id
-                  ? 'border-emerald-brand bg-emerald-brand text-white'
-                  : 'border-sage-200 bg-white text-emerald-deep'
+                  ? 'border-[#7A1C32] bg-[#7A1C32] text-white shadow-xs'
+                  : 'border-[#E4D4B7] bg-white text-[#5C1224] hover:bg-[#FAF6EE]'
               }`}
             >
               {c.fullName} ({c.classCode})
@@ -362,7 +390,8 @@ export function OfficialParentPortalPage() {
         </div>
       )}
 
-      <section className="overflow-hidden rounded-2xl border border-[#E4D4B7] bg-white shadow-[0_6px_22px_-10px_rgba(92,18,36,0.16)]">
+      {/* بطاقة هوية الطفل الملكية (Hero Card) + المؤشرات السريعة + اختيار الفترة */}
+      <section className="overflow-hidden rounded-3xl border border-[#E4D4B7] bg-white shadow-[0_8px_28px_-12px_rgba(92,18,36,0.2)]">
         <div className="h-2 bg-gradient-to-l from-[#7A1C32] via-[#B8862D] via-55% via-[#047857] to-[#14161D]" />
         <div className="flex flex-col justify-between gap-4 p-5 sm:flex-row sm:items-center">
           <div className="flex items-center gap-4">
@@ -379,24 +408,26 @@ export function OfficialParentPortalPage() {
             )}
             <div>
               <div className="text-[11px] font-bold text-[#8F641B]">
-                استمارة تقييم مكتسبات الطفل • Fiche d&apos;évaluation des acquis de l&apos;enfant
+                {isFr
+                  ? "Espace Parent — Institution Al-Sanabel"
+                  : 'فضاء ولي الأمر — مؤسسة السنابل للتعليم الأولي'}
               </div>
-              <h1 className="text-xl font-bold text-emerald-deep">
+              <h1 className="text-xl font-black text-[#5C1224]">
                 {child.fullName}
               </h1>
-              <div className="mt-1.5 flex flex-wrap gap-2 text-xs">
+              <div className="mt-1.5 flex flex-wrap gap-1.5 text-xs">
                 <span
-                  className="inline-flex items-center gap-1 rounded-lg bg-sage-100 px-2.5 py-1 font-semibold text-sage-700"
+                  className="inline-flex items-center gap-1 rounded-lg bg-[#FAF6EE] px-2.5 py-1 font-semibold text-[#5C1224]"
                   dir="ltr"
                 >
-                  <GraduationCap className="h-3.5 w-3.5" />
+                  <GraduationCap className="h-3.5 w-3.5 text-[#7A1C32]" />
                   {child.levelNameFr}
                 </span>
                 <span
-                  className="rounded-lg border border-sage-200 bg-ivory px-2.5 py-1 font-bold text-emerald-deep"
+                  className="rounded-lg border border-[#E4D4B7] bg-white px-2.5 py-1 font-bold text-[#5C1224]"
                   dir="ltr"
                 >
-                  Classe : {child.classCode}
+                  {child.classCode}
                 </span>
                 <SyncStatusBadge
                   syncState={syncState}
@@ -404,7 +435,7 @@ export function OfficialParentPortalPage() {
                   onSyncNow={() => void syncNow()}
                 />
                 <span
-                  className="inline-flex items-center gap-1 rounded-lg border border-emerald-brand/20 bg-emerald-soft px-2.5 py-1 font-semibold text-emerald-deep"
+                  className="inline-flex items-center gap-1 rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1 font-semibold text-emerald-800"
                   dir="ltr"
                 >
                   <Calendar className="h-3.5 w-3.5" />
@@ -562,48 +593,162 @@ export function OfficialParentPortalPage() {
             ))}
           </div>
 
-          {/* شريط تنقّل سريع وأنيق داخل فضاء ولي الأمر */}
-          <div className="flex flex-wrap items-center gap-2 border-t border-sage-200/70 pt-3 text-xs font-bold">
-            <a
-              href="#parent-summary"
-              className="inline-flex items-center gap-1.5 rounded-xl border border-sage-200 bg-white px-3 py-1.5 text-emerald-deep transition hover:border-emerald-brand hover:bg-emerald-soft/40"
+          {/* 3 مؤشرات سريعة في نظرة واحدة */}
+          <div className="grid grid-cols-3 gap-2.5 border-t border-[#efe4d6] pt-3">
+            <button
+              type="button"
+              onClick={() => setActiveTab('evaluation')}
+              className="cursor-pointer rounded-2xl border border-[#E4D4B7] bg-white p-3 text-center transition hover:border-[#047857]"
             >
-              <Sparkles className="h-3.5 w-3.5 text-emerald-brand" />
-              <span>{isFr ? 'Synthèse des acquis' : 'ملخص المكتسبات'}</span>
-            </a>
-            <a
-              href="#parent-certificates"
-              className="inline-flex items-center gap-1.5 rounded-xl border border-[#F5B8C6] bg-[#FDF2F4] px-3 py-1.5 text-[#7A1C32] transition hover:bg-[#FCE7EB]"
+              <div className="text-[10.5px] font-bold text-slate-500">
+                {isFr ? 'Progression' : 'نسبة التقدم'}
+              </div>
+              <div className="mt-0.5 text-lg font-black text-[#047857] tabular-nums">
+                {sum?.hasAnyEvaluation ? `${progressPct}%` : '—'}
+              </div>
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab('absences')}
+              className="cursor-pointer rounded-2xl border border-[#E4D4B7] bg-white p-3 text-center transition hover:border-[#7A1C32]"
             >
-              <Award className="h-3.5 w-3.5" />
-              <span>
-                {isFr ? 'Certificats' : 'الشهادات التقديرية'}
-                {data.certificates && data.certificates.length > 0
-                  ? ` (${data.certificates.length})`
-                  : ''}
-              </span>
-            </a>
-            <a
-              href="#parent-evaluation-details"
-              className="inline-flex items-center gap-1.5 rounded-xl border border-sage-200 bg-white px-3 py-1.5 text-emerald-deep transition hover:border-emerald-brand hover:bg-emerald-soft/40"
+              <div className="text-[10.5px] font-bold text-slate-500">
+                {isFr ? 'Absences' : 'أيام الغياب'}
+              </div>
+              <div className="mt-0.5 text-lg font-black text-[#7A1C32] tabular-nums">
+                {absenceDays} <span className="text-[10px] font-bold">{isFr ? 'j' : 'يوم'}</span>
+              </div>
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab('certificates')}
+              className="cursor-pointer rounded-2xl border border-[#E4D4B7] bg-white p-3 text-center transition hover:border-[#B8862D]"
             >
-              <BookOpen className="h-3.5 w-3.5 text-[#0284C7]" />
-              <span>{isFr ? "Fiche d'évaluation" : 'استمارة التقييم والمجالات'}</span>
-            </a>
-            <a
-              href="#parent-duas-feedback"
-              className="inline-flex items-center gap-1.5 rounded-xl border border-sage-200 bg-white px-3 py-1.5 text-emerald-deep transition hover:border-emerald-brand hover:bg-emerald-soft/40"
-            >
-              <Heart className="h-3.5 w-3.5 text-[#7A1C32]" />
-              <span>{isFr ? 'Invocations & Avis' : 'أدعية الأطفال والانطباع'}</span>
-            </a>
+              <div className="text-[10.5px] font-bold text-slate-500">
+                {isFr ? 'Certificats' : 'الشهادات'}
+              </div>
+              <div className="mt-0.5 text-lg font-black text-[#8F641B] tabular-nums">
+                {certificatesCount}
+              </div>
+            </button>
+          </div>
+
+          {/* شريط التبويبات الرئيسي (للحاسوب واللوحي) */}
+          <div className="no-print hidden grid-cols-5 gap-1.5 border-t border-[#efe4d6] pt-3 sm:grid">
+            {navTabs.map((t) => {
+              const Icon = t.icon;
+              const isAct = activeTab === t.id;
+              return (
+                <button
+                  key={t.id}
+                  type="button"
+                  onClick={() => setActiveTab(t.id)}
+                  className={`inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-extrabold transition ${
+                    isAct
+                      ? 'border-[#7A1C32] bg-[#7A1C32] text-white shadow-xs'
+                      : 'border-[#E4D4B7] bg-white text-[#5C1224] hover:bg-[#FAF6EE]'
+                  }`}
+                >
+                  <Icon className="h-3.5 w-3.5" />
+                  <span>{isFr ? t.labelFr : t.labelAr}</span>
+                  {t.badge !== undefined && (
+                    <span
+                      className={`rounded-full px-1.5 py-0.5 text-[10px] font-black ${
+                        isAct ? 'bg-white/20 text-white' : 'bg-[#FDF2F4] text-[#7A1C32]'
+                      }`}
+                    >
+                      {t.badge}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
           </div>
         </div>
       </section>
 
+      {/* ========================== تبويب الرئيسية ========================== */}
+      {activeTab === 'overview' && (
+        <div className="mt-5 space-y-5">
+          <AssessmentReleaseCountdown
+            uiLang={uiLang}
+            hasPublishedReport={Boolean(data.generalSummary?.hasAnyEvaluation)}
+            childName={child.fullName}
+          />
+          <ChildTalentSpotlight
+            childId={child.id}
+            childName={child.fullName}
+            insights={data.pedagogicalInsights}
+            quranMemorizedCount={sum?.quranSummary?.memorizedCount ?? 0}
+            quranEvaluatedCount={sum?.quranSummary?.evaluatedCount ?? 0}
+            uiLang={uiLang}
+          />
+
+          {showWelcome && (
+            <section className="no-print relative overflow-hidden rounded-2xl border border-[#E4D4B7] bg-gradient-to-l from-[#FDF2F4] via-[#FAF7F0] to-[#FBF4E4] p-5 shadow-xs">
+              <div
+                aria-hidden="true"
+                className="absolute inset-x-0 top-0 h-[2px] bg-gradient-to-l from-[#7A1C32] via-[#B8862D] to-[#5B21B6]"
+              />
+              <button
+                type="button"
+                onClick={dismissWelcome}
+                aria-label="إغلاق الرسالة الترحيبية"
+                className="absolute top-3 left-3 cursor-pointer rounded-lg p-1.5 text-slate-400 transition hover:bg-white hover:text-emerald-deep"
+              >
+                <X className="h-4 w-4" />
+              </button>
+              <div className="flex items-start gap-3">
+                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-[#E8C97E]/50 bg-gradient-to-br from-[#7A1C32] to-[#5C1224] text-[#FAF7F0] shadow-xs">
+                  <Heart className="h-5 w-5 text-[#E8C97E]" />
+                </div>
+                <div className="pl-6">
+                  <h2 className="text-sm font-extrabold text-[#5C1224] sm:text-base">
+                    {isFr ? `Bienvenue, ${user?.fullName} !` : `مرحباً بك، ${user?.fullName}!`}
+                  </h2>
+                  <p className="mt-1 text-xs leading-relaxed text-[#14161D]/85">
+                    يسعدنا وجودك معنا لمتابعة مسار طفلك{' '}
+                    <strong className="text-[#7A1C32]">{child.fullName}</strong>.{' '}
+                    {WELCOME_QUOTES[quoteIndex]}
+                  </p>
+                </div>
+              </div>
+            </section>
+          )}
+
+          {/* خطة الأسبوع المنزلية التلقائية (10 دقائق يومياً) */}
+          <section className="rounded-2xl border border-[#E4D4B7] bg-white p-5 shadow-xs">
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="flex items-center gap-2 text-sm font-extrabold text-[#5C1224]">
+                <Lightbulb className="h-4 w-4 text-[#B8862D]" />
+                <span>
+                  {isFr
+                    ? 'Plan maison de la semaine (10 min / jour)'
+                    : 'خطة الأسبوع المنزلية المقترحة (10 دقائق يومياً)'}
+                </span>
+              </h2>
+              <span className="rounded-full bg-[#FAF6EE] px-2.5 py-0.5 text-[10px] font-bold text-[#8F641B]">
+                {isFr ? 'Conseils personnalisés' : 'توصيات مبسّطة'}
+              </span>
+            </div>
+            <ul className="mt-3 space-y-2 text-xs text-slate-700">
+              {homePlanSteps.slice(0, 3).map((step, idx) => (
+                <li
+                  key={idx}
+                  className="flex items-start gap-2.5 rounded-xl border border-[#efe4d6] bg-[#FFFDF9] px-3 py-2.5"
+                >
+                  <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-[#7A1C32] text-[10px] font-black text-white">
+                    {idx + 1}
+                  </span>
+                  <span className="leading-relaxed">{step}</span>
+                </li>
+              ))}
+            </ul>
+          </section>
+
       {/* الملخص العام */}
       {sum && (
-        <section id="parent-summary" className="mt-4 scroll-mt-20 rounded-2xl border border-sage-200 bg-sage-50/70 p-5">
+        <section id="parent-summary" className="scroll-mt-20 rounded-2xl border border-sage-200 bg-sage-50/70 p-5">
           <h2 className="flex items-center gap-2 text-sm font-bold text-emerald-deep">
             <Sparkles className="h-4 w-4 text-emerald-brand" />
             ملخص عام عن مكتسبات طفلكم
@@ -686,9 +831,12 @@ export function OfficialParentPortalPage() {
           )}
         </section>
       )}
+        </div>
+      )}
 
-      {/* الشهادات التقديرية التربوية للطفل المرتبطة بالاستمارة والدورة + أرشيف الدورات السابقة */}
-      <div id="parent-certificates" className="no-print scroll-mt-20">
+      {/* ========================== تبويب الشهادات ========================== */}
+      {activeTab === 'certificates' && (
+      <div id="parent-certificates" className="no-print mt-5 scroll-mt-20">
         {(data.certificates && data.certificates.length > 0) ||
         (data.certificateHistory && data.certificateHistory.length > 0) ? (
           <ChildCertificatesSection
@@ -719,7 +867,18 @@ export function OfficialParentPortalPage() {
           </section>
         )}
       </div>
+      )}
 
+      {/* ========================== تبويب الغياب ========================== */}
+      {activeTab === 'absences' && (
+        <div className="mt-5 space-y-4">
+          <ChildAbsenceSummaryCard summary={data.absenceSummary} lang={uiLang} />
+        </div>
+      )}
+
+      {/* ========================== تبويب الاستمارة والتقييم ========================== */}
+      {activeTab === 'evaluation' && (
+      <div className="mt-5 space-y-5">
       {/* الرؤى التربوية: رادار المجالات الثمانية + جاهزية GS للابتدائي + خطة الدعم المنزلية */}
       <ChildPedagogicalInsights
         insights={data.pedagogicalInsights}
@@ -829,14 +988,15 @@ export function OfficialParentPortalPage() {
         );
       })()}
 
-      {/* المحاور المقوّمة بلغة كل تخصص واتجاهه الصحيح */}
-      <div id="parent-evaluation-details" className="mt-5 scroll-mt-20 space-y-5">
+      {/* المحاور المقوّمة بلغة كل تخصص واتجاهه الصحيح (بطاقات قابلة للطيّ) */}
+      <div id="parent-evaluation-details" className="mt-5 scroll-mt-20 space-y-4">
         {SPECIALTIES.map((sp) => {
           const section = data.sections.find((s) => s.specialty === sp.code);
           if (!section || section.domains.length === 0) return null;
           const loc = getSpecialtyLocale(sp.code);
           const isPureEnglish = sp.code === 'Anglais';
           const statusMeta = getValidationStatusMeta(section.validationStatus);
+          const isSectionOpen = expandedSpecialties[sp.code] !== false;
           const sentDateLabel = section.sentToParentAt
             ? new Date(section.sentToParentAt).toLocaleDateString('ar-MA', {
                 year: 'numeric',
@@ -853,10 +1013,14 @@ export function OfficialParentPortalPage() {
             : null;
 
           return (
-            <section key={sp.code} dir={loc.dir} lang={loc.lang} className="space-y-4">
-              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-emerald-brand px-4 py-2.5 text-white">
-                <h2 className="flex items-center gap-2 text-sm font-bold">
-                  <BookOpen className="h-4 w-4" />
+            <section key={sp.code} dir={loc.dir} lang={loc.lang} className="space-y-3">
+              <button
+                type="button"
+                onClick={() => toggleSpecialtyCard(sp.code)}
+                className="flex w-full cursor-pointer flex-wrap items-center justify-between gap-2 rounded-2xl bg-gradient-to-l from-[#7A1C32] via-[#5C1224] to-[#14161D] px-4 py-3 text-white shadow-xs transition hover:opacity-95"
+              >
+                <h2 className="flex items-center gap-2 text-sm font-extrabold">
+                  <BookOpen className="h-4 w-4 text-[#E8C97E]" />
                   {loc.sectionTitle}
                 </h2>
                 <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
@@ -867,22 +1031,27 @@ export function OfficialParentPortalPage() {
                     </span>
                   )}
                   {evalDateLabel && (
-                    <span className="rounded-full bg-white/15 px-2.5 py-0.5">
+                    <span className="hidden rounded-full bg-white/15 px-2.5 py-0.5 sm:inline">
                       تاريخ التقييم: {evalDateLabel}
                     </span>
                   )}
                   {sentDateLabel && (
-                    <span className="rounded-full bg-white/20 px-2.5 py-0.5 font-semibold">
+                    <span className="hidden rounded-full bg-white/20 px-2.5 py-0.5 font-semibold sm:inline">
                       وصلت بتاريخ: {sentDateLabel}
                     </span>
                   )}
-                  <span className="rounded-full bg-white px-2.5 py-0.5 font-bold text-emerald-deep">
+                  <span className="rounded-full bg-[#E8C97E] px-2.5 py-0.5 font-black text-[#14161D]">
                     {statusMeta.labelAr}
                   </span>
+                  {isSectionOpen ? (
+                    <ChevronUp className="h-4 w-4 text-[#E8C97E]" />
+                  ) : (
+                    <ChevronDown className="h-4 w-4 text-[#E8C97E]" />
+                  )}
                 </div>
-              </div>
+              </button>
 
-              {section.domains.map((dom) => {
+              {isSectionOpen && section.domains.map((dom) => {
                 const domTitle = pickDomainTitle(sp.code, dom.titleAr, dom.titleFr);
                 return (
                   <div
@@ -1103,9 +1272,14 @@ export function OfficialParentPortalPage() {
           )}
         </section>
       )}
+      </div>
+      )}
 
+      {/* ========================== تبويب الأدعية والتفاعل ========================== */}
+      {activeTab === 'duas_home' && (
+      <div className="mt-5 space-y-5">
       {/* قسم أدعية الأطفال اليومية والقرآنية */}
-      <div id="parent-duas-feedback" className="no-print mt-6 scroll-mt-20">
+      <div id="parent-duas-feedback" className="no-print scroll-mt-20">
         <ChildrenDuasSection compact />
       </div>
 
@@ -1176,6 +1350,44 @@ export function OfficialParentPortalPage() {
           </div>
         </div>
       </section>
+      </div>
+      )}
+
+      {/* شريط تنقّل سفلي ثابت للهاتف (تجربة تطبيق أصلي سلسة) */}
+      <nav
+        aria-label="التنقل السريع لولي الأمر"
+        className="no-print fixed inset-x-0 bottom-0 z-30 border-t border-[#E4D4B7] bg-white/95 px-2 py-1.5 backdrop-blur-md shadow-[0_-6px_20px_-8px_rgba(92,18,36,0.2)] sm:hidden"
+      >
+        <div className="grid grid-cols-5 gap-1">
+          {navTabs.map((t) => {
+            const Icon = t.icon;
+            const isAct = activeTab === t.id;
+            return (
+              <button
+                key={t.id}
+                type="button"
+                onClick={() => {
+                  setActiveTab(t.id);
+                  window.scrollTo({ top: 0, behavior: 'smooth' });
+                }}
+                className={`relative flex flex-col items-center justify-center gap-0.5 rounded-xl py-1.5 text-[10px] font-extrabold transition ${
+                  isAct ? 'bg-[#FDF2F4] text-[#7A1C32]' : 'text-slate-500'
+                }`}
+              >
+                <Icon className={`h-4 w-4 ${isAct ? 'text-[#7A1C32]' : 'text-slate-400'}`} />
+                <span className="truncate max-w-full px-0.5">
+                  {isFr ? t.labelFr : t.labelAr}
+                </span>
+                {t.badge !== undefined && (
+                  <span className="absolute top-0.5 right-1.5 rounded-full bg-[#7A1C32] px-1 text-[8.5px] font-black text-white">
+                    {t.badge}
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </div>
+      </nav>
     </main>
   );
 }
