@@ -1121,6 +1121,25 @@ export function EducatorFormPage() {
     }
   };
 
+  const nextUnassessedChild = useMemo(() => {
+    if (!workspace || workspace.children.length <= 1) return null;
+    const pool = filteredChildrenList.length > 0 ? filteredChildrenList : workspace.children;
+    const startIdx = pool.findIndex((c) => c.id === selectedChildId);
+    for (let offset = 1; offset <= pool.length; offset++) {
+      const candidate = pool[(Math.max(startIdx, 0) + offset) % pool.length];
+      if (!candidate || candidate.id === selectedChildId) continue;
+      const st = childEvalStatusMap.get(candidate.id)?.state;
+      if (st !== 'evaluated') return candidate;
+    }
+    return null;
+  }, [workspace, filteredChildrenList, selectedChildId, childEvalStatusMap]);
+
+  const handleNextUnassessedChild = () => {
+    if (!nextUnassessedChild) return;
+    setSelectedChildId(nextUnassessedChild.id);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
   const handleNextChild = () => {
     if (!workspace || workspace.children.length <= 1) return;
     const idx = workspace.children.findIndex((c) => c.id === selectedChildId);
@@ -2115,6 +2134,24 @@ export function EducatorFormPage() {
                     >
                       <Trash2 className="h-4 w-4 text-red-600" />
                       <span className="text-red-700">حذف الاستمارة</span>
+                    </Button>
+                  )}
+                  {nextUnassessedChild && (
+                    <Button
+                      variant="outline"
+                      size="md"
+                      onClick={handleNextUnassessedChild}
+                      className="border-emerald-300 bg-emerald-50/80 text-emerald-800 hover:bg-emerald-100"
+                      title={`الانتقال مباشرة إلى: ${nextUnassessedChild.fullName}`}
+                    >
+                      <Sparkles className="h-4 w-4 text-emerald-700" />
+                      <span>
+                        {isPureEnglish
+                          ? 'Next unassessed child'
+                          : primaryTeacherSpecialty === 'Français'
+                            ? 'Enfant suivant non évalué'
+                            : 'الطفل التالي غير المقيَّم'}
+                      </span>
                     </Button>
                   )}
                   {workspace.children.length > 1 && (

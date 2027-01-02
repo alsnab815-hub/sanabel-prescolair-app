@@ -19,6 +19,7 @@ import {
   toMonochromeLogoDataUrl,
 } from './officialStamp';
 import { renderEightDomainRadarSvgHtml } from './pedagogicalRadarSvg';
+import { renderQrCodeSvg } from './qrSvgGenerator';
 
 function esc(str: string | null | undefined): string {
   return String(str ?? '')
@@ -811,6 +812,11 @@ export function printCredentialsBatch(
   credentials: GeneratedCredentialDto[]
 ): boolean {
   const footerText = `${inst.nameAr} — بيانات الدخول السرية لأولياء الأمور`.replace(/"/g, "'");
+  const portalUrl =
+    typeof window !== 'undefined' && window.location?.origin
+      ? window.location.origin
+      : 'https://sanabel-prescolair-app.vercel.app';
+  const qrSvg = renderQrCodeSvg(portalUrl, 52, '#5C1224');
 
   const cardsHtml = credentials
     .map(
@@ -843,8 +849,11 @@ export function printCredentialsBatch(
               }
             </div>
           </div>
-          <div style="margin-top:5px;font-size:7.5pt;color:#64748b;">
-            يرجى الاحتفاظ بهذه البطاقة بسرية وتغيير كلمة المرور بعد أول تسجيل دخول.
+          <div style="margin-top:6px;display:flex;align-items:center;justify-content:space-between;gap:8px;">
+            <div style="font-size:7.3pt;color:#64748b;line-height:1.45;">
+              امسح رمز QR بكاميرا الهاتف لفتح بوابة السنابل مباشرة.
+            </div>
+            ${qrSvg ? `<div style="flex-shrink:0;">${qrSvg}</div>` : ''}
           </div>
         </div>
       </div>`
@@ -1864,6 +1873,11 @@ export async function downloadParentCredentialsPdfDirect(
   const pageHeight = pdf.internal.pageSize.getHeight();
   const cardsPerPage = 8; // شبكتان × 4 صفوف على ورق A4
   const totalPages = Math.ceil(credentials.length / cardsPerPage);
+  const portalUrl =
+    typeof window !== 'undefined' && window.location?.origin
+      ? window.location.origin
+      : 'https://sanabel-prescolair-app.vercel.app';
+  const qrSvg = renderQrCodeSvg(portalUrl, 50, '#5C1224');
 
   const host = document.createElement('div');
   host.setAttribute('dir', 'rtl');
@@ -1923,8 +1937,11 @@ export async function downloadParentCredentialsPdfDirect(
               </div>
             </div>
 
-            <div style="margin-top:6px;font-size:9px;color:#64748b;text-align:center;">
-              بطاقة سرية لمتابعة مكتسبات الطفل عبر بوابة مؤسسة السنابل
+            <div style="margin-top:6px;display:flex;align-items:center;justify-content:space-between;gap:8px;">
+              <div style="font-size:8.8px;color:#64748b;line-height:1.4;">
+                امسح رمز QR بكاميرا الهاتف لفتح بوابة مؤسسة السنابل مباشرة
+              </div>
+              ${qrSvg ? `<div style="flex-shrink:0;">${qrSvg}</div>` : ''}
             </div>
           </div>`
         )

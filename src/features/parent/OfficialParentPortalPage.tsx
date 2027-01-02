@@ -68,7 +68,18 @@ export function OfficialParentPortalPage() {
   const [schoolYearId, setSchoolYearId] = useState('');
   const [periodId, setPeriodId] = useState('');
   const [uiLang, setUiLang] = useState<'ar' | 'fr'>('ar');
+  const [fontScale, setFontScale] = useState<'normal' | 'large' | 'xlarge'>('normal');
   const isFr = uiLang === 'fr';
+
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    const prev = document.documentElement.style.fontSize;
+    document.documentElement.style.fontSize =
+      fontScale === 'xlarge' ? '120%' : fontScale === 'large' ? '110%' : '';
+    return () => {
+      document.documentElement.style.fontSize = prev;
+    };
+  }, [fontScale]);
 
   // رسالة ترحيبية شخصية تظهر عند الدخول ويمكن إغلاقها دون تكرار مزعج
   const welcomeStorageKey = `sanabel_welcome_dismissed_${user?.id || 'parent'}`;
@@ -359,6 +370,44 @@ export function OfficialParentPortalPage() {
                 }`}
               >
                 Français
+              </button>
+            </div>
+            <div
+              className="inline-flex items-center rounded-xl border border-sage-200 bg-sage-50 p-0.5 text-[11px] font-extrabold"
+              title={isFr ? 'Taille du texte' : 'تكبير أو تصغير حجم الخط'}
+            >
+              <button
+                type="button"
+                onClick={() => setFontScale('normal')}
+                className={`cursor-pointer rounded-lg px-2 py-1 transition ${
+                  fontScale === 'normal'
+                    ? 'bg-emerald-deep text-white'
+                    : 'text-slate-600 hover:text-emerald-deep'
+                }`}
+              >
+                A-
+              </button>
+              <button
+                type="button"
+                onClick={() => setFontScale('large')}
+                className={`cursor-pointer rounded-lg px-2 py-1 transition ${
+                  fontScale === 'large'
+                    ? 'bg-emerald-deep text-white'
+                    : 'text-slate-600 hover:text-emerald-deep'
+                }`}
+              >
+                A
+              </button>
+              <button
+                type="button"
+                onClick={() => setFontScale('xlarge')}
+                className={`cursor-pointer rounded-lg px-2 py-1 transition ${
+                  fontScale === 'xlarge'
+                    ? 'bg-emerald-deep text-white'
+                    : 'text-slate-600 hover:text-emerald-deep'
+                }`}
+              >
+                A+
               </button>
             </div>
             <Button
