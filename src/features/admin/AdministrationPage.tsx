@@ -3,14 +3,11 @@ import {
   Activity,
   AlertCircle,
   ArrowRight,
-  Award,
   BarChart3,
   BookHeart,
   BookOpen,
   Building2,
   Calendar,
-  CheckCircle2,
-  CheckSquare,
   ClipboardList,
   Copy,
   Download,
@@ -21,11 +18,9 @@ import {
   LayoutGrid,
   Plus,
   Printer,
-  RotateCcw,
   School,
   Search,
   Send,
-  Square,
   Trash2,
   UserCheck,
   Users,
@@ -35,7 +30,6 @@ import { useSyncStatus } from '../../application/useSyncStatus';
 import { apiRequest } from '../../data/apiClient';
 import {
   getStatusMeta,
-  getValidationStatusMeta,
   SPECIALTIES,
   type AdminAnalyticsResponse,
   type AdminBootstrapResponse,
@@ -50,6 +44,8 @@ import {
   type TeacherGeneratedCredentialDto,
 } from '../../domain/officialTypes';
 import { AdminHubHome } from './AdminHubHome';
+import { AdminChildrenDirectory } from './AdminChildrenDirectory';
+import { AdminAssessmentsManager } from './AdminAssessmentsManager';
 import { AdminSmartDashboard } from './AdminSmartDashboard';
 import { AdminActivityPanel } from './AdminActivityPanel';
 import { CurriculumManager } from './CurriculumManager';
@@ -97,10 +93,6 @@ export function AdministrationPage() {
   const [followUpCount, setFollowUpCount] = useState(0);
   const [loading, setLoading] = useState(true);
   const [tab, setTab] = useState<AdminTab>('hub');
-
-  // فلاتر الأطفال
-  const [filterLevelId, setFilterLevelId] = useState('all');
-  const [filterClassId, setFilterClassId] = useState('all');
 
   // نموذج الطفل وحساب ولي الأمر المولّد تلقائياً
   const [childModalOpen, setChildModalOpen] = useState(false);
@@ -154,18 +146,6 @@ export function AdministrationPage() {
 
   // السنة الدراسية وتفاصيل النتائج
   const [newYearLabel, setNewYearLabel] = useState('');
-  const [resPeriodFilter, setResPeriodFilter] = useState('all');
-  const [resClassFilter, setResClassFilter] = useState('all');
-  const [resSpecialtyFilter, setResSpecialtyFilter] = useState('all');
-  const [resStatusFilter, setResStatusFilter] = useState<
-    | 'all'
-    | 'complete'
-    | 'incomplete'
-    | 'pending_validation'
-    | 'validated'
-    | 'sent_to_parent'
-    | 'not_sent'
-  >('all');
   const [selectedAssessmentIds, setSelectedAssessmentIds] = useState<string[]>([]);
   const [sendConfirmOpen, setSendConfirmOpen] = useState(false);
   const [sendingBatch, setSendingBatch] = useState(false);
@@ -250,6 +230,19 @@ export function AdministrationPage() {
       return 'لا يوجد حساب ولي أمر مرتبط بالطفل';
     }
     return null;
+  };
+
+  const handleReviewAssessment = async (a: AssessmentSummaryDto) => {
+    try {
+      setBusyActionId(a.id);
+      await apiRequest(`/api/admin/assessments/${a.id}/review`, { method: 'POST' });
+      notify(`تمت مراجعة استمارة ${a.childName} (${a.specialty}) بنجاح.`);
+      await reload();
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'تعذّر تسجيل المراجعة.', 'error');
+    } finally {
+      setBusyActionId(null);
+    }
   };
 
   const handleValidateAssessment = async (a: AssessmentSummaryDto) => {
@@ -934,36 +927,6 @@ export function AdministrationPage() {
     }
   };
 
-  const filteredChildren = data.children.filter((ch) => {
-    if (filterLevelId !== 'all' && ch.levelId !== filterLevelId) return false;
-    if (filterClassId !== 'all' && ch.classId !== filterClassId) return false;
-    return true;
-  });
-
-  const filteredAssessments = data.assessments.filter((a) => {
-    if (resPeriodFilter !== 'all' && a.periodId !== resPeriodFilter) return false;
-    if (resClassFilter !== 'all' && a.classId !== resClassFilter) return false;
-    if (resSpecialtyFilter !== 'all' && a.specialty !== resSpecialtyFilter)
-      return false;
-    const isSent =
-      a.validationStatus === 'sent_to_parent' ||
-      a.validationStatus === 'viewed_by_parent';
-    if (resStatusFilter === 'complete' && !isAssessmentFormComplete(a)) return false;
-    if (resStatusFilter === 'incomplete' && isAssessmentFormComplete(a)) return false;
-    if (
-      resStatusFilter === 'pending_validation' &&
-      a.validationStatus !== 'submitted' &&
-      a.validationStatus !== 'under_review'
-    ) {
-      return false;
-    }
-    if (resStatusFilter === 'validated' && a.validationStatus !== 'validated')
-      return false;
-    if (resStatusFilter === 'sent_to_parent' && !isSent) return false;
-    if (resStatusFilter === 'not_sent' && isSent) return false;
-    return true;
-  });
-
   const selectedAssessmentsList = data.assessments.filter((a) =>
     selectedAssessmentIds.includes(a.id)
   );
@@ -973,23 +936,10 @@ export function AdministrationPage() {
   const selectedIneligibleAssessments = selectedAssessmentsList.filter(
     (a) => !isAssessmentEligibleToSend(a)
   );
-  const allFilteredSelected =
-    filteredAssessments.length > 0 &&
-    filteredAssessments.every((a) => selectedAssessmentIds.includes(a.id));
 
   const toggleSelectAssessment = (id: string) => {
     setSelectedAssessmentIds((prev) =>
       prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]
-    );
-  };
-
-  const handleSelectAllFiltered = () => {
-    setSelectedAssessmentIds(filteredAssessments.map((a) => a.id));
-  };
-
-  const handleSelectReadyFiltered = () => {
-    setSelectedAssessmentIds(
-      filteredAssessments.filter(isAssessmentEligibleToSend).map((a) => a.id)
     );
   };
 
@@ -1165,140 +1115,23 @@ export function AdministrationPage() {
       {tab === 'duas' && <ChildrenDuasSection />}
 
       {/* =================================================================== */}
-      {/* 1. تبويب الأطفال */}
+      {/* 1. تبويب الأطفال (دليل منظّم بالبحث والتصفية والمجموعات والصفحات) */}
       {/* =================================================================== */}
       {tab === 'children' && (
-        <div className="space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="flex flex-wrap items-center gap-2">
-              <select
-                value={filterLevelId}
-                onChange={(e) => {
-                  setFilterLevelId(e.target.value);
-                  setFilterClassId('all');
-                }}
-                className="h-10 rounded-xl border border-sage-200 bg-white px-3 text-xs font-semibold text-emerald-deep"
-              >
-                <option value="all">جميع المستويات (Tous les niveaux)</option>
-                {data.levels.map((l) => (
-                  <option key={l.id} value={l.id}>
-                    {l.nameFr}
-                  </option>
-                ))}
-              </select>
-
-              <select
-                value={filterClassId}
-                onChange={(e) => setFilterClassId(e.target.value)}
-                className="h-10 rounded-xl border border-sage-200 bg-white px-3 text-xs font-semibold text-emerald-deep"
-              >
-                <option value="all">جميع الأقسام (Toutes les classes)</option>
-                {data.classes
-                  .filter(
-                    (c) =>
-                      filterLevelId === 'all' || c.levelId === filterLevelId
-                  )
-                  .map((c) => (
-                    <option key={c.id} value={c.id}>
-                      {c.code} — {c.levelCode}
-                    </option>
-                  ))}
-              </select>
-            </div>
-
-            <Button onClick={openAddChild}>
-              <Plus className="h-4 w-4" />
-              تسجيل طفل جديد
-            </Button>
-          </div>
-
-          {filteredChildren.length === 0 ? (
-            <EmptyState
-              icon={<Users className="h-6 w-6" />}
-              title="لا يوجد أطفال مسجلون حالياً"
-              description="لا يعرض النظام أي أسماء تجريبية؛ قم بتسجيل أطفال المؤسسة الفعليين ليظهروا للمربيات حسب أقسامهم."
-              action={
-                <Button onClick={openAddChild}>
-                  <Plus className="h-4 w-4" />
-                  إضافة أول طفل
-                </Button>
-              }
-            />
-          ) : (
-            <Card>
-              <div className="overflow-x-auto">
-                <table className="w-full min-w-[680px] text-right text-xs">
-                  <thead className="border-b border-sage-200 bg-sage-50 text-emerald-deep">
-                    <tr>
-                      <th className="px-4 py-3 font-semibold">
-                        Nom et prénom de l'enfant
-                      </th>
-                      <th className="px-4 py-3 font-semibold">
-                        Niveau scolaire
-                      </th>
-                      <th className="px-4 py-3 font-semibold">Classe</th>
-                      <th className="px-4 py-3 font-semibold">
-                        حساب ولي الأمر المرتبط
-                      </th>
-                      <th className="px-4 py-3 font-semibold">إجراءات</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-sage-100">
-                    {filteredChildren.map((ch) => (
-                      <tr key={ch.id} className="hover:bg-ivory/60">
-                        <td className="px-4 py-3 font-semibold text-emerald-deep">
-                          {ch.fullName}
-                        </td>
-                        <td className="px-4 py-3 text-slate-700" dir="ltr">
-                          {ch.levelNameFr}
-                        </td>
-                        <td className="px-4 py-3">
-                          <span className="rounded-lg border border-gold-light bg-gold-soft px-2.5 py-0.5 font-mono font-bold text-gold-dark">
-                            {ch.classCode}
-                          </span>
-                        </td>
-                        <td className="px-4 py-3 text-slate-600">
-                          {ch.parents && ch.parents.length > 0 ? (
-                            ch.parents.map((p) => (
-                              <span
-                                key={p.id}
-                                className="inline-block rounded bg-emerald-soft px-2 py-0.5 font-mono text-[11px] text-emerald-deep"
-                                dir="ltr"
-                              >
-                                {p.username || p.email}
-                              </span>
-                            ))
-                          ) : (
-                            <span className="text-slate-400">غير مربوط بعد</span>
-                          )}
-                        </td>
-                        <td className="px-4 py-3">
-                          <div className="flex items-center gap-1.5">
-                            <Button
-                              size="sm"
-                              variant="outline"
-                              onClick={() => openEditChild(ch)}
-                            >
-                              <Edit3 className="h-3.5 w-3.5" />
-                            </Button>
-                            <Button
-                              size="sm"
-                              variant="ghost"
-                              className="text-red-600 hover:bg-red-50"
-                              onClick={() => handleDeleteChild(ch)}
-                            >
-                              <Trash2 className="h-3.5 w-3.5" />
-                            </Button>
-                          </div>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            </Card>
-          )}
-        </div>
+        <AdminChildrenDirectory
+          childrenList={data.children}
+          levels={data.levels}
+          classes={data.classes}
+          teachers={data.teachers}
+          assignments={data.assignments}
+          onAddChild={openAddChild}
+          onEditChild={openEditChild}
+          onDeleteChild={(ch) => void handleDeleteChild(ch)}
+          onPrintChildrenList={(list) => {
+            const ok = printChildrenListPdf(data.institution, list);
+            if (!ok) notify('يرجى السماح بالنوافذ المنبثقة للطباعة PDF.', 'warning');
+          }}
+        />
       )}
 
       {/* =================================================================== */}
@@ -1819,547 +1652,57 @@ export function AdministrationPage() {
             </div>
           </Card>
 
-          {/* جدول متابعة اكتمال التقويم المشترك وتنزيل تقارير PDF لكل طفل */}
-          <Card>
-            <CardHeader
-              title="حالة اكتمال التقويم المشترك وتقارير PDF الموحدة"
-              subtitle="متابعة مساهمة كل مربية وأستاذ في الاستمارة الواحدة للطفل وإصدار التقرير الرسمي A4"
-            />
-            {data.collaborativeReports.length === 0 ? (
-              <div className="p-6 text-center text-xs text-slate-500">
-                سجّل الأطفال أولاً لمتابعة حالة اكتمال تقاريرهم.
-              </div>
-            ) : (
-              <div className="overflow-x-auto">
-                <table className="w-full min-w-[780px] text-right text-xs">
-                  <thead className="border-b border-sage-200 bg-sage-50 text-emerald-deep">
-                    <tr>
-                      <th className="px-4 py-3 font-semibold">الطفل والقسم</th>
-                      <th className="px-4 py-3 font-semibold">الفترة</th>
-                      <th className="px-4 py-3 font-semibold">مساهمات الأساتذة</th>
-                      <th className="px-4 py-3 font-semibold">حالة الاكتمال</th>
-                      <th className="px-4 py-3 font-semibold">تقرير PDF</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-sage-100">
-                    {data.collaborativeReports
-                      .filter((r) => {
-                        if (resPeriodFilter !== 'all' && r.periodId !== resPeriodFilter) return false;
-                        if (resClassFilter !== 'all' && r.classId !== resClassFilter) return false;
-                        const isComplete = Boolean(r.isFormComplete && (r.completionPercent ?? 0) === 100);
-                        if (resStatusFilter === 'complete' && !isComplete) return false;
-                        if (resStatusFilter === 'incomplete' && isComplete) return false;
-                        return true;
-                      })
-                      .map((r) => {
-                        const pct = r.completionPercent ?? 0;
-                        const isComplete = Boolean(r.isFormComplete && pct === 100);
-                        const completedList = r.completedTeachers || r.slots.filter((s) => s.completed);
-                        const pendingList = r.pendingTeachers || r.slots.filter((s) => !s.completed);
-                        const badgeCls = isComplete
-                          ? 'bg-[#dcfce7] text-[#15803d] border-[#86efac]'
-                          : pct > 0
-                            ? 'bg-[#ffedd5] text-[#c2410c] border-[#fdba74]'
-                            : 'bg-sage-50 text-sage-700 border-sage-200';
-                        return (
-                          <tr key={`${r.childId}_${r.periodId}`} className="hover:bg-ivory/50">
-                            <td className="px-4 py-2.5">
-                              <div className="font-bold text-emerald-deep">{r.childName}</div>
-                              <div className="text-[11px] text-slate-500" dir="ltr">
-                                {r.classCode} • {r.levelCode}
-                              </div>
-                            </td>
-                            <td className="px-4 py-2.5 font-medium" dir="ltr">
-                              {r.periodNameFr}
-                            </td>
-                            <td className="px-4 py-2.5">
-                              {r.slots.length === 0 ? (
-                                <span className="text-[11px] text-slate-400">
-                                  لم يُسند أساتذة لهذا القسم بعد
-                                </span>
-                              ) : (
-                                <div className="space-y-1.5">
-                                  {completedList.length > 0 && (
-                                    <div className="flex flex-wrap items-center gap-1">
-                                      <span className="text-[10px] font-bold text-[#15803d]">
-                                        أكملوا:
-                                      </span>
-                                      {completedList.map((sl) => (
-                                        <span
-                                          key={`done_${sl.specialty}`}
-                                          className="inline-flex items-center gap-1 rounded-lg border border-[#86efac] bg-[#dcfce7] px-2 py-0.5 text-[10px] font-semibold text-[#15803d]"
-                                        >
-                                          <CheckCircle2 className="h-3 w-3" />
-                                          {sl.teacherName} ({sl.specialty})
-                                        </span>
-                                      ))}
-                                    </div>
-                                  )}
-                                  {pendingList.length > 0 && (
-                                    <div className="flex flex-wrap items-center gap-1">
-                                      <span className="text-[10px] font-bold text-[#c2410c]">
-                                        لم يكملوا بعد:
-                                      </span>
-                                      {pendingList.map((sl) => (
-                                        <span
-                                          key={`pend_${sl.specialty}`}
-                                          className="inline-flex items-center gap-1 rounded-lg border border-[#fdba74] bg-[#ffedd5]/70 px-2 py-0.5 text-[10px] font-semibold text-[#c2410c]"
-                                        >
-                                          {sl.teacherName} ({sl.specialty} • {sl.partPercent ?? 0}%)
-                                        </span>
-                                      ))}
-                                    </div>
-                                  )}
-                                </div>
-                              )}
-                            </td>
-                            <td className="px-4 py-2.5">
-                              <div className="w-40 space-y-1">
-                                <div className="flex items-center justify-between text-[11px] font-bold">
-                                  <span
-                                    className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[10px] ${badgeCls}`}
-                                  >
-                                    {isComplete ? 'مكتملة' : 'غير مكتملة'}
-                                  </span>
-                                  <span className="tabular-nums text-emerald-deep">
-                                    {pct}% ({r.completedCount}/{r.totalAssignedCount})
-                                  </span>
-                                </div>
-                                <div className="h-2 w-full overflow-hidden rounded-full bg-sage-100">
-                                  <div
-                                    className={`h-full rounded-full transition-all ${
-                                      isComplete ? 'bg-[#15803d]' : 'bg-[#ea580c]'
-                                    }`}
-                                    style={{ width: `${pct}%` }}
-                                  />
-                                </div>
-                              </div>
-                            </td>
-                            <td className="px-4 py-2.5">
-                              <div className="flex flex-wrap items-center gap-1.5">
-                                <Button
-                                  size="sm"
-                                  variant="primary"
-                                  onClick={() => handleDownloadChildPdf(r.childId, r.periodId)}
-                                >
-                                  <Download className="h-3.5 w-3.5" />
-                                  PDF
-                                </Button>
-                                <Button
-                                  size="sm"
-                                  variant="outline"
-                                  onClick={() => void handleOpenChildCertificates(r.childId, r.periodId)}
-                                  title="معاينة وتنزيل الشهادات التقديرية المستحقة للطفل"
-                                >
-                                  <Award className="h-3.5 w-3.5 text-[#7A1C32]" />
-                                  <span>الشهادات</span>
-                                </Button>
-                              </div>
-                            </td>
-                          </tr>
-                        );
-                      })}
-                  </tbody>
-                </table>
-              </div>
-            )}
-          </Card>
-
-          <Card>
-            <CardHeader
-              title="إدارة الاستمارات وإرسالها إلى أولياء الأمور"
-              subtitle="مراجعة الاستمارات، المصادقة عليها، تحديدها وإرسال المكتملة والمصادق عليها فقط إلى أولياء الأمور"
-              action={
-                <div className="flex flex-wrap gap-2">
-                  <select
-                    value={resStatusFilter}
-                    onChange={(e) =>
-                      setResStatusFilter(
-                        e.target.value as
-                          | 'all'
-                          | 'complete'
-                          | 'incomplete'
-                          | 'pending_validation'
-                          | 'validated'
-                          | 'sent_to_parent'
-                          | 'not_sent'
-                      )
-                    }
-                    className="h-8 rounded-lg border border-emerald-brand/40 bg-emerald-soft/40 px-2 text-xs font-semibold text-emerald-deep"
-                  >
-                    <option value="all">كل الحالات ({data.assessments.length})</option>
-                    <option value="pending_validation">في انتظار المصادقة</option>
-                    <option value="validated">مصادق عليها (جاهزة للإرسال)</option>
-                    <option value="sent_to_parent">مرسلة إلى ولي الأمر</option>
-                    <option value="not_sent">لم تُرسل بعد</option>
-                    <option value="complete">مكتملة</option>
-                    <option value="incomplete">غير مكتملة</option>
-                  </select>
-                  <select
-                    value={resPeriodFilter}
-                    onChange={(e) => setResPeriodFilter(e.target.value)}
-                    className="h-8 rounded-lg border border-sage-200 bg-white px-2 text-xs"
-                  >
-                    <option value="all">كل الفترات</option>
-                    {data.periods
-                      .filter((p) => p.schoolYearId === activeYear?.id)
-                      .map((p) => (
-                        <option key={p.id} value={p.id}>
-                          {p.nameFr}
-                        </option>
-                      ))}
-                  </select>
-                  <select
-                    value={resClassFilter}
-                    onChange={(e) => setResClassFilter(e.target.value)}
-                    className="h-8 rounded-lg border border-sage-200 bg-white px-2 text-xs"
-                  >
-                    <option value="all">كل الأقسام</option>
-                    {data.classes.map((c) => (
-                      <option key={c.id} value={c.id}>
-                        {c.code}
-                      </option>
-                    ))}
-                  </select>
-                  <select
-                    value={resSpecialtyFilter}
-                    onChange={(e) => setResSpecialtyFilter(e.target.value)}
-                    className="h-8 rounded-lg border border-sage-200 bg-white px-2 text-xs"
-                  >
-                    <option value="all">كل التخصصات</option>
-                    {SPECIALTIES.map((s) => (
-                      <option key={s.code} value={s.code}>
-                        {s.code}
-                      </option>
-                    ))}
-                  </select>
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    onClick={() => {
-                      const ok = printClassSummaryReportPdf(
-                        data.institution,
-                        `تقرير الاستمارات والتقويمات (${filteredAssessments.length})`,
-                        activeYear?.label || '',
-                        filteredAssessments
-                      );
-                      if (!ok) notify('يرجى السماح بالنوافذ المنبثقة للطباعة PDF.', 'warning');
-                    }}
-                  >
-                    <Printer className="h-3.5 w-3.5" />
-                    تقرير PDF
-                  </Button>
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    onClick={() => {
-                      const ok = printChildrenListPdf(data.institution, data.children);
-                      if (!ok) notify('يرجى السماح بالنوافذ المنبثقة للطباعة PDF.', 'warning');
-                    }}
-                  >
-                    <Printer className="h-3.5 w-3.5" />
-                    لائحة الأطفال PDF
-                  </Button>
-                </div>
+          {/* إدارة الاستمارات المنظّمة (المراحل، البحث، التصفية، المجموعات، والصفحات) */}
+          <AdminAssessmentsManager
+            assessments={data.assessments}
+            collaborativeReports={data.collaborativeReports}
+            levels={data.levels}
+            classes={data.classes}
+            teachers={data.teachers}
+            periods={data.periods}
+            activeYearId={activeYear?.id}
+            selectedAssessmentIds={selectedAssessmentIds}
+            busyActionId={busyActionId}
+            sendingBatch={sendingBatch}
+            isAssessmentFormComplete={isAssessmentFormComplete}
+            isAssessmentEligibleToSend={isAssessmentEligibleToSend}
+            getAssessmentIneligibleReason={getAssessmentIneligibleReason}
+            onToggleSelect={toggleSelectAssessment}
+            onSelectMany={(ids) => setSelectedAssessmentIds(ids)}
+            onDeselectAll={handleDeselectAll}
+            onOpenDetails={(a) => void openAssessmentDetails(a)}
+            onOpenEdit={openEditAssessmentModal}
+            onReviewAssessment={handleReviewAssessment}
+            onValidateAssessment={handleValidateAssessment}
+            onSendSingleAssessment={handleSendSingleAssessment}
+            onReopenAssessment={handleReopenAssessment}
+            onDeleteAssessment={handleDeleteAssessment}
+            onBatchValidateSelected={handleBatchValidateSelected}
+            onOpenBatchSendConfirm={() => {
+              if (selectedEligibleAssessments.length === 0) {
+                const firstReason = selectedIneligibleAssessments[0]
+                  ? getAssessmentIneligibleReason(selectedIneligibleAssessments[0])
+                  : null;
+                notify(
+                  `لا يمكن الإرسال: ${firstReason || 'جميع الاستمارات المحددة غير مكتملة أو غير مصادق عليها أو مرسلة مسبقاً.'}`,
+                  'warning'
+                );
+                return;
               }
-            />
-
-            {/* شريط التحديد الجماعي والإرسال إلى أولياء الأمور */}
-            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-sage-200 bg-sage-50/70 px-4 py-3">
-              <div className="flex flex-wrap items-center gap-2">
-                <Button
-                  size="sm"
-                  variant="outline"
-                  onClick={handleSelectAllFiltered}
-                  disabled={filteredAssessments.length === 0}
-                >
-                  <CheckSquare className="h-3.5 w-3.5 text-emerald-brand" />
-                  تحديد الكل ({filteredAssessments.length})
-                </Button>
-                <Button
-                  size="sm"
-                  variant="outline"
-                  onClick={handleSelectReadyFiltered}
-                  disabled={filteredAssessments.filter(isAssessmentEligibleToSend).length === 0}
-                >
-                  <CheckCircle2 className="h-3.5 w-3.5 text-emerald-brand" />
-                  تحديد الجاهزة للإرسال (
-                  {filteredAssessments.filter(isAssessmentEligibleToSend).length})
-                </Button>
-                <Button
-                  size="sm"
-                  variant="outline"
-                  onClick={handleDeselectAll}
-                  disabled={selectedAssessmentIds.length === 0}
-                >
-                  <Square className="h-3.5 w-3.5 text-slate-500" />
-                  إلغاء تحديد الكل
-                </Button>
-                <span className="rounded-full border border-emerald-brand/30 bg-white px-3 py-1 text-xs font-bold text-emerald-deep">
-                  المحددة: {selectedAssessmentIds.length}
-                  {selectedAssessmentIds.length > 0 && (
-                    <span className="mr-1.5 text-[11px] font-semibold text-emerald-brand">
-                      (جاهزة للإرسال: {selectedEligibleAssessments.length})
-                    </span>
-                  )}
-                </span>
-              </div>
-
-              <div className="flex flex-wrap items-center gap-2">
-                <Button
-                  size="sm"
-                  variant="outline"
-                  disabled={selectedAssessmentIds.length === 0 || sendingBatch}
-                  onClick={() => void handleBatchValidateSelected()}
-                >
-                  <CheckCircle2 className="h-3.5 w-3.5 text-emerald-700" />
-                  <span>مصادقة على المحددة</span>
-                </Button>
-                <Button
-                  size="sm"
-                  variant="primary"
-                  disabled={selectedAssessmentIds.length === 0 || sendingBatch}
-                  onClick={() => {
-                    if (selectedEligibleAssessments.length === 0) {
-                      const firstReason = selectedIneligibleAssessments[0]
-                        ? getAssessmentIneligibleReason(selectedIneligibleAssessments[0])
-                        : null;
-                      notify(
-                        `لا يمكن الإرسال: ${firstReason || 'جميع الاستمارات المحددة غير مكتملة أو غير مصادق عليها أو مرسلة مسبقاً.'}`,
-                        'warning'
-                      );
-                      return;
-                    }
-                    setSendConfirmOpen(true);
-                  }}
-                >
-                  <Send className="h-3.5 w-3.5" />
-                  <span>
-                    إرسال إلى ولي الأمر
-                    {selectedEligibleAssessments.length > 0
-                      ? ` (${selectedEligibleAssessments.length})`
-                      : ''}
-                  </span>
-                </Button>
-              </div>
-            </div>
-
-            {filteredAssessments.length === 0 ? (
-              <div className="p-8 text-center text-xs text-slate-500">
-                لا توجد تقويمات مسجلة مطابقة للفلتر الحالي.
-              </div>
-            ) : (
-              <div className="overflow-x-auto">
-                <table className="w-full min-w-[960px] text-right text-xs">
-                  <thead className="border-b border-sage-200 bg-sage-50 text-emerald-deep">
-                    <tr>
-                      <th className="w-10 px-3 py-3 text-center">
-                        <input
-                          type="checkbox"
-                          aria-label="تحديد الكل"
-                          checked={allFilteredSelected}
-                          onChange={(e) =>
-                            e.target.checked
-                              ? handleSelectAllFiltered()
-                              : handleDeselectAll()
-                          }
-                          className="h-4 w-4 cursor-pointer rounded border-sage-300 accent-emerald-brand"
-                        />
-                      </th>
-                      <th className="px-3 py-3 font-semibold">الطفل</th>
-                      <th className="px-3 py-3 font-semibold">القسم</th>
-                      <th className="px-3 py-3 font-semibold">التخصص</th>
-                      <th className="px-3 py-3 font-semibold">الفترة</th>
-                      <th className="px-3 py-3 font-semibold">المربية / الأستاذ</th>
-                      <th className="px-3 py-3 font-semibold">نسبة اكتمال الاستمارة</th>
-                      <th className="px-3 py-3 font-semibold">حالة الاستمارة</th>
-                      <th className="px-3 py-3 font-semibold">إجراءات</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-sage-100">
-                    {filteredAssessments.map((a) => {
-                      const vMeta = getValidationStatusMeta(a.validationStatus);
-                      const isRowBusy = busyActionId === a.id;
-                      const isSelected = selectedAssessmentIds.includes(a.id);
-                      const eligibleToSend = isAssessmentEligibleToSend(a);
-                      const ineligibleReason = getAssessmentIneligibleReason(a);
-                      const isSent =
-                        a.validationStatus === 'sent_to_parent' ||
-                        a.validationStatus === 'viewed_by_parent';
-                      return (
-                      <tr
-                        key={a.id}
-                        className={
-                          isSelected ? 'bg-emerald-soft/40' : 'hover:bg-ivory/60'
-                        }
-                      >
-                        <td className="px-3 py-3 text-center">
-                          <input
-                            type="checkbox"
-                            aria-label={`تحديد استمارة ${a.childName}`}
-                            checked={isSelected}
-                            onChange={() => toggleSelectAssessment(a.id)}
-                            className="h-4 w-4 cursor-pointer rounded border-sage-300 accent-emerald-brand"
-                          />
-                        </td>
-                        <td className="px-3 py-3 font-semibold text-emerald-deep">
-                          <div>{a.childName}</div>
-                          {a.hasLinkedParent === false && (
-                            <div className="mt-0.5 text-[10px] font-normal text-red-600">
-                              بدون حساب ولي أمر مرتبط
-                            </div>
-                          )}
-                        </td>
-                        <td className="px-3 py-3 font-mono font-bold text-gold-dark">
-                          {a.classCode}
-                        </td>
-                        <td className="px-3 py-3 font-semibold">{a.specialty}</td>
-                        <td className="px-3 py-3" dir="ltr">
-                          {a.periodNameFr}
-                        </td>
-                        <td className="px-3 py-3 text-slate-600">
-                          {a.teacherName}
-                        </td>
-                        <td className="px-3 py-3">
-                          {(() => {
-                            const pct = a.formCompletionPercent ?? 0;
-                            const isFull = isAssessmentFormComplete(a);
-                            return (
-                              <div className="w-36 space-y-1">
-                                <div className="flex items-center justify-between text-[11px] font-bold">
-                                  <span className={isFull ? 'text-[#15803d]' : 'text-[#c2410c]'}>
-                                    {isFull ? 'مكتملة' : 'غير مكتملة'}
-                                  </span>
-                                  <span className="tabular-nums text-emerald-deep">
-                                    {pct}%
-                                  </span>
-                                </div>
-                                <div className="h-1.5 w-full overflow-hidden rounded-full bg-sage-100">
-                                  <div
-                                    className={`h-full rounded-full ${
-                                      isFull ? 'bg-[#15803d]' : 'bg-[#ea580c]'
-                                    }`}
-                                    style={{ width: `${pct}%` }}
-                                  />
-                                </div>
-                                <div className="text-[10px] text-slate-500">
-                                  جزؤه: {a.ownPartPercent ?? 0}% • {a.completedPartsCount ?? 0}/
-                                  {a.totalAssignedParts ?? 0} أجزاء
-                                </div>
-                                {!isFull && a.pendingTeachers && a.pendingTeachers.length > 0 && (
-                                  <div className="text-[10px] font-medium text-[#c2410c]">
-                                    متبقي:{' '}
-                                    {a.pendingTeachers
-                                      .map((t) => {
-                                        const rem =
-                                          t.requiredCount !== undefined &&
-                                          t.evaluatedCount !== undefined
-                                            ? Math.max(0, t.requiredCount - t.evaluatedCount)
-                                            : null;
-                                        return `${t.teacherName}${rem !== null ? ` (${rem})` : ` (${t.partPercent}%)`}`;
-                                      })
-                                      .join('، ')}
-                                  </div>
-                                )}
-                              </div>
-                            );
-                          })()}
-                        </td>
-                        <td className="px-3 py-3">
-                          <span
-                            className={`inline-flex rounded-full border px-2 py-0.5 text-[10px] font-bold ${vMeta.badgeClass}`}
-                          >
-                            {vMeta.labelAr}
-                          </span>
-                          {a.sentToParentAt && (
-                            <div className="mt-0.5 text-[10px] text-slate-500">
-                              أُرسلت:{' '}
-                              {new Date(a.sentToParentAt).toLocaleDateString('ar-MA')}
-                            </div>
-                          )}
-                        </td>
-                        <td className="px-3 py-3">
-                          <div className="flex flex-wrap items-center gap-1.5">
-                            <Button
-                              size="sm"
-                              variant="outline"
-                              onClick={() => openAssessmentDetails(a)}
-                              title="عرض التفاصيل"
-                            >
-                              <Eye className="h-3.5 w-3.5" />
-                            </Button>
-                            <Button
-                              size="sm"
-                              variant="outline"
-                              disabled={isRowBusy}
-                              onClick={() => openEditAssessmentModal(a)}
-                              title="تعديل الاستمارة وملاحظاتها"
-                            >
-                              <Edit3 className="h-3.5 w-3.5 text-emerald-deep" />
-                            </Button>
-                            {!isSent && a.validationStatus !== 'validated' && (
-                              <Button
-                                size="sm"
-                                variant="outline"
-                                disabled={isRowBusy}
-                                className={!isAssessmentFormComplete(a) ? 'opacity-65' : ''}
-                                onClick={() => void handleValidateAssessment(a)}
-                                title={
-                                  !isAssessmentFormComplete(a)
-                                    ? `لا يمكن المصادقة قبل وصول اكتمال الاستمارة إلى 100% (الحالي: ${a.formCompletionPercent ?? 0}%)`
-                                    : 'المصادقة على الاستمارة'
-                                }
-                              >
-                                <CheckCircle2 className="h-3.5 w-3.5 text-emerald-700" />
-                                مصادقة
-                              </Button>
-                            )}
-                            {!isSent && (
-                              <Button
-                                size="sm"
-                                variant="primary"
-                                disabled={isRowBusy}
-                                className={!eligibleToSend ? 'opacity-65' : ''}
-                                onClick={() => void handleSendSingleAssessment(a)}
-                                title={ineligibleReason || 'إرسال الاستمارة إلى ولي الأمر'}
-                              >
-                                <Send className="h-3.5 w-3.5" />
-                                إرسال إلى ولي الأمر
-                              </Button>
-                            )}
-                            {(a.validationStatus === 'validated' ||
-                              a.validationStatus === 'under_review' ||
-                              isSent) && (
-                              <Button
-                                size="sm"
-                                variant="outline"
-                                disabled={isRowBusy}
-                                onClick={() => void handleReopenAssessment(a)}
-                                title="إعادة فتح الاستمارة للتعديل"
-                              >
-                                <RotateCcw className="h-3.5 w-3.5" />
-                                إعادة فتح
-                              </Button>
-                            )}
-                            <Button
-                              size="sm"
-                              variant="outline"
-                              disabled={isRowBusy}
-                              onClick={() => void handleDeleteAssessment(a)}
-                              title="حذف الاستمارة"
-                            >
-                              <Trash2 className="h-3.5 w-3.5 text-red-600" />
-                            </Button>
-                          </div>
-                        </td>
-                      </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
-            )}
-          </Card>
+              setSendConfirmOpen(true);
+            }}
+            onPrintSummaryReport={(list) => {
+              const ok = printClassSummaryReportPdf(
+                data.institution,
+                `تقرير الاستمارات والتقويمات (${list.length})`,
+                activeYear?.label || '',
+                list
+              );
+              if (!ok) notify('يرجى السماح بالنوافذ المنبثقة للطباعة PDF.', 'warning');
+            }}
+            onDownloadChildPdf={(cid, pid) => void handleDownloadChildPdf(cid, pid)}
+            onOpenChildCertificates={(cid, pid) => void handleOpenChildCertificates(cid, pid)}
+          />
 
           {/* نافذة تأكيد الإرسال الجماعي إلى أولياء الأمور */}
           <Modal
