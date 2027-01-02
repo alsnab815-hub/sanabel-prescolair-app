@@ -1802,10 +1802,24 @@ export function createSanabelRequestHandler(dbOrRaw, options = {}) {
 
         if (!userRow || !verifyPassword(password, userRow.password_hash)) {
           loginRateLimiter.recordFailure(clientIp, identifier);
+          if (userRow) {
+            await logActivity(db, {
+              userId: userRow.id,
+              role: userRow.role,
+              eventType: 'login_failed',
+              metadata: { reason: 'wrong_password' },
+            });
+          }
           throw new HttpError(401, 'بيانات الدخول غير صحيحة.');
         }
         if (!userRow.is_active) {
           loginRateLimiter.recordFailure(clientIp, identifier);
+          await logActivity(db, {
+            userId: userRow.id,
+            role: userRow.role,
+            eventType: 'login_failed',
+            metadata: { reason: 'account_disabled' },
+          });
           throw new HttpError(403, 'هذا الحساب معطّل من طرف الإدارة.');
         }
 

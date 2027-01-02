@@ -394,6 +394,8 @@ export interface AdminActivityResponse {
     children: Array<{ id: string; fullName: string; classCode: string }>;
     lastLogin: string | null;
     lastLogout: string | null;
+    failedLoginCount?: number;
+    lastFailedLogin?: string | null;
     openedReport: boolean;
     openedCurrentPeriod: boolean;
     lastReportViewAt: string | null;
@@ -412,6 +414,8 @@ export interface AdminActivityResponse {
     username: string;
     specialties: Specialty[];
     lastLogin: string | null;
+    failedLoginCount?: number;
+    lastFailedLogin?: string | null;
     savedAssessmentsCount: number;
     recentWork: Array<{
       eventType: string;

@@ -749,6 +749,11 @@ export async function buildAdminActivityReport(dbOrRaw) {
         )
       )?.created_at || null;
 
+    const failedStats = await db.get(
+      "SELECT COUNT(*) AS cnt, MAX(created_at) AS last_failed FROM activity_logs WHERE user_id = ? AND event_type = 'login_failed'",
+      p.id
+    );
+
     const reportStats = await db.get(
       "SELECT COUNT(*) AS cnt, MAX(created_at) AS last_view FROM activity_logs WHERE user_id = ? AND event_type = 'report_view'",
       p.id
@@ -782,6 +787,8 @@ export async function buildAdminActivityReport(dbOrRaw) {
       children: linked.map((c) => ({ id: c.id, fullName: c.full_name, classCode: c.class_code })),
       lastLogin,
       lastLogout,
+      failedLoginCount: Number(failedStats?.cnt || 0),
+      lastFailedLogin: failedStats?.last_failed || null,
       openedReport: (reportStats?.cnt || 0) > 0,
       openedCurrentPeriod,
       lastReportViewAt: reportStats?.last_view || null,
@@ -813,6 +820,11 @@ export async function buildAdminActivityReport(dbOrRaw) {
         )
       )?.created_at || null;
 
+    const failedStats = await db.get(
+      "SELECT COUNT(*) AS cnt, MAX(created_at) AS last_failed FROM activity_logs WHERE user_id = ? AND event_type = 'login_failed'",
+      t.id
+    );
+
     const recentEvents = await db.all(
       `SELECT al.event_type, al.specialty, al.created_at, ch.full_name AS child_name, per.name_fr AS period_name_fr
        FROM activity_logs al
@@ -840,6 +852,8 @@ export async function buildAdminActivityReport(dbOrRaw) {
       username: t.username || '',
       specialties: parseJsonArray(t.specialties_json, []),
       lastLogin,
+      failedLoginCount: Number(failedStats?.cnt || 0),
+      lastFailedLogin: failedStats?.last_failed || null,
       savedAssessmentsCount: savedCount,
       recentWork: recentEvents.map((e) => ({
         eventType: e.event_type,
