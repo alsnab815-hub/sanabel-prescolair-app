@@ -16,7 +16,7 @@ function escAttr(str: string): string {
 export function resolveOfficialLogoSrc(inst?: InstitutionSettingsDto | null): string {
   if (inst?.logoDataUrl) return inst.logoDataUrl;
   if (inst?.logoUrl) return inst.logoUrl;
-  return '/sanabel-mark.svg';
+  return '/sanabel-logo.jpg';
 }
 
 /**

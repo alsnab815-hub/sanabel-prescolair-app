@@ -1,7 +1,7 @@
 // Sanabel Préscolaire — Lightweight PWA Service Worker
 // Caches static shell assets only; NEVER caches /api/* requests to protect live data & auth sessions.
-const CACHE_NAME = 'sanabel-static-v1';
-const STATIC_ASSETS = ['/', '/manifest.webmanifest', '/sanabel-mark.svg'];
+const CACHE_NAME = 'sanabel-static-v2';
+const STATIC_ASSETS = ['/', '/manifest.webmanifest', '/sanabel-logo.jpg'];
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
