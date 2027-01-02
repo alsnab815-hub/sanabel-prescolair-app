@@ -5,16 +5,21 @@ import {
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
+  Clock,
   Cloud,
   CloudOff,
   Edit3,
+  GraduationCap,
   Loader2,
   Lock,
   RefreshCw,
   Save,
+  Search,
   Send,
   Sparkles,
   Trash2,
+  User,
+  Users,
 } from 'lucide-react';
 import { apiRequest } from '../../data/apiClient';
 import { useAuth } from '../../application/AuthContext';
@@ -70,10 +75,16 @@ export function EducatorFormPage() {
   const [loadingWorkspace, setLoadingWorkspace] = useState(true);
   const [workspaceError, setWorkspaceError] = useState<string | null>(null);
 
+  const [selectedLevelFilter, setSelectedLevelFilter] = useState<string>('all');
   const [selectedClassFilter, setSelectedClassFilter] = useState<string>('all');
+  const [childSearchQuery, setChildSearchQuery] = useState<string>('');
+  const [childStatusFilter, setChildStatusFilter] = useState<
+    'all' | 'not_evaluated' | 'draft' | 'evaluated'
+  >('all');
   const [selectedChildId, setSelectedChildId] = useState<string>('');
   const [selectedPeriodId, setSelectedPeriodId] = useState<string>('');
   const [selectedSpecialty, setSelectedSpecialty] = useState<Specialty | ''>('');
+  const formSectionRef = useRef<HTMLDivElement | null>(null);
 
   const [results, setResults] = useState<Record<string, EvaluationStatus>>({});
   const [generalNotes, setGeneralNotes] = useState('');
@@ -168,14 +179,38 @@ export function EducatorFormPage() {
     validationStatus === 'viewed_by_parent';
   const validationMeta = getValidationStatusMeta(validationStatus);
 
+  const assignedLevelsList = useMemo(() => {
+    if (!workspace) return [];
+    const map = new Map<
+      string,
+      { levelId: string; levelCode: string; levelNameFr: string; levelNameAr: string }
+    >();
+    for (const a of workspace.assignments) {
+      if (!map.has(a.levelId)) {
+        map.set(a.levelId, {
+          levelId: a.levelId,
+          levelCode: a.levelCode,
+          levelNameFr: a.levelNameFr,
+          levelNameAr: a.levelNameAr,
+        });
+      }
+    }
+    return Array.from(map.values());
+  }, [workspace]);
+
   const assignedClassesList = useMemo(() => {
     if (!workspace) return [];
-    const map = new Map<string, { classId: string; classCode: string; levelNameFr: string }>();
+    const map = new Map<
+      string,
+      { classId: string; classCode: string; levelId: string; levelCode: string; levelNameFr: string }
+    >();
     for (const a of workspace.assignments) {
       if (!map.has(a.classId)) {
         map.set(a.classId, {
           classId: a.classId,
           classCode: a.classCode,
+          levelId: a.levelId,
+          levelCode: a.levelCode,
           levelNameFr: a.levelNameFr,
         });
       }
@@ -183,24 +218,131 @@ export function EducatorFormPage() {
     return Array.from(map.values());
   }, [workspace]);
 
-  const visibleChildrenByClass = useMemo(() => {
-    if (!workspace) return [];
-    const filtered = workspace.children.filter(
-      (c) => selectedClassFilter === 'all' || c.classId === selectedClassFilter
-    );
-    const groups = new Map<string, { classCode: string; levelCode: string; children: typeof filtered }>();
-    for (const ch of filtered) {
-      if (!groups.has(ch.classId)) {
-        groups.set(ch.classId, {
-          classCode: ch.classCode,
-          levelCode: ch.levelCode,
-          children: [],
-        });
+  const classesForSelectedLevel = useMemo(
+    () =>
+      assignedClassesList.filter(
+        (c) => selectedLevelFilter === 'all' || c.levelId === selectedLevelFilter
+      ),
+    [assignedClassesList, selectedLevelFilter]
+  );
+
+  // عدد المهارات المطلوبة لكل (مستوى + تخصص) لحساب حالة كل طفل بدقة حقيقية دون تخمين
+  const requiredSkillCountByLevelSpec = useMemo(() => {
+    const map = new Map<string, number>();
+    if (!workspace) return map;
+    for (const d of workspace.domains) {
+      const skills = (d.subdomains || []).flatMap((sd) => sd.skills || []);
+      for (const sk of skills) {
+        for (const lvl of sk.targetLevels || []) {
+          const key = `${lvl}::${d.specialty}`;
+          map.set(key, (map.get(key) || 0) + 1);
+        }
       }
-      groups.get(ch.classId)!.children.push(ch);
     }
-    return Array.from(groups.values());
-  }, [workspace, selectedClassFilter]);
+    return map;
+  }, [workspace]);
+
+  // خريطة حالة كل طفل بالنسبة لهذا المربي وتخصصه والدورة المختارة فقط (استقلالية تامة بين المربين)
+  const childEvalStatusMap = useMemo(() => {
+    const map = new Map<
+      string,
+      {
+        state: 'not_evaluated' | 'draft' | 'evaluated';
+        percent: number;
+        validationStatus: ValidationStatus | null;
+        assessmentId: string | null;
+      }
+    >();
+    if (!workspace || !selectedPeriodId) return map;
+
+    for (const ch of workspace.children) {
+      const sp: Specialty | '' =
+        selectedSpecialty && (ch.allowedSpecialties || []).includes(selectedSpecialty)
+          ? selectedSpecialty
+          : (ch.allowedSpecialties || [])[0] || '';
+      if (!sp) {
+        map.set(ch.id, { state: 'not_evaluated', percent: 0, validationStatus: null, assessmentId: null });
+        continue;
+      }
+      const saved = workspace.savedAssessments.find(
+        (a) => a.childId === ch.id && a.periodId === selectedPeriodId && a.specialty === sp
+      );
+      if (!saved) {
+        map.set(ch.id, { state: 'not_evaluated', percent: 0, validationStatus: null, assessmentId: null });
+        continue;
+      }
+      const reqCount = requiredSkillCountByLevelSpec.get(`${ch.levelCode}::${sp}`) || 0;
+      const evalCount = saved.evaluatedCount || 0;
+      const st = saved.validationStatus || 'draft';
+      const isFinalized =
+        st === 'submitted' ||
+        st === 'under_review' ||
+        st === 'validated' ||
+        st === 'sent_to_parent' ||
+        st === 'viewed_by_parent';
+      const isFullyFilled = reqCount > 0 && evalCount >= reqCount;
+      const pct =
+        isFullyFilled || isFinalized
+          ? 100
+          : reqCount > 0
+            ? Math.min(99, Math.round((evalCount / reqCount) * 100))
+            : 0;
+
+      map.set(ch.id, {
+        state: isFinalized || isFullyFilled ? 'evaluated' : 'draft',
+        percent: pct,
+        validationStatus: st,
+        assessmentId: saved.id,
+      });
+    }
+    return map;
+  }, [workspace, selectedPeriodId, selectedSpecialty, requiredSkillCountByLevelSpec]);
+
+  const filteredChildrenList = useMemo(() => {
+    if (!workspace) return [];
+    const q = childSearchQuery.trim().toLowerCase();
+    return workspace.children.filter((ch) => {
+      if (selectedLevelFilter !== 'all' && ch.levelId !== selectedLevelFilter) return false;
+      if (selectedClassFilter !== 'all' && ch.classId !== selectedClassFilter) return false;
+      if (childStatusFilter !== 'all') {
+        const st = childEvalStatusMap.get(ch.id)?.state || 'not_evaluated';
+        if (st !== childStatusFilter) return false;
+      }
+      if (q) {
+        const hay = `${ch.fullName} ${ch.classCode} ${ch.levelCode}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }, [
+    workspace,
+    selectedLevelFilter,
+    selectedClassFilter,
+    childStatusFilter,
+    childSearchQuery,
+    childEvalStatusMap,
+  ]);
+
+  const workspaceKpis = useMemo(() => {
+    if (!workspace) return { total: 0, evaluated: 0, draft: 0, notEvaluated: 0 };
+    let evaluated = 0;
+    let draft = 0;
+    let notEvaluated = 0;
+    for (const ch of workspace.children) {
+      if (selectedLevelFilter !== 'all' && ch.levelId !== selectedLevelFilter) continue;
+      if (selectedClassFilter !== 'all' && ch.classId !== selectedClassFilter) continue;
+      const st = childEvalStatusMap.get(ch.id)?.state || 'not_evaluated';
+      if (st === 'evaluated') evaluated++;
+      else if (st === 'draft') draft++;
+      else notEvaluated++;
+    }
+    return {
+      total: evaluated + draft + notEvaluated,
+      evaluated,
+      draft,
+      notEvaluated,
+    };
+  }, [workspace, selectedLevelFilter, selectedClassFilter, childEvalStatusMap]);
 
   const alreadyEvaluatedChildIds = useMemo(() => {
     if (!workspace || !selectedPeriodId || !selectedSpecialty) return new Set<string>();
@@ -1017,27 +1159,147 @@ export function EducatorFormPage() {
   const timeLocale =
     isPureEnglish ? 'en-US' : primaryTeacherSpecialty === 'Français' ? 'fr-FR' : 'ar-MA';
 
+  const handleSelectChildCard = (childId: string) => {
+    setSelectedChildId(childId);
+    if (alreadyEvaluatedChildIds.has(childId)) {
+      notify('لقد سبق لك تعبئة استمارة هذا الطفل — يمكنك مراجعتها وتعديلها.', 'warning');
+    }
+  };
+
   return (
-    <main dir={loc.dir} lang={loc.lang} className="mx-auto max-w-3xl px-3 py-6 sm:px-6">
+    <main dir={loc.dir} lang={loc.lang} className="mx-auto max-w-4xl px-3 py-5 sm:px-6">
+      {/* 1. بطاقة هوية المربي والمواد والأقسام المسندة وملخص الإنجاز */}
       <section className="overflow-hidden rounded-2xl border border-sage-200 bg-white shadow-xs">
-        <div className="h-2.5 bg-gradient-to-l from-emerald-brand via-emerald-deep to-gold-brand" />
+        <div className="h-2.5 bg-gradient-to-l from-[#7A1C32] via-[#5C1224] to-[#0284C7]" />
         <div className="p-5 sm:p-6">
-          <div className="flex flex-wrap items-start justify-between gap-3 border-b border-sage-100 pb-4">
-            <div>
-              <h1 className="text-lg font-bold text-emerald-deep sm:text-xl">
-                {loc.formTitle}
-              </h1>
-              <p className="mt-0.5 text-xs font-semibold text-sage-600">
-                {loc.sectionTitle}
-              </p>
+          <div className="flex flex-col justify-between gap-4 border-b border-sage-100 pb-4 sm:flex-row sm:items-center">
+            <div className="flex items-start gap-3.5">
+              <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-[#FDF2F4] text-[#7A1C32] ring-1 ring-[#F5B8C6]">
+                <User className="h-6 w-6" />
+              </div>
+              <div>
+                <div className="text-[11px] font-bold text-[#0369A1]">
+                  {loc.formTitle} • {loc.sectionTitle}
+                </div>
+                <h1 className="text-lg font-extrabold text-emerald-deep sm:text-xl">
+                  {workspace.teacher.fullName}
+                </h1>
+                <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[11px]">
+                  {(workspace.teacher.specialties || []).map((sp) => (
+                    <span
+                      key={sp}
+                      className="inline-flex items-center gap-1 rounded-full bg-[#FDF2F4] px-2.5 py-0.5 font-bold text-[#7A1C32] ring-1 ring-[#F5B8C6]"
+                    >
+                      <BookOpenCheck className="h-3 w-3" />
+                      {sp}
+                    </span>
+                  ))}
+                  {assignedClassesList.map((cls) => (
+                    <span
+                      key={cls.classId}
+                      className="rounded-full border border-sage-200 bg-sage-50 px-2.5 py-0.5 font-mono font-bold text-emerald-deep"
+                    >
+                      {cls.classCode}
+                    </span>
+                  ))}
+                </div>
+              </div>
             </div>
-            <div className="rounded-xl border border-sage-200 bg-sage-50 px-3 py-1.5 text-xs font-semibold text-emerald-deep">
-              {loc.schoolYearLabel}:{' '}
-              <span dir="ltr" className="font-bold">
-                {workspace.activeSchoolYear.label}
-              </span>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="rounded-xl border border-sage-200 bg-sage-50 px-3 py-1.5 text-xs font-semibold text-emerald-deep">
+                {loc.schoolYearLabel}:{' '}
+                <span dir="ltr" className="font-extrabold">
+                  {workspace.activeSchoolYear.label}
+                </span>
+              </div>
+              <select
+                id="period-select"
+                aria-label={loc.periodLabel}
+                value={selectedPeriodId}
+                onChange={(e) => setSelectedPeriodId(e.target.value)}
+                className="h-9 rounded-xl border border-[#0284C7]/40 bg-[#F0F9FF] px-3 text-xs font-bold text-[#075985] focus:border-[#0284C7] focus:outline-none"
+              >
+                {workspace.periods.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {formatPeriodLabel(p)}
+                  </option>
+                ))}
+              </select>
+              <SyncStatusBadge
+                syncState={syncState}
+                lastSyncedAt={lastSyncedAt}
+                onSyncNow={() => void syncNow()}
+              />
             </div>
           </div>
+
+          {/* ملخص سريع لإنجاز المربي الحالي */}
+          {workspace.children.length > 0 && (
+            <div className="mt-4 grid grid-cols-3 gap-2.5">
+              <button
+                type="button"
+                onClick={() =>
+                  setChildStatusFilter((prev) => (prev === 'evaluated' ? 'all' : 'evaluated'))
+                }
+                className={`flex cursor-pointer items-center justify-between rounded-xl border px-3.5 py-2.5 text-right transition ${
+                  childStatusFilter === 'evaluated'
+                    ? 'border-[#15803d] bg-[#dcfce7] ring-2 ring-[#86efac]'
+                    : 'border-[#bbf7d0] bg-[#f0fdf4]/70 hover:bg-[#f0fdf4]'
+                }`}
+              >
+                <div>
+                  <div className="text-[11px] font-bold text-[#15803d]">تم التقييم</div>
+                  <div className="text-lg font-black tabular-nums text-[#14532d]">
+                    {workspaceKpis.evaluated}
+                  </div>
+                </div>
+                <CheckCircle2 className="h-5 w-5 text-[#15803d]" />
+              </button>
+
+              <button
+                type="button"
+                onClick={() =>
+                  setChildStatusFilter((prev) => (prev === 'draft' ? 'all' : 'draft'))
+                }
+                className={`flex cursor-pointer items-center justify-between rounded-xl border px-3.5 py-2.5 text-right transition ${
+                  childStatusFilter === 'draft'
+                    ? 'border-amber-500 bg-amber-100/70 ring-2 ring-amber-200'
+                    : 'border-amber-200 bg-amber-50/60 hover:bg-amber-50'
+                }`}
+              >
+                <div>
+                  <div className="text-[11px] font-bold text-amber-800">مسودة</div>
+                  <div className="text-lg font-black tabular-nums text-amber-900">
+                    {workspaceKpis.draft}
+                  </div>
+                </div>
+                <Clock className="h-5 w-5 text-amber-600" />
+              </button>
+
+              <button
+                type="button"
+                onClick={() =>
+                  setChildStatusFilter((prev) =>
+                    prev === 'not_evaluated' ? 'all' : 'not_evaluated'
+                  )
+                }
+                className={`flex cursor-pointer items-center justify-between rounded-xl border px-3.5 py-2.5 text-right transition ${
+                  childStatusFilter === 'not_evaluated'
+                    ? 'border-slate-500 bg-slate-100 ring-2 ring-slate-200'
+                    : 'border-sage-200 bg-sage-50/50 hover:bg-sage-50'
+                }`}
+              >
+                <div>
+                  <div className="text-[11px] font-bold text-slate-600">لم يتم التقييم</div>
+                  <div className="text-lg font-black tabular-nums text-slate-800">
+                    {workspaceKpis.notEvaluated}
+                  </div>
+                </div>
+                <Users className="h-5 w-5 text-slate-400" />
+              </button>
+            </div>
+          )}
 
           {workspace.assignments.length === 0 ? (
             <div className="mt-5 rounded-xl border border-amber-200 bg-amber-50 p-4 text-xs leading-relaxed text-amber-900">
@@ -1051,179 +1313,258 @@ export function EducatorFormPage() {
             </div>
           ) : (
             <div className="mt-5 space-y-4">
-              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                {assignedClassesList.length > 1 && (
-                  <div className="sm:col-span-2">
-                    <label
-                      htmlFor="class-filter-select"
-                      className="mb-1.5 block text-xs font-bold text-emerald-deep"
-                    >
-                      تصفية حسب القسم ({assignedClassesList.length})
-                    </label>
-                    <select
-                      id="class-filter-select"
-                      value={selectedClassFilter}
-                      onChange={(e) => {
-                        const nextClassId = e.target.value;
-                        setSelectedClassFilter(nextClassId);
-                        const matching = workspace.children.filter(
-                          (c) => nextClassId === 'all' || c.classId === nextClassId
-                        );
-                        if (matching.length > 0 && !matching.some((c) => c.id === selectedChildId)) {
-                          setSelectedChildId(matching[0].id);
-                        }
-                      }}
-                      className="h-10 w-full rounded-xl border border-sage-300 bg-sage-50/40 px-3.5 text-xs font-bold text-emerald-deep focus:border-emerald-brand focus:bg-white focus:outline-none"
-                    >
-                      <option value="all">
-                        كل الأقسام المسندة ({workspace.children.length} طفل)
+              {/* 2. شريط التصنيف حسب المستوى والقسم والبحث بالاسم */}
+              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
+                <div>
+                  <label
+                    htmlFor="level-filter-select"
+                    className="mb-1 block text-[11px] font-bold text-emerald-deep"
+                  >
+                    المستوى الدراسي (PS / MS / GS)
+                  </label>
+                  <select
+                    id="level-filter-select"
+                    value={selectedLevelFilter}
+                    onChange={(e) => {
+                      const nextLvl = e.target.value;
+                      setSelectedLevelFilter(nextLvl);
+                      setSelectedClassFilter('all');
+                      const matching = workspace.children.filter(
+                        (c) => nextLvl === 'all' || c.levelId === nextLvl
+                      );
+                      if (matching.length > 0 && !matching.some((c) => c.id === selectedChildId)) {
+                        setSelectedChildId(matching[0].id);
+                      }
+                    }}
+                    className="h-10 w-full rounded-xl border border-sage-300 bg-white px-3 text-xs font-bold text-emerald-deep focus:border-emerald-brand focus:outline-none"
+                  >
+                    <option value="all">كل المستويات ({assignedLevelsList.length})</option>
+                    {assignedLevelsList.map((lvl) => (
+                      <option key={lvl.levelId} value={lvl.levelId}>
+                        {lvl.levelNameFr} ({lvl.levelCode})
                       </option>
-                      {assignedClassesList.map((cls) => {
-                        const cnt = workspace.children.filter((c) => c.classId === cls.classId).length;
-                        return (
-                          <option key={cls.classId} value={cls.classId}>
-                            {cls.classCode} — {cls.levelNameFr} ({cnt})
-                          </option>
-                        );
-                      })}
-                    </select>
-                  </div>
-                )}
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="class-filter-select"
+                    className="mb-1 block text-[11px] font-bold text-emerald-deep"
+                  >
+                    القسم ({classesForSelectedLevel.length})
+                  </label>
+                  <select
+                    id="class-filter-select"
+                    value={selectedClassFilter}
+                    onChange={(e) => {
+                      const nextClassId = e.target.value;
+                      setSelectedClassFilter(nextClassId);
+                      const matching = workspace.children.filter(
+                        (c) =>
+                          (selectedLevelFilter === 'all' || c.levelId === selectedLevelFilter) &&
+                          (nextClassId === 'all' || c.classId === nextClassId)
+                      );
+                      if (matching.length > 0 && !matching.some((c) => c.id === selectedChildId)) {
+                        setSelectedChildId(matching[0].id);
+                      }
+                    }}
+                    className="h-10 w-full rounded-xl border border-sage-300 bg-white px-3 text-xs font-bold text-emerald-deep focus:border-emerald-brand focus:outline-none"
+                  >
+                    <option value="all">كل الأقسام التابعة</option>
+                    {classesForSelectedLevel.map((cls) => {
+                      const cnt = workspace.children.filter((c) => c.classId === cls.classId).length;
+                      return (
+                        <option key={cls.classId} value={cls.classId}>
+                          {cls.classCode} — {cls.levelCode} ({cnt})
+                        </option>
+                      );
+                    })}
+                  </select>
+                </div>
 
                 <div className="sm:col-span-2">
                   <label
-                    htmlFor="child-select"
-                    className="mb-1.5 block text-xs font-bold text-emerald-deep"
-                  >
-                    {loc.childLabel}
-                  </label>
-                  <select
-                    id="child-select"
-                    value={selectedChildId}
-                    onChange={(e) => {
-                      const nextId = e.target.value;
-                      setSelectedChildId(nextId);
-                      if (alreadyEvaluatedChildIds.has(nextId)) {
-                        notify('هذا التلميذ تم اختياره مسبقاً في هذه الدورة.', 'warning');
-                      }
-                    }}
-                    className="h-11 w-full rounded-xl border border-sage-300 bg-white px-3.5 text-sm font-semibold text-slate-900 focus:border-emerald-brand focus:ring-2 focus:ring-emerald-brand/15 focus:outline-none"
-                  >
-                    {visibleChildrenByClass.map((grp) => (
-                      <optgroup
-                        key={grp.classCode}
-                        label={`${grp.classCode} (${grp.levelCode}) — ${grp.children.length}`}
-                      >
-                        {grp.children.map((ch) => {
-                          const alreadyDone = alreadyEvaluatedChildIds.has(ch.id);
-                          return (
-                            <option key={ch.id} value={ch.id}>
-                              {ch.fullName} — ({ch.classCode})
-                              {alreadyDone ? ' ✓ تم اختياره مسبقاً' : ''}
-                            </option>
-                          );
-                        })}
-                      </optgroup>
-                    ))}
-                  </select>
-                  {isSelectedChildAlreadyEvaluated && (
-                    <div className="mt-2 flex items-center gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs font-semibold text-amber-900">
-                      <AlertCircle className="h-4 w-4 shrink-0 text-amber-600" />
-                      <span>
-                        هذا التلميذ تم اختياره مسبقاً في هذه الفترة (يمكنك تعديل استمارته الحالية دون إنشاء استمارة مكررة).
-                      </span>
-                    </div>
-                  )}
-                </div>
-
-                <div>
-                  <div className="mb-1 text-[11px] font-semibold text-sage-700">
-                    {loc.levelLabel}
-                  </div>
-                  <div className="flex h-10 items-center rounded-xl border border-sage-200 bg-sage-50/60 px-3.5 text-xs font-bold text-emerald-deep">
-                    {selectedChild ? formatLevelLabel(selectedChild) : '—'}
-                  </div>
-                </div>
-
-                <div>
-                  <div className="mb-1 text-[11px] font-semibold text-sage-700">
-                    {loc.classLabel}
-                  </div>
-                  <div className="flex h-10 items-center rounded-xl border border-sage-200 bg-sage-50/60 px-3.5 font-mono text-xs font-bold text-emerald-deep">
-                    {selectedChild?.classCode || '—'}
-                  </div>
-                </div>
-
-                <div>
-                  <div className="mb-1 text-[11px] font-semibold text-sage-700">
-                    {loc.teacherLabel}
-                  </div>
-                  <div className="flex h-10 items-center rounded-xl border border-sage-200 bg-sage-50/60 px-3.5 text-xs font-bold text-slate-800">
-                    {workspace.teacher.fullName}
-                  </div>
-                </div>
-
-                <div>
-                  <label
-                    htmlFor="period-select"
+                    htmlFor="child-search-input"
                     className="mb-1 block text-[11px] font-bold text-emerald-deep"
                   >
-                    {loc.periodLabel}
+                    البحث عن طفل بالاسم أو النسب ({filteredChildrenList.length})
                   </label>
-                  <select
-                    id="period-select"
-                    value={selectedPeriodId}
-                    onChange={(e) => setSelectedPeriodId(e.target.value)}
-                    className="h-10 w-full rounded-xl border border-sage-300 bg-white px-3 text-xs font-bold text-slate-800 focus:border-emerald-brand focus:outline-none"
-                  >
-                    {workspace.periods.map((p) => (
-                      <option key={p.id} value={p.id}>
-                        {formatPeriodLabel(p)}
-                      </option>
-                    ))}
-                  </select>
+                  <div className="relative">
+                    <Search className="pointer-events-none absolute top-1/2 right-3 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                    <input
+                      id="child-search-input"
+                      type="text"
+                      value={childSearchQuery}
+                      onChange={(e) => setChildSearchQuery(e.target.value)}
+                      placeholder="اكتب اسم الطفل أو نسبه للوصول السريع..."
+                      className="h-10 w-full rounded-xl border border-sage-300 bg-ivory/40 pr-9 pl-3 text-xs font-semibold text-slate-900 focus:border-emerald-brand focus:bg-white focus:outline-none"
+                    />
+                  </div>
                 </div>
               </div>
 
-              {allowedSpecialtiesForChild.length > 1 && (
-                <div className="border-t border-sage-100 pt-4">
-                  <div className="mb-2 text-xs font-bold text-emerald-deep">
-                    {loc.specialtyLabel}
-                  </div>
-                  <div className="flex flex-wrap gap-2">
-                    {allowedSpecialtiesForChild.map((spCode) => {
-                      const spLoc = getSpecialtyLocale(spCode);
-                      const isSelected = selectedSpecialty === spCode;
-                      const isSaved = workspace.savedAssessments.some(
-                        (a) =>
-                          a.childId === selectedChildId &&
-                          a.periodId === selectedPeriodId &&
-                          a.specialty === spCode
-                      );
+              {/* 3. بطاقات الأطفال مع شارات حالة التقييم الحقيقية (تم التقييم / مسودة / لم يتم التقييم) */}
+              {filteredChildrenList.length === 0 ? (
+                <div className="rounded-xl border border-dashed border-sage-300 bg-ivory/60 p-4 text-center text-xs text-slate-600">
+                  لا يوجد أطفال مطابقون للبحث أو التصفية الحالية.
+                </div>
+              ) : (
+                <div className="max-h-[260px] overflow-y-auto rounded-2xl border border-sage-200 bg-sage-50/40 p-2.5">
+                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
+                    {filteredChildrenList.map((ch) => {
+                      const info = childEvalStatusMap.get(ch.id) || {
+                        state: 'not_evaluated' as const,
+                        percent: 0,
+                        validationStatus: null,
+                      };
+                      const isActive = ch.id === selectedChildId;
+                      const cardStyle =
+                        info.state === 'evaluated'
+                          ? 'border-[#86efac] bg-[#f0fdf4]'
+                          : info.state === 'draft'
+                            ? 'border-amber-300 bg-amber-50/70'
+                            : 'border-sage-200 bg-white';
                       return (
                         <button
-                          key={spCode}
+                          key={ch.id}
                           type="button"
-                          onClick={() => setSelectedSpecialty(spCode)}
-                          className={`inline-flex cursor-pointer items-center gap-2 rounded-xl border px-3.5 py-2 text-xs font-bold transition ${
-                            isSelected
-                              ? 'border-emerald-brand bg-emerald-brand text-white shadow-xs'
-                              : 'border-sage-200 bg-ivory text-emerald-deep hover:bg-sage-100'
+                          onClick={() => handleSelectChildCard(ch.id)}
+                          className={`flex cursor-pointer items-center justify-between gap-2 rounded-xl border px-3 py-2.5 text-right transition ${cardStyle} ${
+                            isActive
+                              ? 'ring-2 ring-[#7A1C32] shadow-xs'
+                              : 'hover:border-[#0284C7]/60'
                           }`}
                         >
-                          <BookOpenCheck className="h-3.5 w-3.5" />
-                          <span>{spLoc.sectionTitle}</span>
-                          {isSaved && (
-                            <CheckCircle2
-                              className={`h-3.5 w-3.5 ${
-                                isSelected ? 'text-sky-200' : 'text-[#15803d]'
-                              }`}
-                            />
-                          )}
+                          <div className="min-w-0">
+                            <div className="truncate text-xs font-extrabold text-emerald-deep">
+                              {ch.fullName}
+                            </div>
+                            <div className="mt-0.5 flex items-center gap-1.5 text-[10px] text-slate-500">
+                              <span className="font-mono font-bold text-[#0369A1]">
+                                {ch.classCode}
+                              </span>
+                              <span>•</span>
+                              <span>{ch.levelCode}</span>
+                            </div>
+                          </div>
+
+                          <div className="shrink-0">
+                            {info.state === 'evaluated' ? (
+                              <span className="inline-flex items-center gap-1 rounded-full bg-[#dcfce7] px-2 py-0.5 text-[10px] font-extrabold text-[#15803d] ring-1 ring-[#86efac]">
+                                <CheckCircle2 className="h-3 w-3" />
+                                <span>تم التقييم</span>
+                              </span>
+                            ) : info.state === 'draft' ? (
+                              <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-800 ring-1 ring-amber-300">
+                                <Clock className="h-3 w-3" />
+                                <span>مسودة {info.percent}%</span>
+                              </span>
+                            ) : (
+                              <span className="inline-flex items-center rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-semibold text-slate-600">
+                                لم يتم التقييم
+                              </span>
+                            )}
+                          </div>
                         </button>
                       );
                     })}
                   </div>
+                </div>
+              )}
+
+              {/* شريط الطفل المحدد حالياً + اختيار المادة إن كانت متعددة */}
+              {selectedChild && (
+                <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-sage-200 bg-[#F0F9FF]/60 px-4 py-3">
+                  <div className="flex flex-wrap items-center gap-2.5 text-xs">
+                    <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-[#7A1C32] text-white">
+                      <GraduationCap className="h-4 w-4" />
+                    </span>
+                    <div>
+                      <div className="font-extrabold text-emerald-deep">
+                        {selectedChild.fullName}
+                      </div>
+                      <div className="text-[11px] text-slate-600">
+                        {formatLevelLabel(selectedChild)} •{' '}
+                        <span className="font-mono font-bold text-[#0369A1]">
+                          {selectedChild.classCode}
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+
+                  {allowedSpecialtiesForChild.length > 1 && (
+                    <div className="flex flex-wrap gap-1.5">
+                      {allowedSpecialtiesForChild.map((spCode) => {
+                        const spLoc = getSpecialtyLocale(spCode);
+                        const isSelected = selectedSpecialty === spCode;
+                        const isSaved = workspace.savedAssessments.some(
+                          (a) =>
+                            a.childId === selectedChildId &&
+                            a.periodId === selectedPeriodId &&
+                            a.specialty === spCode
+                        );
+                        return (
+                          <button
+                            key={spCode}
+                            type="button"
+                            onClick={() => setSelectedSpecialty(spCode)}
+                            className={`inline-flex cursor-pointer items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-bold transition ${
+                              isSelected
+                                ? 'border-[#7A1C32] bg-[#7A1C32] text-white shadow-xs'
+                                : 'border-sage-200 bg-white text-emerald-deep hover:bg-sage-50'
+                            }`}
+                          >
+                            <BookOpenCheck className="h-3.5 w-3.5" />
+                            <span>{spLoc.sectionTitle}</span>
+                            {isSaved && (
+                              <CheckCircle2
+                                className={`h-3.5 w-3.5 ${
+                                  isSelected ? 'text-sky-200' : 'text-[#15803d]'
+                                }`}
+                              />
+                            )}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* رسالة منع تكرار الاستمارة مع زر التعديل الواضح عند وجود استمارة سابقة لنفس المربي */}
+              {isSelectedChildAlreadyEvaluated && (
+                <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-xs text-amber-950">
+                  <div className="flex items-center gap-2.5">
+                    <AlertCircle className="h-4 w-4 shrink-0 text-amber-600" />
+                    <div>
+                      <div className="font-extrabold">
+                        لقد سبق لك تعبئة استمارة هذا الطفل
+                      </div>
+                      <div className="mt-0.5 text-[11px] text-amber-900">
+                        {isLockedValidated
+                          ? 'هذه الاستمارة مرسلة/مصادق عليها حالياً ولا يمكن إنشاء استمارة مكررة لها.'
+                          : 'تم فتح استمارتك المحفوظة تلقائياً حتى لا تتكرر؛ يمكنك مراجعتها وتعديلها مباشرة.'}
+                      </div>
+                    </div>
+                  </div>
+                  {!isLockedValidated && (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      onClick={() =>
+                        formSectionRef.current?.scrollIntoView({
+                          behavior: 'smooth',
+                          block: 'start',
+                        })
+                      }
+                      className="border-amber-400 bg-white text-amber-900 hover:bg-amber-100"
+                    >
+                      <Edit3 className="h-3.5 w-3.5" />
+                      <span>تعديل الاستمارة</span>
+                    </Button>
+                  )}
                 </div>
               )}
             </div>
@@ -1232,7 +1573,7 @@ export function EducatorFormPage() {
       </section>
 
       {selectedChild && selectedSpecialty && (
-        <div className="mt-5 space-y-4">
+        <div ref={formSectionRef} className="mt-5 space-y-4">
           {loadingForm ? (
             <div className="rounded-2xl border border-sage-200 bg-white p-8 text-center text-xs text-sage-600">
               {loc.loadingFormMsg}
