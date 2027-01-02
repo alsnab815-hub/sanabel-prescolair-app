@@ -32,6 +32,7 @@ import {
   pickSkillTitle,
 } from '../../domain/specialtyLocale';
 import {
+  downloadChildSkillsPassportPdfDirect,
   downloadOfficialChildReportPdfDirect,
   printOfficialChildReport,
 } from '../reports/officialPdfBuilder';
@@ -147,6 +148,7 @@ export function OfficialParentPortalPage() {
   );
 
   const [downloadingPdf, setDownloadingPdf] = useState(false);
+  const [downloadingPassport, setDownloadingPassport] = useState(false);
 
   const handleDownloadPdf = async () => {
     if (!data || downloadingPdf) return;
@@ -166,6 +168,28 @@ export function OfficialParentPortalPage() {
       notify('تعذّر تنزيل ملف PDF مباشرة. يمكنك استخدام زر الطباعة.', 'error');
     } finally {
       setDownloadingPdf(false);
+    }
+  };
+
+  const handleDownloadPassportPdf = async () => {
+    if (!data?.selectedChild) return;
+    try {
+      setDownloadingPassport(true);
+      const ok = await downloadChildSkillsPassportPdfDirect(data);
+      if (ok) {
+        notify(
+          isFr
+            ? 'Passeport des compétences PDF téléchargé avec succès.'
+            : 'تم تنزيل جواز مهارات السنابل بصيغة PDF بنجاح.'
+        );
+      }
+    } catch {
+      notify(
+        isFr ? 'Impossible de générer le passeport PDF.' : 'تعذّر إنشاء جواز المهارات PDF.',
+        'error'
+      );
+    } finally {
+      setDownloadingPassport(false);
     }
   };
 
@@ -429,6 +453,28 @@ export function OfficialParentPortalPage() {
                   : isFr
                     ? 'Télécharger PDF'
                     : 'تحميل الاستمارة PDF'}
+              </span>
+            </Button>
+            <Button
+              variant="gold"
+              size="sm"
+              onClick={() => void handleDownloadPassportPdf()}
+              disabled={downloadingPassport}
+              title={
+                isFr
+                  ? 'Télécharger le Passeport des Compétences (PDF souvenir)'
+                  : 'تنزيل جواز مهارات السنابل التذكاري بصيغة PDF'
+              }
+            >
+              <Award className="h-3.5 w-3.5" />
+              <span>
+                {downloadingPassport
+                  ? isFr
+                    ? 'Préparation...'
+                    : 'جارٍ الإعداد...'
+                  : isFr
+                    ? 'Passeport PDF'
+                    : 'جواز المهارات PDF'}
               </span>
             </Button>
             <Button variant="outline" size="sm" onClick={handlePrintPdf}>

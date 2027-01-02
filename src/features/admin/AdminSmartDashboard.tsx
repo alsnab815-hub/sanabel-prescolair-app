@@ -32,9 +32,11 @@ import {
   type ChildPeriodComparisonDto,
 } from '../../domain/officialTypes';
 import {
+  downloadClassHonorBoardPdfDirect,
   downloadClassesComparisonPdfDirect,
   printFollowUpListPdf,
   type ClassComparisonPdfRow,
+  type HonorBoardStarItem,
 } from '../reports/officialPdfBuilder';
 import { Button, Card, CardHeader } from '../../components/ui/Primitives';
 
@@ -65,6 +67,8 @@ export function AdminSmartDashboard({
   const [cfg, setCfg] = useState<AlertSettingsDto | null>(null);
   const [savingCfg, setSavingCfg] = useState(false);
   const [exportingComparisonPdf, setExportingComparisonPdf] = useState(false);
+  const [honorClassId, setHonorClassId] = useState<string>(data.classes[0]?.id || '');
+  const [exportingHonorPdf, setExportingHonorPdf] = useState(false);
 
   // مقارنة تطور طفل محدد عبر الفترات P1 / P2 / P3
   const [compareChildId, setCompareChildId] = useState(data.children[0]?.id || '');
@@ -195,6 +199,61 @@ export function AdminSmartDashboard({
       })
       .sort((a, b) => a.classCode.localeCompare(b.classCode, 'fr'));
   }, [data.classes, data.levels, data.children, data.collaborativeReports, analytics?.byClass, levelId, classId, periodId]);
+
+  const honorBoardStars = useMemo<HonorBoardStarItem[]>(() => {
+    if (!honorClassId) return [];
+    const titleBySpec: Record<string, string> = {
+      'اللغة العربية': 'نجم اللغة العربية',
+      'Français': 'Étoile de Français',
+      'القرآن الكريم': 'نجم القرآن الكريم',
+      'Anglais': 'English Star',
+    };
+    const classAssessments = (data.assessments ?? []).filter(
+      (a) =>
+        a.classId === honorClassId &&
+        (periodId === 'all' || a.periodId === periodId) &&
+        (a.resultCount ?? 0) > 0
+    );
+    const stars: HonorBoardStarItem[] = [];
+    for (const a of classAssessments) {
+      const pct = Math.round(((a.acquiredCount ?? 0) / Math.max(1, a.resultCount)) * 100);
+      if (pct >= 75) {
+        stars.push({
+          childName: a.childName,
+          specialty: a.specialty,
+          percent: pct,
+          titleAr: titleBySpec[a.specialty] || 'نجم التألق والاجتهاد',
+        });
+      }
+    }
+    return stars.sort((a, b) => b.percent - a.percent).slice(0, 12);
+  }, [data.assessments, honorClassId, periodId]);
+
+  const handleDownloadHonorBoardPdf = async () => {
+    const cls = data.classes.find((c) => c.id === honorClassId);
+    if (!cls || honorBoardStars.length === 0) {
+      notify('لا توجد نتائج متميزة (75% فأكثر) مسجلة لهذا القسم بعد.', 'warning');
+      return;
+    }
+    try {
+      setExportingHonorPdf(true);
+      const periodObj = data.periods.find((p) => p.id === periodId);
+      const periodLabel = periodObj ? periodObj.nameAr : 'جميع الدورات';
+      await downloadClassHonorBoardPdfDirect(
+        data.institution,
+        cls.code,
+        cls.levelNameFr || cls.levelCode,
+        activeYear?.label ?? '2025-2026',
+        periodLabel,
+        honorBoardStars
+      );
+      notify(`تم تنزيل لوحة الشرف للقسم ${cls.code} بصيغة PDF بنجاح.`);
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'تعذّر إنشاء لوحة الشرف PDF.', 'error');
+    } finally {
+      setExportingHonorPdf(false);
+    }
+  };
 
   const handleDownloadComparisonPdf = async () => {
     if (classComparisonRows.length === 0) {
@@ -920,6 +979,66 @@ export function AdminSmartDashboard({
               )}
             </Card>
           )}
+
+          {/* بطاقة لوحة الشرف والتألق التلقائية للقسم مع طباعة PDF A4 */}
+          <Card>
+            <CardHeader
+              title="لوحة الشرف والتألق التلقائية للقسم (Hall of Excellence)"
+              subtitle="تستخرج تلقائياً الأطفال المتألقين (75% إتقان فأكثر من التقييمات الحقيقية) مع لوحة شرف A4 جاهزة للطباعة والتعليق."
+              action={
+                <div className="flex flex-wrap items-center gap-2">
+                  <select
+                    value={honorClassId}
+                    onChange={(e) => setHonorClassId(e.target.value)}
+                    className="h-8 rounded-xl border border-sage-200 bg-white px-2.5 text-xs font-bold text-emerald-deep"
+                  >
+                    {data.classes.map((cl) => (
+                      <option key={cl.id} value={cl.id}>
+                        {cl.code} — {cl.levelCode}
+                      </option>
+                    ))}
+                  </select>
+                  <Button
+                    size="sm"
+                    variant="gold"
+                    disabled={exportingHonorPdf || honorBoardStars.length === 0}
+                    onClick={() => void handleDownloadHonorBoardPdf()}
+                  >
+                    <Download className="h-3.5 w-3.5" />
+                    <span>
+                      {exportingHonorPdf ? 'جارٍ الإعداد...' : 'طباعة لوحة الشرف PDF'}
+                    </span>
+                  </Button>
+                </div>
+              }
+            />
+            {honorBoardStars.length === 0 ? (
+              <p className="p-5 text-center text-xs text-slate-500">
+                ستظهر أسماء نجوم التألق لهذا القسم تلقائياً فور حفظ تقييمات المربيات والأساتذة (75% فأكثر).
+              </p>
+            ) : (
+              <div className="grid grid-cols-1 gap-2.5 p-4 sm:grid-cols-2 lg:grid-cols-3">
+                {honorBoardStars.map((st, idx) => (
+                  <div
+                    key={`${st.childName}_${st.specialty}_${idx}`}
+                    className="flex items-center justify-between gap-2 rounded-xl border border-[#E4D4B7] bg-gradient-to-l from-[#FAF6EE] to-white px-3.5 py-2.5 text-xs shadow-xs"
+                  >
+                    <div className="min-w-0">
+                      <div className="truncate font-extrabold text-[#5C1224]">
+                        ★ {st.childName}
+                      </div>
+                      <div className="text-[10.5px] font-semibold text-[#5B21B6]">
+                        {st.titleAr} • <span dir="ltr">{st.specialty}</span>
+                      </div>
+                    </div>
+                    <span className="shrink-0 rounded-full border border-[#6EE7B7] bg-[#ECFDF5] px-2.5 py-0.5 font-extrabold text-[#047857] tabular-nums">
+                      {st.percent}%
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </Card>
 
           {/* مصفوفة متابعة إنجاز المربيات والأساتذة (القسم × المادة) */}
           <Card>

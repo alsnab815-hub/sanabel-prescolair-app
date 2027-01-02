@@ -1138,6 +1138,125 @@ export function EducatorFormPage() {
     return null;
   }, [workspace, filteredChildrenList, selectedChildId, childEvalStatusMap]);
 
+  const handleAutoGenerateNotes = () => {
+    if (!selectedChild || !selectedSpecialty || isLockedValidated) return;
+    const acquiredTitles: string[] = [];
+    const inProgressTitles: string[] = [];
+    const notAcquiredTitles: string[] = [];
+    const strongDomains: string[] = [];
+    const supportDomains: string[] = [];
+
+    for (const dom of activeDomains) {
+      const dTitle = pickDomainTitle(selectedSpecialty, dom.titleAr, dom.titleFr);
+      let dAcq = 0;
+      let dEval = 0;
+      for (const sk of dom.visibleSkills) {
+        const val = results[sk.id];
+        if (!val || val === 'not_evaluated') continue;
+        dEval++;
+        const skTitle = pickSkillTitle(selectedSpecialty, sk.titleAr, sk.titleFr);
+        if (val === 'acquired') {
+          dAcq++;
+          acquiredTitles.push(skTitle);
+        } else if (val === 'in_progress') {
+          inProgressTitles.push(skTitle);
+        } else if (val === 'not_acquired') {
+          notAcquiredTitles.push(skTitle);
+        }
+      }
+      if (dEval > 0) {
+        if (dAcq / dEval >= 0.7) strongDomains.push(dTitle);
+        else if (dAcq / dEval < 0.5) supportDomains.push(dTitle);
+      }
+    }
+
+    const totalEval = acquiredTitles.length + inProgressTitles.length + notAcquiredTitles.length;
+    if (totalEval === 0) {
+      notify(
+        isPureEnglish
+          ? 'Please evaluate at least one skill first before generating notes.'
+          : primaryTeacherSpecialty === 'Français'
+            ? 'Veuillez évaluer au moins une compétence avant de générer les observations.'
+            : 'يرجى تقييم مهارة واحدة على الأقل قبل توليد الملاحظات التربوية الذكية.',
+        'warning'
+      );
+      return;
+    }
+
+    const pct = Math.round((acquiredTitles.length / totalEval) * 100);
+    const childName = selectedChild.fullName;
+
+    if (isPureEnglish) {
+      setGeneralNotes(
+        `${childName} shows ${pct >= 75 ? 'excellent progress' : pct >= 45 ? 'encouraging progress' : 'steady effort'} (${acquiredTitles.length}/${totalEval} acquired).` +
+          (strongDomains.length > 0 ? ` Strongest areas: ${strongDomains.slice(0, 2).join(', ')}.` : '')
+      );
+      setDifficulties(
+        notAcquiredTitles.length > 0
+          ? `Needs further practice in: ${notAcquiredTitles.slice(0, 3).join('; ')}.`
+          : inProgressTitles.length > 0
+            ? `Currently consolidating: ${inProgressTitles.slice(0, 3).join('; ')}.`
+            : 'No major difficulties observed during this period.'
+      );
+      setSupportNeeded(
+        supportDomains.length > 0
+          ? `Guided playful reinforcement in ${supportDomains.slice(0, 2).join(' and ')}.`
+          : 'Continue encouraging daily oral practice and curiosity.'
+      );
+      setRecommendations(
+        'Short daily 10-minute playful revision at home with positive encouragement.'
+      );
+    } else if (primaryTeacherSpecialty === 'Français') {
+      setGeneralNotes(
+        `${childName} fait preuve ${pct >= 75 ? 'd’excellents acquis et d’une belle aisance' : pct >= 45 ? 'de progrès encourageants et réguliers' : 'd’efforts appréciables à encourager'} (${acquiredTitles.length}/${totalEval} compétences acquises).` +
+          (strongDomains.length > 0 ? ` Points forts : ${strongDomains.slice(0, 2).join(' ; ')}.` : '')
+      );
+      setDifficulties(
+        notAcquiredTitles.length > 0
+          ? `Compétences à consolider en priorité : ${notAcquiredTitles.slice(0, 3).join(' ; ')}.`
+          : inProgressTitles.length > 0
+            ? `Compétences en cours d'acquisition : ${inProgressTitles.slice(0, 3).join(' ; ')}.`
+            : 'Aucune difficulté particulière relevée durant cette période.'
+      );
+      setSupportNeeded(
+        supportDomains.length > 0
+          ? `Accompagnement ludique ciblé en ${supportDomains.slice(0, 2).join(' et ')}.`
+          : 'Maintenir la dynamique positive et valoriser l’autonomie.'
+      );
+      setRecommendations(
+        'Encourager la lecture d’histoires, les échanges oraux quotidiens et les petits jeux éducatifs à la maison (10 min/jour).'
+      );
+    } else {
+      setGeneralNotes(
+        `يُظهر الطفل(ة) ${childName} ${pct >= 75 ? 'تقدماً متميزاً وتفاعلاً إيجابياً رائعاً' : pct >= 45 ? 'تقدماً مشجعاً ومستقراً' : 'مجهودات طيبة تستحق التشجيع والمواكبة'} (${acquiredTitles.length} من ${totalEval} مهارة مكتسبة).` +
+          (strongDomains.length > 0 ? ` أبرز نقاط القوة: ${strongDomains.slice(0, 2).join('، ')}.` : '')
+      );
+      setDifficulties(
+        notAcquiredTitles.length > 0
+          ? `مهارات تحتاج إلى تثبيت ومواكبة: ${notAcquiredTitles.slice(0, 3).join('؛ ')}.`
+          : inProgressTitles.length > 0
+            ? `مهارات في طور الترسّخ والاكتساب: ${inProgressTitles.slice(0, 3).join('؛ ')}.`
+            : 'لم تُسجَّل صعوبات ملحوظة خلال هذه الفترة.'
+      );
+      setSupportNeeded(
+        supportDomains.length > 0
+          ? `مواكبة تربوية هادئة ومحبّبة في: ${supportDomains.slice(0, 2).join(' و')}.`
+          : 'مواصلة التشجيع الإيجابي وتعزيز الثقة بالنفس.'
+      );
+      setRecommendations(
+        'تخصيص 10 دقائق يومياً للأنشطة اللغوية أو القصص المصورة والألعاب التربوية المنزلية مع التشجيع المستمر.'
+      );
+    }
+    markDirty();
+    notify(
+      isPureEnglish
+        ? 'Smart pedagogical notes generated — you can edit them freely before saving.'
+        : primaryTeacherSpecialty === 'Français'
+          ? 'Observations générées automatiquement — vous pouvez les ajuster avant d’enregistrer.'
+          : 'تم توليد الملاحظات والتوصيات الذكية بناءً على نتائج الطفل — يمكنك تعديلها قبل الحفظ.'
+    );
+  };
+
   const handleCancelUnsavedEdits = async () => {
     if (!selectedChildId || !selectedPeriodId || !selectedSpecialty) return;
     if (
@@ -2051,14 +2170,33 @@ export function EducatorFormPage() {
 
               {/* قسم الملاحظات التربوية بلغة التخصص */}
               <section className="rounded-2xl border border-sage-200 bg-white p-5 shadow-xs">
-                <div className="mb-3 flex items-center justify-between border-b border-sage-100 pb-3">
+                <div className="mb-3 flex flex-wrap items-center justify-between gap-2 border-b border-sage-100 pb-3">
                   <h2 className="flex items-center gap-1.5 text-sm font-bold text-emerald-deep sm:text-base">
-                    <Sparkles className="h-4 w-4 text-sage-600" />
+                    <Sparkles className="h-4 w-4 text-[#B8862D]" />
                     <span>{loc.notesTitle}</span>
                   </h2>
-                  <span className="rounded-full bg-sage-100 px-2.5 py-0.5 text-[11px] font-medium text-sage-700">
-                    {loc.optionalBadge}
-                  </span>
+                  <div className="flex flex-wrap items-center gap-2">
+                    {!isLockedValidated && (
+                      <button
+                        type="button"
+                        onClick={handleAutoGenerateNotes}
+                        className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-[#E8C97E] bg-gradient-to-l from-[#FBF4E4] to-[#FAF6EE] px-3 py-1.5 text-[11px] font-extrabold text-[#8F641B] shadow-xs transition hover:brightness-95"
+                        title="توليد مسودة ملاحظات وتوصيات تربوية تلقائياً من نتائج الطفل الحالية"
+                      >
+                        <Sparkles className="h-3.5 w-3.5 text-[#B8862D]" />
+                        <span>
+                          {isPureEnglish
+                            ? 'Auto-generate smart notes'
+                            : primaryTeacherSpecialty === 'Français'
+                              ? 'Générer observations auto'
+                              : 'توليد ملاحظات ذكية من النتائج'}
+                        </span>
+                      </button>
+                    )}
+                    <span className="rounded-full bg-sage-100 px-2.5 py-0.5 text-[11px] font-medium text-sage-700">
+                      {loc.optionalBadge}
+                    </span>
+                  </div>
                 </div>
 
                 <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2">

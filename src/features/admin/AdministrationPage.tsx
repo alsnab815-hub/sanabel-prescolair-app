@@ -54,6 +54,8 @@ import { CredentialsPrintPanel } from './CredentialsPrintPanel';
 import { InstitutionSettingsPanel } from './InstitutionSettingsPanel';
 import { ChildrenDuasSection } from '../duas/ChildrenDuasSection';
 import { ChildCertificatesSection } from '../certificates/ChildCertificatesSection';
+import { ChildPedagogicalInsights } from '../parent/ChildPedagogicalInsights';
+import { OfficialInstitutionStamp } from '../../components/ui/OfficialInstitutionStamp';
 import { AdminAnnouncementsPanel } from '../announcements/AdminAnnouncementsPanel';
 import {
   downloadCredentialsTextFile,
@@ -161,6 +163,8 @@ export function AdministrationPage() {
     shareWithParent: boolean;
   } | null>(null);
   const [savingAdminEdit, setSavingAdminEdit] = useState(false);
+  const [parentPreviewReport, setParentPreviewReport] =
+    useState<ParentPortalResponse | null>(null);
   const [detailModal, setDetailModal] = useState<{
     summary: AssessmentSummaryDto;
     results: Array<{
@@ -857,6 +861,24 @@ export function AdministrationPage() {
       await reload();
     } catch (err) {
       notify(err instanceof Error ? err.message : 'تعذّر الإضافة.', 'error');
+    }
+  };
+
+  const handleOpenParentPreview = async (
+    targetChildId: string,
+    targetPeriodId?: string
+  ) => {
+    try {
+      const params = new URLSearchParams({ childId: targetChildId });
+      if (targetPeriodId && targetPeriodId !== 'all') {
+        params.set('periodId', targetPeriodId);
+      }
+      const report = await apiRequest<ParentPortalResponse>(
+        `/api/admin/reports/child?${params.toString()}`
+      );
+      setParentPreviewReport(report);
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'تعذّر فتح معاينة فضاء ولي الأمر.', 'error');
     }
   };
 
@@ -1741,6 +1763,7 @@ export function AdministrationPage() {
             }}
             onDownloadChildPdf={(cid, pid) => void handleDownloadChildPdf(cid, pid)}
             onOpenChildCertificates={(cid, pid) => void handleOpenChildCertificates(cid, pid)}
+            onOpenParentPreview={(cid, pid) => void handleOpenParentPreview(cid, pid)}
           />
 
           {/* نافذة تأكيد الإرسال الجماعي إلى أولياء الأمور */}
@@ -2791,6 +2814,113 @@ export function AdministrationPage() {
           </div>
         )}
       </Modal>
+
+      {parentPreviewReport && parentPreviewReport.selectedChild && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/65 p-3 backdrop-blur-xs">
+          <div className="max-h-[92vh] w-full max-w-4xl overflow-y-auto rounded-2xl border border-[#E4D4B7] bg-[#FAF7F0] p-4 shadow-2xl sm:p-6">
+            <div className="mb-4 flex flex-wrap items-center justify-between gap-2 border-b border-[#E4D4B7] pb-3">
+              <div>
+                <div className="text-[11px] font-bold text-[#8F641B]">
+                  محاكي معاينة فضاء ولي الأمر (دون تسجيل الخروج)
+                </div>
+                <div className="text-base font-extrabold text-[#5C1224]">
+                  {parentPreviewReport.selectedChild.fullName} —{' '}
+                  <span dir="ltr">{parentPreviewReport.selectedChild.classCode}</span> (
+                  {parentPreviewReport.periods.find(
+                    (p) => p.id === parentPreviewReport.selectedPeriodId
+                  )?.nameAr ||
+                    parentPreviewReport.periods.find(
+                      (p) => p.id === parentPreviewReport.selectedPeriodId
+                    )?.nameFr ||
+                    ''}
+                  )
+                </div>
+              </div>
+              <div className="flex items-center gap-2">
+                <Button
+                  size="sm"
+                  variant="primary"
+                  onClick={() =>
+                    void handleDownloadChildPdf(
+                      parentPreviewReport.selectedChild!.id,
+                      parentPreviewReport.selectedPeriodId || undefined
+                    )
+                  }
+                >
+                  <Download className="h-3.5 w-3.5" />
+                  <span>تنزيل PDF</span>
+                </Button>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => setParentPreviewReport(null)}
+                >
+                  إغلاق
+                </Button>
+              </div>
+            </div>
+
+            {parentPreviewReport.generalSummary && (
+              <div className="mb-4 flex flex-wrap gap-2 text-xs">
+                <span className="rounded-full border border-[#6EE7B7] bg-[#ECFDF5] px-3 py-1 font-bold text-[#047857]">
+                  مكتسب: {parentPreviewReport.generalSummary.acquiredCount}
+                </span>
+                <span className="rounded-full border border-[#E8C97E] bg-[#FBF4E4] px-3 py-1 font-bold text-[#8F641B]">
+                  في طور الاكتساب: {parentPreviewReport.generalSummary.inProgressCount}
+                </span>
+                <span className="rounded-full border border-[#FDA4AF] bg-[#FFF1F2] px-3 py-1 font-bold text-[#7A1C32]">
+                  غير مكتسب: {parentPreviewReport.generalSummary.notAcquiredCount}
+                </span>
+                <span className="rounded-full border border-[#E4D4B7] bg-white px-3 py-1 font-bold text-[#14161D]">
+                  نسبة التقدم: {parentPreviewReport.generalSummary.overallProgressPercent}%
+                </span>
+              </div>
+            )}
+
+            {parentPreviewReport.pedagogicalInsights && (
+              <ChildPedagogicalInsights
+                insights={parentPreviewReport.pedagogicalInsights}
+                childName={parentPreviewReport.selectedChild.fullName}
+              />
+            )}
+
+            {parentPreviewReport.certificates &&
+              parentPreviewReport.certificates.length > 0 && (
+                <div className="mt-4">
+                  <ChildCertificatesSection
+                    institution={parentPreviewReport.institution}
+                    childName={parentPreviewReport.selectedChild.fullName}
+                    levelNameFr={parentPreviewReport.selectedChild.levelNameFr}
+                    classCode={parentPreviewReport.selectedChild.classCode}
+                    schoolYearLabel={parentPreviewReport.activeSchoolYear.label}
+                    periodLabelAr={
+                      parentPreviewReport.periods.find(
+                        (p) => p.id === parentPreviewReport.selectedPeriodId
+                      )?.nameAr || ''
+                    }
+                    periodLabelFr={
+                      parentPreviewReport.periods.find(
+                        (p) => p.id === parentPreviewReport.selectedPeriodId
+                      )?.nameFr || ''
+                    }
+                    certificates={parentPreviewReport.certificates}
+                    onNotify={(msg, tone) => notify(msg, tone)}
+                  />
+                </div>
+              )}
+
+            <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#E4D4B7] bg-white p-4">
+              <div className="text-xs font-bold text-[#5C1224]">
+                الخاتم الرسمي لمؤسسة السنابل (يظهر لولي الأمر عند المصادقة والإرسال)
+              </div>
+              <OfficialInstitutionStamp
+                institution={parentPreviewReport.institution}
+                size={88}
+              />
+            </div>
+          </div>
+        </div>
+      )}
 
       {certModalReport && certModalReport.selectedChild && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-3 backdrop-blur-xs">

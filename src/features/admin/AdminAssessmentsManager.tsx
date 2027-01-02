@@ -77,6 +77,7 @@ interface AdminAssessmentsManagerProps {
   onPrintSummaryReport: (filtered: AssessmentSummaryDto[]) => void;
   onDownloadChildPdf: (childId: string, periodId: string) => void;
   onOpenChildCertificates: (childId: string, periodId: string) => void;
+  onOpenParentPreview?: (childId: string, periodId: string) => void;
 }
 
 function getWorkflowBucket(a: AssessmentSummaryDto): {
@@ -129,6 +130,7 @@ export function AdminAssessmentsManager({
   onPrintSummaryReport,
   onDownloadChildPdf,
   onOpenChildCertificates,
+  onOpenParentPreview,
 }: AdminAssessmentsManagerProps) {
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<AssessmentStatusFilterKey>('all');
@@ -542,6 +544,18 @@ export function AdminAssessmentsManager({
                     >
                       <Eye className="h-3.5 w-3.5" />
                     </Button>
+                    {onOpenParentPreview && (
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        onClick={() => onOpenParentPreview(a.childId, a.periodId)}
+                        className="border-[#5B21B6]/35 bg-[#F3E8FF]/60 text-[#4C1D95] hover:bg-[#F3E8FF]"
+                        title="معاينة التقرير والشهادات والرادار كما يراها ولي الأمر بالضبط"
+                      >
+                        <Eye className="h-3.5 w-3.5" />
+                        <span>عرض ولي الأمر</span>
+                      </Button>
+                    )}
                     <Button
                       size="sm"
                       variant="outline"

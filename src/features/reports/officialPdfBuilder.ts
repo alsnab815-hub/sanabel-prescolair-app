@@ -2161,6 +2161,304 @@ export async function downloadClassesComparisonPdfDirect(
 }
 
 /**
+ * تنزيل «جواز مهارات السنابل» (Passeport des Compétences) — وثيقة تذكارية فاخرة A4 للطفل وولي الأمر.
+ */
+export async function downloadChildSkillsPassportPdfDirect(
+  report: ParentPortalResponse
+): Promise<boolean> {
+  const child = report.selectedChild;
+  if (!child) return false;
+  const [{ jsPDF }, { default: html2canvas }] = await Promise.all([
+    import('jspdf'),
+    import('html2canvas'),
+  ]);
+  const inst = report.institution;
+  const logoSrc = resolveOfficialLogoSrc(inst);
+  const monoLogo = await toMonochromeLogoDataUrl(logoSrc);
+  const todayStr = new Date().toLocaleDateString('fr-MA');
+  const selectedPeriod = report.periods.find((p) => p.id === report.selectedPeriodId);
+  const axes = report.pedagogicalInsights?.radarAxes ?? [];
+  const isOfficiallyValidated = report.sections.some((s) =>
+    ['validated', 'sent_to_parent', 'viewed_by_parent'].includes(s.validationStatus || '')
+  );
+
+  const starCardsHtml = axes
+    .map((ax) => {
+      const pct = ax.percent;
+      const tier =
+        pct === null
+          ? {
+              badge: 'قيد التقييم',
+              badgeFr: 'À évaluer',
+              star: '☆',
+              bg: '#FAF7F0',
+              border: '#E4D4B7',
+              color: '#64748b',
+            }
+          : pct >= 75
+            ? {
+                badge: 'نجمة ذهبية متقنة',
+                badgeFr: 'Étoile d’or',
+                star: '★★★',
+                bg: '#ECFDF5',
+                border: '#6EE7B7',
+                color: '#047857',
+              }
+            : pct >= 40
+              ? {
+                  badge: 'نجمة في تقدّم جميل',
+                  badgeFr: 'En belle progression',
+                  star: '★★☆',
+                  bg: '#FBF4E4',
+                  border: '#E8C97E',
+                  color: '#8F641B',
+                }
+              : {
+                  badge: 'خطوة نحو النجاح',
+                  badgeFr: 'En chemin',
+                  star: '★☆☆',
+                  bg: '#FDF2F4',
+                  border: '#F7D7DF',
+                  color: '#7A1C32',
+                };
+      return `<div style="border:1.5px solid ${tier.border};background:${tier.bg};border-radius:12px;padding:10px 12px;display:flex;flex-direction:column;justify-content:space-between;min-height:92px;">
+        <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:6px;">
+          <div style="font-size:11px;font-weight:800;color:#14161D;line-height:1.35;">${esc(ax.shortLabelAr)}</div>
+          <div style="font-size:15px;letter-spacing:1px;color:${tier.color};flex-shrink:0;">${tier.star}</div>
+        </div>
+        <div dir="ltr" style="font-size:9px;color:#475569;margin-top:2px;">${esc(ax.shortLabelFr)}</div>
+        <div style="margin-top:8px;display:flex;justify-content:space-between;align-items:center;border-top:1px dashed ${tier.border};padding-top:5px;">
+          <span style="font-size:9.5px;font-weight:800;color:${tier.color};">${tier.badge}</span>
+          <span style="font-size:10px;font-weight:800;color:#14161D;">${pct === null ? '—' : `${pct}%`}</span>
+        </div>
+      </div>`;
+    })
+    .join('');
+
+  const host = document.createElement('div');
+  host.setAttribute('dir', 'rtl');
+  host.style.position = 'fixed';
+  host.style.left = '-10000px';
+  host.style.top = '0';
+  host.style.width = '794px';
+  host.style.minHeight = '1122px';
+  host.style.background = '#FAF7F0';
+  host.style.padding = '28px';
+  host.style.fontFamily = '"Noto Sans Arabic", Tahoma, Arial, sans-serif';
+  host.style.color = '#14161D';
+  host.style.boxSizing = 'border-box';
+  document.body.appendChild(host);
+
+  try {
+    host.innerHTML = `
+      <div style="border:3px double #B8862D;border-radius:18px;background:#ffffff;padding:26px 28px;min-height:1060px;display:flex;flex-direction:column;justify-content:space-between;box-sizing:border-box;">
+        <div>
+          <div style="display:flex;align-items:center;justify-content:space-between;border-bottom:2px solid #7A1C32;padding-bottom:14px;margin-bottom:18px;">
+            <div style="display:flex;align-items:center;gap:12px;">
+              ${renderLogoHtml(inst, 58)}
+              <div>
+                <div style="font-size:16px;font-weight:800;color:#5C1224;">${esc(inst.nameAr)}</div>
+                <div dir="ltr" style="font-size:11px;font-weight:700;color:#8F641B;text-align:right;">${esc(inst.nameFr)}</div>
+              </div>
+            </div>
+            <div style="text-align:left;font-size:11px;color:#475569;">
+              <div><strong>السنة:</strong> <span dir="ltr">${esc(report.activeSchoolYear.label)}</span></div>
+              <div><strong>الفترة:</strong> ${esc(selectedPeriod?.nameAr || selectedPeriod?.nameFr || '')}</div>
+              <div><strong>التاريخ:</strong> <span dir="ltr">${esc(todayStr)}</span></div>
+            </div>
+          </div>
+
+          <div style="background:linear-gradient(270deg,#7A1C32,#4C1D95,#14161D);color:#FAF7F0;border-radius:14px;padding:16px 20px;text-align:center;margin-bottom:18px;">
+            <div style="font-size:11px;font-weight:700;color:#E8C97E;letter-spacing:1px;">✦ وثيقة تذكارية تربوية ✦</div>
+            <div style="font-size:22px;font-weight:900;margin-top:4px;">جواز مهارات السنابل</div>
+            <div dir="ltr" style="font-size:12px;font-weight:600;color:#FBF4E4;margin-top:2px;">Passeport des Compétences — Institution Al-Sanabel</div>
+          </div>
+
+          <div style="border:1.5px solid #E4D4B7;background:#FAF6EE;border-radius:12px;padding:12px 16px;margin-bottom:18px;display:flex;justify-content:space-between;align-items:center;">
+            <div>
+              <div style="font-size:10.5px;color:#8F641B;font-weight:700;">حامل(ة) الجواز — Titulaire du Passeport</div>
+              <div style="font-size:18px;font-weight:900;color:#5C1224;margin-top:2px;">${esc(child.fullName)}</div>
+            </div>
+            <div style="text-align:left;">
+              <div style="font-size:11px;font-weight:800;color:#14161D;" dir="ltr">${esc(child.levelNameFr)}</div>
+              <div style="font-size:11px;font-weight:800;color:#5B21B6;margin-top:2px;" dir="ltr">Classe : ${esc(child.classCode)}</div>
+            </div>
+          </div>
+
+          <div style="font-size:12px;font-weight:800;color:#5C1224;margin-bottom:10px;">
+            أختام النجوم في المجالات التربوية الثمانية (Les 8 domaines pédagogiques):
+          </div>
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:11px;">
+            ${starCardsHtml}
+          </div>
+        </div>
+
+        <div style="margin-top:20px;border-top:1.5px solid #E4D4B7;padding-top:14px;display:flex;justify-content:space-between;align-items:center;gap:14px;">
+          <div style="flex:1;font-size:11px;line-height:1.7;color:#334155;">
+            <div style="font-weight:800;color:#7A1C32;font-size:12.5px;">كل خطوة صغيرة تصنع بطلاً كبيراً!</div>
+            <div>نفتخر في مؤسسة السنابل بتقدم طفلكم ومجهوداته اليومية الجميلة. واصلوا تشجيعه ومرافقته بحبّ واهتمام.</div>
+            <div dir="ltr" style="font-size:10px;color:#64748b;margin-top:2px;">Chaque petit pas construit un grand avenir. Bravo pour ces beaux progrès !</div>
+          </div>
+          <div style="flex-shrink:0;">
+            ${isOfficiallyValidated ? renderOfficialStampHtml(inst, { size: 106, logoSrcOverride: monoLogo }) : ''}
+          </div>
+        </div>
+      </div>
+    `;
+
+    const canvas = await html2canvas(host, {
+      scale: 2,
+      useCORS: true,
+      backgroundColor: '#FAF7F0',
+      logging: false,
+    });
+    const pdf = new jsPDF({ orientation: 'p', unit: 'mm', format: 'a4' });
+    const pageWidth = pdf.internal.pageSize.getWidth();
+    const pageHeight = pdf.internal.pageSize.getHeight();
+    const imgH = (canvas.height * pageWidth) / canvas.width;
+    pdf.addImage(
+      canvas.toDataURL('image/png'),
+      'PNG',
+      0,
+      0,
+      pageWidth,
+      Math.min(pageHeight, imgH),
+      undefined,
+      'FAST'
+    );
+    const safeName = child.fullName.replace(/[^a-zA-Z0-9\u0600-\u06FF_-]+/g, '_');
+    pdf.save(`Passeport_Competences_${safeName}.pdf`);
+    return true;
+  } finally {
+    document.body.removeChild(host);
+  }
+}
+
+export interface HonorBoardStarItem {
+  childName: string;
+  specialty: string;
+  percent: number;
+  titleAr: string;
+}
+
+/**
+ * تنزيل «لوحة الشرف والتألق» للقسم بصيغة PDF A4 جاهزة للطباعة والتعليق مع الخاتم الرسمي.
+ */
+export async function downloadClassHonorBoardPdfDirect(
+  inst: InstitutionSettingsDto,
+  classCode: string,
+  levelNameFr: string,
+  schoolYearLabel: string,
+  periodLabel: string,
+  stars: HonorBoardStarItem[]
+): Promise<boolean> {
+  if (stars.length === 0) return false;
+  const [{ jsPDF }, { default: html2canvas }] = await Promise.all([
+    import('jspdf'),
+    import('html2canvas'),
+  ]);
+  const logoSrc = resolveOfficialLogoSrc(inst);
+  const monoLogo = await toMonochromeLogoDataUrl(logoSrc);
+  const todayStr = new Date().toLocaleDateString('fr-MA');
+
+  const itemsHtml = stars
+    .map(
+      (s, i) => `<div style="border:1.5px solid #E4D4B7;background:${i % 2 === 0 ? '#FFFFFF' : '#FAF6EE'};border-radius:12px;padding:11px 14px;display:flex;align-items:center;justify-content:space-between;gap:10px;">
+        <div style="display:flex;align-items:center;gap:10px;">
+          <div style="width:32px;height:32px;border-radius:999px;background:linear-gradient(135deg,#B8862D,#E8C97E);color:#14161D;font-weight:900;font-size:14px;display:flex;align-items:center;justify-content:center;">★</div>
+          <div>
+            <div style="font-size:13px;font-weight:900;color:#5C1224;">${esc(s.childName)}</div>
+            <div style="font-size:10.5px;font-weight:700;color:#5B21B6;">${esc(s.titleAr)} • <span dir="ltr">${esc(s.specialty)}</span></div>
+          </div>
+        </div>
+        <div style="background:#ECFDF5;border:1px solid #6EE7B7;color:#047857;font-weight:900;font-size:12px;padding:4px 10px;border-radius:999px;">
+          ${s.percent}%
+        </div>
+      </div>`
+    )
+    .join('');
+
+  const host = document.createElement('div');
+  host.setAttribute('dir', 'rtl');
+  host.style.position = 'fixed';
+  host.style.left = '-10000px';
+  host.style.top = '0';
+  host.style.width = '794px';
+  host.style.minHeight = '1122px';
+  host.style.background = '#FAF7F0';
+  host.style.padding = '28px';
+  host.style.fontFamily = '"Noto Sans Arabic", Tahoma, Arial, sans-serif';
+  host.style.color = '#14161D';
+  host.style.boxSizing = 'border-box';
+  document.body.appendChild(host);
+
+  try {
+    host.innerHTML = `
+      <div style="border:3px double #B8862D;border-radius:18px;background:#ffffff;padding:26px 28px;min-height:1060px;display:flex;flex-direction:column;justify-content:space-between;box-sizing:border-box;">
+        <div>
+          <div style="display:flex;align-items:center;justify-content:space-between;border-bottom:2px solid #7A1C32;padding-bottom:14px;margin-bottom:18px;">
+            <div style="display:flex;align-items:center;gap:12px;">
+              ${renderLogoHtml(inst, 58)}
+              <div>
+                <div style="font-size:16px;font-weight:800;color:#5C1224;">${esc(inst.nameAr)}</div>
+                <div dir="ltr" style="font-size:11px;font-weight:700;color:#8F641B;text-align:right;">${esc(inst.nameFr)}</div>
+              </div>
+            </div>
+            <div style="text-align:left;font-size:11px;color:#475569;">
+              <div><strong>القسم:</strong> <span dir="ltr">${esc(classCode)}</span> (${esc(levelNameFr)})</div>
+              <div><strong>السنة:</strong> <span dir="ltr">${esc(schoolYearLabel)}</span> • ${esc(periodLabel)}</div>
+              <div><strong>التاريخ:</strong> <span dir="ltr">${esc(todayStr)}</span></div>
+            </div>
+          </div>
+
+          <div style="background:linear-gradient(270deg,#7A1C32,#5C1224,#14161D);color:#FAF7F0;border-radius:14px;padding:16px 20px;text-align:center;margin-bottom:18px;">
+            <div style="font-size:11px;font-weight:700;color:#E8C97E;">✦ تكريم التميّز والاجتهاد ✦</div>
+            <div style="font-size:22px;font-weight:900;margin-top:4px;">لوحة الشرف والتألق — القسم <span dir="ltr">${esc(classCode)}</span></div>
+            <div dir="ltr" style="font-size:12px;color:#FBF4E4;margin-top:2px;">Tableau d'Honneur et d'Excellence</div>
+          </div>
+
+          <div style="display:grid;grid-template-columns:1fr;gap:10px;">
+            ${itemsHtml}
+          </div>
+        </div>
+
+        <div style="margin-top:20px;border-top:1.5px solid #E4D4B7;padding-top:12px;display:flex;justify-content:space-between;align-items:center;">
+          <div style="font-size:11px;color:#475569;">
+            هنيئاً لجميع أطفالنا المتألقين في ${esc(inst.nameAr)} — نحو مزيد من التميز والنجاح.
+          </div>
+          ${renderOfficialStampHtml(inst, { size: 104, logoSrcOverride: monoLogo })}
+        </div>
+      </div>
+    `;
+
+    const canvas = await html2canvas(host, {
+      scale: 2,
+      useCORS: true,
+      backgroundColor: '#FAF7F0',
+      logging: false,
+    });
+    const pdf = new jsPDF({ orientation: 'p', unit: 'mm', format: 'a4' });
+    const pageWidth = pdf.internal.pageSize.getWidth();
+    const pageHeight = pdf.internal.pageSize.getHeight();
+    const imgH = (canvas.height * pageWidth) / canvas.width;
+    pdf.addImage(
+      canvas.toDataURL('image/png'),
+      'PNG',
+      0,
+      0,
+      pageWidth,
+      Math.min(pageHeight, imgH),
+      undefined,
+      'FAST'
+    );
+    pdf.save(`Tableau_Honneur_${classCode}.pdf`);
+    return true;
+  } finally {
+    document.body.removeChild(host);
+  }
+}
+
+/**
  * تنزيل ملف نصي مرتب (UTF-8) لبيانات دخول فردية دون الحاجة لنوافذ منبثقة.
  */
 export function downloadCredentialsTextFile(filename: string, lines: string[]): void {
