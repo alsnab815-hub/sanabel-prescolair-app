@@ -361,16 +361,16 @@ export function AdminSmartDashboard({
   const ov = analytics?.overview;
   const pieData = ov
     ? [
-        { name: 'مكتسب / Acquired', value: ov.acquiredCount, color: '#15803d' },
-        { name: 'في طور الاكتساب', value: ov.inProgressCount, color: '#ea580c' },
-        { name: 'غير مكتسب', value: ov.notAcquiredCount, color: '#dc2626' },
+        { name: 'مكتسب / Acquired', value: ov.acquiredCount, color: '#047857' },
+        { name: 'في طور الاكتساب', value: ov.inProgressCount, color: '#B8862D' },
+        { name: 'غير مكتسب', value: ov.notAcquiredCount, color: '#7A1C32' },
       ].filter((d) => d.value > 0)
     : [];
 
   return (
     <div className="space-y-5">
-      {/* شريط الفلاتر الذكية */}
-      <Card className="p-4">
+      {/* شريط الفلاتر الذكية بتنسيق عاجي وذهبي أنيق */}
+      <Card className="bg-gradient-to-l from-[#FAF6EE]/80 to-white p-4">
         <div className="flex flex-wrap items-center gap-2">
           <select
             value={periodId}
@@ -569,13 +569,14 @@ export function AdminSmartDashboard({
         </div>
       ) : ov ? (
         <>
-          {/* بطاقات المؤشرات الرئيسية */}
+          {/* بطاقات المؤشرات الرئيسية بلمسة ملكية */}
           <div className="grid grid-cols-2 gap-3 lg:grid-cols-5">
-            <Card className="p-4">
-              <div className="text-[11px] font-semibold text-sage-600">
+            <Card className="relative overflow-hidden p-4">
+              <div className="absolute inset-x-0 top-0 h-[3px] bg-gradient-to-l from-[#1E3A8A] to-[#2563EB]" />
+              <div className="text-[11px] font-bold text-[#1E3A8A]">
                 العدد الإجمالي للأطفال
               </div>
-              <div className="mt-1 text-2xl font-extrabold text-emerald-deep tabular-nums">
+              <div className="mt-1 text-2xl font-extrabold text-[#14161D] tabular-nums">
                 {ov.totalChildren}
               </div>
               <div className="mt-0.5 text-[11px] text-slate-500">
@@ -583,11 +584,12 @@ export function AdminSmartDashboard({
               </div>
             </Card>
 
-            <Card className="p-4">
-              <div className="text-[11px] font-semibold text-sage-600">
+            <Card className="relative overflow-hidden p-4">
+              <div className="absolute inset-x-0 top-0 h-[3px] bg-gradient-to-l from-[#4C1D95] to-[#7C3AED]" />
+              <div className="text-[11px] font-bold text-[#5B21B6]">
                 الاستمارات المكتملة
               </div>
-              <div className="mt-1 text-2xl font-extrabold text-[#15803d] tabular-nums">
+              <div className="mt-1 text-2xl font-extrabold text-[#047857] tabular-nums">
                 {ov.completedFormsCount}
               </div>
               <div className="mt-0.5 text-[11px] text-slate-500">
@@ -595,11 +597,12 @@ export function AdminSmartDashboard({
               </div>
             </Card>
 
-            <Card className="p-4">
-              <div className="text-[11px] font-semibold text-[#15803d]">
+            <Card className="relative overflow-hidden p-4">
+              <div className="absolute inset-x-0 top-0 h-[3px] bg-gradient-to-l from-[#065F46] to-[#10B981]" />
+              <div className="text-[11px] font-bold text-[#047857]">
                 مكتسب / Acquired
               </div>
-              <div className="mt-1 text-2xl font-extrabold text-[#15803d] tabular-nums">
+              <div className="mt-1 text-2xl font-extrabold text-[#047857] tabular-nums">
                 {ov.acquiredPercent}%
               </div>
               <div className="mt-0.5 text-[11px] text-slate-500">
@@ -607,11 +610,12 @@ export function AdminSmartDashboard({
               </div>
             </Card>
 
-            <Card className="p-4">
-              <div className="text-[11px] font-semibold text-[#c2410c]">
+            <Card className="relative overflow-hidden p-4">
+              <div className="absolute inset-x-0 top-0 h-[3px] bg-gradient-to-l from-[#8F641B] to-[#D4A64A]" />
+              <div className="text-[11px] font-bold text-[#8F641B]">
                 في طور الاكتساب
               </div>
-              <div className="mt-1 text-2xl font-extrabold text-[#c2410c] tabular-nums">
+              <div className="mt-1 text-2xl font-extrabold text-[#8F641B] tabular-nums">
                 {ov.inProgressPercent}%
               </div>
               <div className="mt-0.5 text-[11px] text-slate-500">
@@ -619,11 +623,12 @@ export function AdminSmartDashboard({
               </div>
             </Card>
 
-            <Card className="p-4">
-              <div className="text-[11px] font-semibold text-[#b91c1c]">
+            <Card className="relative overflow-hidden p-4">
+              <div className="absolute inset-x-0 top-0 h-[3px] bg-gradient-to-l from-[#5C1224] to-[#93243E]" />
+              <div className="text-[11px] font-bold text-[#7A1C32]">
                 غير مكتسب
               </div>
-              <div className="mt-1 text-2xl font-extrabold text-[#b91c1c] tabular-nums">
+              <div className="mt-1 text-2xl font-extrabold text-[#7A1C32] tabular-nums">
                 {ov.notAcquiredPercent}%
               </div>
               <div className="mt-0.5 text-[11px] text-slate-500">
@@ -652,9 +657,9 @@ export function AdminSmartDashboard({
                       <YAxis fontSize={11} unit="%" />
                       <Tooltip />
                       <Legend wrapperStyle={{ fontSize: 11 }} />
-                      <Bar dataKey="acquiredPercent" name="مكتسب %" fill="#15803d" radius={[4, 4, 0, 0]} />
-                      <Bar dataKey="inProgressPercent" name="في طور %" fill="#ea580c" radius={[4, 4, 0, 0]} />
-                      <Bar dataKey="notAcquiredPercent" name="غير مكتسب %" fill="#dc2626" radius={[4, 4, 0, 0]} />
+                      <Bar dataKey="acquiredPercent" name="مكتسب %" fill="#047857" radius={[5, 5, 0, 0]} />
+                      <Bar dataKey="inProgressPercent" name="في طور %" fill="#B8862D" radius={[5, 5, 0, 0]} />
+                      <Bar dataKey="notAcquiredPercent" name="غير مكتسب %" fill="#7A1C32" radius={[5, 5, 0, 0]} />
                     </BarChart>
                   </ResponsiveContainer>
                 </div>

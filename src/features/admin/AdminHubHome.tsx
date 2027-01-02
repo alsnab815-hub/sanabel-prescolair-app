@@ -102,12 +102,17 @@ export function AdminHubHome({
     };
   });
 
+  const pendingAdminCount = data.assessments.filter(
+    (a) => a.validationStatus === 'submitted' || a.validationStatus === 'under_review'
+  ).length;
+
   const kpis = [
     {
       label: 'العدد الإجمالي للأطفال',
       value: String(data.children.length),
       icon: Users,
       accent: 'text-[#1E3A8A] bg-[#EFF6FF]',
+      topBar: 'from-[#1E3A8A] to-[#2563EB]',
       target: 'children' as HubSectionId,
     },
     {
@@ -115,6 +120,7 @@ export function AdminHubHome({
       value: String(data.teachers.length),
       icon: GraduationCap,
       accent: 'text-[#5B21B6] bg-[#F3E8FF]',
+      topBar: 'from-[#4C1D95] to-[#7C3AED]',
       target: 'teachers' as HubSectionId,
     },
     {
@@ -122,6 +128,7 @@ export function AdminHubHome({
       value: `${completedForms} / ${inProgressForms}`,
       icon: CheckCircle2,
       accent: 'text-[#047857] bg-[#ECFDF5]',
+      topBar: 'from-[#065F46] to-[#10B981]',
       target: 'results' as HubSectionId,
     },
     {
@@ -129,6 +136,7 @@ export function AdminHubHome({
       value: `${validatedOrSentAssessments} / ${sentAssessments}`,
       icon: Send,
       accent: 'text-[#7A1C32] bg-[#FDF2F4]',
+      topBar: 'from-[#5C1224] to-[#93243E]',
       target: 'results' as HubSectionId,
     },
     {
@@ -136,6 +144,7 @@ export function AdminHubHome({
       value: `${completionRatePercent}%`,
       icon: Clock,
       accent: 'text-[#8F641B] bg-[#FBF4E4]',
+      topBar: 'from-[#8F641B] to-[#D4A64A]',
       target: 'results' as HubSectionId,
     },
     {
@@ -146,6 +155,10 @@ export function AdminHubHome({
         followUpCount > 0
           ? 'text-[#BE123C] bg-[#FFF1F2]'
           : 'text-[#14161D] bg-[#F2EBE0]',
+      topBar:
+        followUpCount > 0
+          ? 'from-[#9F1239] to-[#E11D48]'
+          : 'from-[#14161D] to-[#334155]',
       target: 'dashboard' as HubSectionId,
     },
   ];
@@ -345,6 +358,52 @@ export function AdminHubHome({
         </div>
       </section>
 
+      {/* شريط الإجراءات السريعة اليومية */}
+      <section aria-label="إجراءات سريعة" className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+        <button
+          type="button"
+          onClick={() => onSelect('results')}
+          className="flex cursor-pointer items-center justify-between gap-2 rounded-xl border border-[#7A1C32]/25 bg-white px-3.5 py-2.5 text-right text-xs font-extrabold text-[#5C1224] shadow-xs transition hover:-translate-y-0.5 hover:border-[#7A1C32]/50 hover:bg-[#FDF2F4]/60"
+        >
+          <span className="inline-flex items-center gap-2">
+            <ClipboardList className="h-4 w-4 shrink-0 text-[#7A1C32]" />
+            <span>مراجعة وإرسال الاستمارات</span>
+          </span>
+          {pendingAdminCount > 0 && (
+            <span className="rounded-full bg-[#7A1C32] px-2 py-0.5 text-[10px] font-black text-white tabular-nums">
+              {pendingAdminCount}
+            </span>
+          )}
+        </button>
+
+        <button
+          type="button"
+          onClick={() => onSelect('announcements')}
+          className="flex cursor-pointer items-center gap-2 rounded-xl border border-[#5B21B6]/25 bg-white px-3.5 py-2.5 text-right text-xs font-extrabold text-[#4C1D95] shadow-xs transition hover:-translate-y-0.5 hover:border-[#5B21B6]/50 hover:bg-[#F3E8FF]/60"
+        >
+          <Megaphone className="h-4 w-4 shrink-0 text-[#5B21B6]" />
+          <span>نشر إعلان جديد</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => onSelect('credentials')}
+          className="flex cursor-pointer items-center gap-2 rounded-xl border border-[#14161D]/20 bg-white px-3.5 py-2.5 text-right text-xs font-extrabold text-[#14161D] shadow-xs transition hover:-translate-y-0.5 hover:border-[#B8862D]/60 hover:bg-[#FAF6EE]"
+        >
+          <Printer className="h-4 w-4 shrink-0 text-[#8F641B]" />
+          <span>طباعة بطاقات الدخول PDF</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => onSelect('dashboard')}
+          className="flex cursor-pointer items-center gap-2 rounded-xl border border-[#047857]/25 bg-white px-3.5 py-2.5 text-right text-xs font-extrabold text-[#065F46] shadow-xs transition hover:-translate-y-0.5 hover:border-[#047857]/50 hover:bg-[#ECFDF5]/60"
+        >
+          <BarChart3 className="h-4 w-4 shrink-0 text-[#047857]" />
+          <span>الإحصائيات ومقارنة الأقسام</span>
+        </button>
+      </section>
+
       {/* بطاقات الإحصائيات السريعة الحقيقية من قاعدة البيانات */}
       <section aria-label="إحصائيات سريعة" className="space-y-3">
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
@@ -355,14 +414,18 @@ export function AdminHubHome({
                 key={kpi.label}
                 type="button"
                 onClick={() => onSelect(kpi.target)}
-                className="group flex cursor-pointer flex-col items-start rounded-2xl border border-sage-200/90 bg-white p-4 text-right shadow-xs transition duration-200 hover:-translate-y-0.5 hover:border-emerald-brand/35 hover:shadow-md"
+                className="group relative flex cursor-pointer flex-col items-start overflow-hidden rounded-2xl border border-sage-200/90 bg-white p-4 text-right shadow-xs transition duration-200 hover:-translate-y-0.5 hover:border-[#B8862D]/50 hover:shadow-md"
               >
                 <div
-                  className={`flex h-11 w-11 items-center justify-center rounded-xl ${kpi.accent}`}
+                  aria-hidden="true"
+                  className={`absolute inset-x-0 top-0 h-[3px] bg-gradient-to-l ${kpi.topBar}`}
+                />
+                <div
+                  className={`flex h-11 w-11 items-center justify-center rounded-xl transition group-hover:scale-105 ${kpi.accent}`}
                 >
                   <Icon className="h-5 w-5" />
                 </div>
-                <div className="mt-3 text-xl font-extrabold text-emerald-deep tabular-nums sm:text-2xl">
+                <div className="mt-3 text-xl font-extrabold text-[#14161D] tabular-nums sm:text-2xl">
                   {kpi.value}
                 </div>
                 <div className="mt-1 text-[11px] font-semibold leading-snug text-slate-600">
@@ -373,89 +436,151 @@ export function AdminHubHome({
           })}
         </div>
 
-        {/* توزيع الأطفال حسب المستوى والقسم (بيانات حقيقية من قاعدة البيانات) */}
+        {/* توزيع الأطفال حسب المستوى والقسم بأشرطة تقدم بصرية ملكية */}
         <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
-          {levelBreakdown.map((lvl) => (
-            <button
-              key={lvl.code}
-              type="button"
-              onClick={() => onSelect('children')}
-              className="flex cursor-pointer flex-col justify-between rounded-2xl border border-sage-200/90 bg-white p-4 text-right shadow-xs transition hover:border-[#0284C7]/40 hover:shadow-sm"
-            >
-              <div className="flex items-center justify-between gap-2">
-                <div>
-                  <span className="rounded-lg bg-[#FDF2F4] px-2 py-0.5 font-mono text-xs font-extrabold text-[#7A1C32]">
-                    {lvl.code}
-                  </span>
-                  <span className="mr-2 text-xs font-bold text-slate-700" dir="ltr">
-                    {lvl.nameFr}
-                  </span>
-                </div>
-                <span className="text-base font-extrabold text-emerald-deep tabular-nums">
-                  {lvl.count} طفل
-                </span>
-              </div>
-              <div className="mt-2.5 flex flex-wrap gap-1.5">
-                {lvl.classes.map((cls) => (
-                  <span
-                    key={cls.code}
-                    className="rounded-lg border border-sky-200/80 bg-[#F0F9FF] px-2.5 py-1 text-[11px] font-bold text-[#075985]"
-                  >
-                    <span dir="ltr" className="font-mono">{cls.code}</span>: {cls.count}
-                  </span>
-                ))}
-              </div>
-            </button>
-          ))}
-        </div>
-      </section>
-
-      {/* شبكة البطاقات والأيقونات الرئيسية للتنقل */}
-      <section aria-label="أقسام الإدارة">
-        <div className="mb-3 flex items-center justify-between">
-          <h2 className="text-sm font-bold text-emerald-deep sm:text-base">
-            أقسام فضاء الإدارة
-          </h2>
-          <span className="text-xs text-sage-600">
-            اختر القسم المطلوب للدخول المباشر
-          </span>
-        </div>
-
-        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-4 lg:grid-cols-4">
-          {cards.map((card) => {
-            const Icon = card.icon;
+          {levelBreakdown.map((lvl) => {
+            const totalKids = Math.max(1, data.children.length);
+            const sharePct = Math.round((lvl.count / totalKids) * 100);
+            const lvlTheme =
+              lvl.code === 'PS'
+                ? {
+                    badge: 'bg-[#ECFDF5] text-[#047857]',
+                    bar: 'from-[#065F46] to-[#10B981]',
+                    chip: 'border-[#047857]/20 bg-[#ECFDF5]/60 text-[#065F46]',
+                  }
+                : lvl.code === 'MS'
+                  ? {
+                      badge: 'bg-[#F3E8FF] text-[#5B21B6]',
+                      bar: 'from-[#4C1D95] to-[#7C3AED]',
+                      chip: 'border-[#5B21B6]/20 bg-[#F3E8FF]/60 text-[#4C1D95]',
+                    }
+                  : {
+                      badge: 'bg-[#FDF2F4] text-[#7A1C32]',
+                      bar: 'from-[#5C1224] to-[#93243E]',
+                      chip: 'border-[#7A1C32]/20 bg-[#FDF2F4]/60 text-[#5C1224]',
+                    };
             return (
               <button
-                key={card.id}
+                key={lvl.code}
                 type="button"
-                onClick={() => onSelect(card.target)}
-                className={`group relative flex cursor-pointer flex-col items-start justify-between rounded-2xl border border-sage-200/90 bg-white p-4 text-right shadow-xs transition duration-200 hover:-translate-y-1 hover:shadow-md active:scale-[0.99] sm:p-5 ${card.borderHover}`}
+                onClick={() => onSelect('children')}
+                className="flex cursor-pointer flex-col justify-between rounded-2xl border border-sage-200/90 bg-white p-4 text-right shadow-xs transition hover:-translate-y-0.5 hover:border-[#B8862D]/50 hover:shadow-md"
               >
-                <div className="flex w-full items-start justify-between gap-2">
-                  <div
-                    className={`flex h-12 w-12 items-center justify-center rounded-2xl transition duration-200 group-hover:scale-105 ${card.iconBg} ${card.iconColor}`}
-                  >
-                    <Icon className="h-6 w-6" />
-                  </div>
-                  {card.count !== undefined && (
-                    <span className="rounded-full bg-sage-50 px-2.5 py-0.5 font-mono text-xs font-bold text-sage-700 ring-1 ring-sage-200/80">
-                      {card.count}
+                <div className="flex items-center justify-between gap-2">
+                  <div>
+                    <span className={`rounded-lg px-2 py-0.5 font-mono text-xs font-extrabold ${lvlTheme.badge}`}>
+                      {lvl.code}
                     </span>
-                  )}
+                    <span className="mr-2 text-xs font-bold text-[#14161D]" dir="ltr">
+                      {lvl.nameFr}
+                    </span>
+                  </div>
+                  <span className="text-base font-extrabold text-emerald-deep tabular-nums">
+                    {lvl.count} طفل{' '}
+                    <span className="text-[11px] font-semibold text-slate-400">({sharePct}%)</span>
+                  </span>
                 </div>
-
-                <div className="mt-4">
-                  <h3 className="text-sm font-bold text-emerald-deep group-hover:text-emerald-brand sm:text-[15px]">
-                    {card.titleAr}
-                  </h3>
-                  <p className="mt-1 line-clamp-2 text-[11px] leading-relaxed text-slate-500">
-                    {card.subtitle}
-                  </p>
+                <div className="mt-2.5 h-2 w-full overflow-hidden rounded-full bg-sage-100">
+                  <div
+                    className={`h-full rounded-full bg-gradient-to-l ${lvlTheme.bar}`}
+                    style={{ width: `${sharePct}%` }}
+                  />
+                </div>
+                <div className="mt-2.5 flex flex-wrap gap-1.5">
+                  {lvl.classes.map((cls) => (
+                    <span
+                      key={cls.code}
+                      className={`rounded-lg border px-2.5 py-1 text-[11px] font-bold ${lvlTheme.chip}`}
+                    >
+                      <span dir="ltr" className="font-mono">{cls.code}</span>: {cls.count}
+                    </span>
+                  ))}
                 </div>
               </button>
             );
           })}
         </div>
+      </section>
+
+      {/* شبكة البطاقات والأيقونات الرئيسية مقسّمة إلى 3 مجموعات تنظيمية أنيقة */}
+      <section aria-label="أقسام الإدارة" className="space-y-6">
+        {(
+          [
+            {
+              title: 'التقييم والمتابعة التربوية',
+              subtitle: 'الإحصائيات، استمارات المكتسبات، المتابعة، والمناهج',
+              accent: 'bg-[#7A1C32]',
+              ids: ['dashboard', 'results', 'followup', 'curriculum'],
+            },
+            {
+              title: 'الأطفال والأطر التربوية والأقسام',
+              subtitle: 'إدارة الأطفال، الأقسام، المربيات والأساتذة، وأولياء الأمور',
+              accent: 'bg-[#5B21B6]',
+              ids: ['children', 'classes', 'teachers', 'specialties', 'parents'],
+            },
+            {
+              title: 'التواصل والوثائق الرسمية والإعدادات',
+              subtitle: 'الإعلانات، طباعة بطاقات الدخول، النشاط، الأدعية، وإعدادات المؤسسة',
+              accent: 'bg-[#B8862D]',
+              ids: ['announcements', 'credentials', 'activity', 'duas', 'settings'],
+            },
+          ] as const
+        ).map((group) => {
+          const groupCards = cards.filter((c) =>
+            (group.ids as readonly string[]).includes(c.id)
+          );
+          return (
+            <div key={group.title}>
+              <div className="mb-3 flex flex-wrap items-center justify-between gap-2 border-b border-sage-200/80 pb-2">
+                <div className="flex items-center gap-2">
+                  <span className={`h-4 w-1.5 rounded-full ${group.accent}`} />
+                  <h2 className="text-sm font-extrabold text-emerald-deep sm:text-base">
+                    {group.title}
+                  </h2>
+                </div>
+                <span className="text-[11px] font-medium text-slate-500">
+                  {group.subtitle}
+                </span>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-4 lg:grid-cols-4">
+                {groupCards.map((card) => {
+                  const Icon = card.icon;
+                  return (
+                    <button
+                      key={card.id}
+                      type="button"
+                      onClick={() => onSelect(card.target)}
+                      className={`group relative flex cursor-pointer flex-col items-start justify-between rounded-2xl border border-sage-200/90 bg-white p-4 text-right shadow-xs transition duration-200 hover:-translate-y-1 hover:shadow-md active:scale-[0.99] sm:p-5 ${card.borderHover}`}
+                    >
+                      <div className="flex w-full items-start justify-between gap-2">
+                        <div
+                          className={`flex h-12 w-12 items-center justify-center rounded-2xl transition duration-200 group-hover:scale-105 ${card.iconBg} ${card.iconColor}`}
+                        >
+                          <Icon className="h-6 w-6" />
+                        </div>
+                        {card.count !== undefined && (
+                          <span className="rounded-full bg-sage-50 px-2.5 py-0.5 font-mono text-xs font-bold text-[#5C1224] ring-1 ring-sage-200/90">
+                            {card.count}
+                          </span>
+                        )}
+                      </div>
+
+                      <div className="mt-4">
+                        <h3 className="text-sm font-bold text-[#14161D] group-hover:text-emerald-brand sm:text-[15px]">
+                          {card.titleAr}
+                        </h3>
+                        <p className="mt-1 line-clamp-2 text-[11px] leading-relaxed text-slate-500">
+                          {card.subtitle}
+                        </p>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          );
+        })}
       </section>
     </div>
   );
