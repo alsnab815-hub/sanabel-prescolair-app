@@ -786,6 +786,10 @@ export interface ChildDto {
   levelNameFr: string;
   levelNameAr: string;
   photoUrl: string | null;
+  massarCode?: string;
+  birthDate?: string | null;
+  gender?: string;
+  birthPlace?: string;
   parents?: Array<{
     id: string;
     fullName: string;

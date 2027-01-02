@@ -300,6 +300,16 @@ function buildOfficialChildReportBlocks(
         <td style="padding:7px 10px;background:#F0F9FF;font-weight:700;color:#075985;border:1px solid #BAE6FD;">Date d'évaluation :</td>
         <td style="padding:7px 10px;font-weight:700;border:1px solid #BAE6FD;">${esc(evaluationDateLabel)}</td>
       </tr>
+      ${
+        child.massarCode || child.birthDate
+          ? `<tr>
+              <td style="padding:7px 10px;background:#F0F9FF;font-weight:700;color:#075985;border:1px solid #BAE6FD;">Code Massar :</td>
+              <td style="padding:7px 10px;font-weight:800;color:#5C1224;font-family:monospace;border:1px solid #BAE6FD;">${esc(child.massarCode || '—')}</td>
+              <td style="padding:7px 10px;background:#F0F9FF;font-weight:700;color:#075985;border:1px solid #BAE6FD;">Date de naissance :</td>
+              <td style="padding:7px 10px;font-weight:700;border:1px solid #BAE6FD;">${esc(child.birthDate || '—')}${child.birthPlace ? ` (${esc(child.birthPlace)})` : ''}</td>
+            </tr>`
+          : ''
+      }
       <tr>
         <td style="padding:7px 10px;background:#F0F9FF;font-weight:700;color:#075985;border:1px solid #BAE6FD;">Éducatrices / Enseignants :</td>
         <td colspan="3" style="padding:7px 10px;font-weight:600;color:#1e293b;border:1px solid #BAE6FD;"><span dir="auto">${esc(teachersDisplay)}</span></td>
@@ -2952,6 +2962,249 @@ export async function downloadLessonPlanPdfDirect(
 /**
  * تنزيل ملف نصي مرتب (UTF-8) لبيانات دخول فردية دون الحاجة لنوافذ منبثقة.
  */
+/**
+ * تنزيل بطاقة الهوية المدرسية الرسمية للطفل بصيغة PDF (تتضمن رمز مسار + تاريخ الازدياد + الخاتم الرسمي + QR).
+ */
+export async function downloadChildStudentIdCardPdfDirect(
+  inst: InstitutionSettingsDto,
+  child: {
+    fullName: string;
+    classCode: string;
+    levelNameFr: string;
+    massarCode?: string;
+    birthDate?: string | null;
+    birthPlace?: string;
+    schoolYearLabel: string;
+  }
+): Promise<boolean> {
+  const [{ jsPDF }, { default: html2canvas }] = await Promise.all([
+    import('jspdf'),
+    import('html2canvas'),
+  ]);
+  const logoSrc = resolveOfficialLogoSrc(inst);
+  const monoLogo = await toMonochromeLogoDataUrl(logoSrc);
+  const qrHtml = renderQrCodeImgHtml(OFFICIAL_PORTAL_URL, 92);
+
+  const host = document.createElement('div');
+  host.setAttribute('dir', 'rtl');
+  host.style.direction = 'rtl';
+  host.style.position = 'fixed';
+  host.style.left = '-10000px';
+  host.style.top = '0';
+  host.style.width = '794px';
+  host.style.background = '#ffffff';
+  host.style.padding = '36px';
+  host.style.fontFamily = '"Cairo", "Noto Sans Arabic", Tahoma, Arial, sans-serif';
+  host.style.letterSpacing = '0';
+  document.body.appendChild(host);
+
+  try {
+    host.innerHTML = `
+      <div dir="rtl" style="direction:rtl;border:3px solid #7A1C32;border-radius:20px;overflow:hidden;background:#FFFDF9;box-shadow:0 8px 24px rgba(92,18,36,0.12);">
+        <div style="background:#5C1224;padding:18px 24px;color:#FFFFFF;">
+          <table dir="rtl" style="width:100%;border-collapse:collapse;">
+            <tr>
+              <td style="width:70px;vertical-align:middle;">${renderLogoHtml(inst, 58)}</td>
+              <td style="vertical-align:middle;text-align:right;padding-right:12px;">
+                <div style="font-size:17px;font-weight:900;color:#FFFFFF;">${esc(inst.nameAr)}</div>
+                <div dir="ltr" style="direction:ltr;unicode-bidi:isolate;font-size:11px;font-weight:700;color:#F3D89B;text-align:right;">${esc(inst.nameFr)}</div>
+              </td>
+              <td style="vertical-align:middle;text-align:left;">
+                <span style="display:inline-block;background:#E8C97E;color:#14161D;padding:5px 12px;border-radius:999px;font-size:11px;font-weight:900;">بطاقة التلميذ المدرسية</span>
+              </td>
+            </tr>
+          </table>
+        </div>
+        <div style="height:4px;background:#B8862D;"></div>
+        <div style="padding:22px 26px;">
+          <div style="text-align:center;margin-bottom:16px;">
+            <div style="font-size:12px;font-weight:700;color:#8F641B;">CARTE SCOLAIRE OFFICIELLE — بطاقة مدرسية رسمية</div>
+            <div style="font-size:21px;font-weight:900;color:#5C1224;margin-top:4px;">${esc(child.fullName)}</div>
+          </div>
+
+          <table dir="rtl" style="width:100%;border-collapse:collapse;font-size:13px;margin-bottom:18px;">
+            <tr>
+              <td style="padding:9px 12px;border:1.5px solid #D9C39E;background:#FAF6EE;font-weight:800;color:#5C1224;width:28%;">رمز مسار (Massar)</td>
+              <td style="padding:9px 12px;border:1.5px solid #D9C39E;font-weight:900;font-family:monospace;font-size:15px;color:#111827;"><span dir="ltr" style="direction:ltr;unicode-bidi:isolate;">${esc(child.massarCode || '—')}</span></td>
+            </tr>
+            <tr>
+              <td style="padding:9px 12px;border:1.5px solid #D9C39E;background:#FAF6EE;font-weight:800;color:#5C1224;">تاريخ ومكان الازدياد</td>
+              <td style="padding:9px 12px;border:1.5px solid #D9C39E;font-weight:700;color:#111827;">${esc(child.birthDate || '—')}${child.birthPlace ? ` — ${esc(child.birthPlace)}` : ''}</td>
+            </tr>
+            <tr>
+              <td style="padding:9px 12px;border:1.5px solid #D9C39E;background:#FAF6EE;font-weight:800;color:#5C1224;">المستوى والقسم</td>
+              <td style="padding:9px 12px;border:1.5px solid #D9C39E;font-weight:800;color:#7A1C32;"><span dir="ltr" style="direction:ltr;unicode-bidi:isolate;">${esc(child.levelNameFr)} — ${esc(child.classCode)}</span></td>
+            </tr>
+            <tr>
+              <td style="padding:9px 12px;border:1.5px solid #D9C39E;background:#FAF6EE;font-weight:800;color:#5C1224;">الموسم الدراسي</td>
+              <td style="padding:9px 12px;border:1.5px solid #D9C39E;font-weight:700;color:#111827;"><span dir="ltr" style="direction:ltr;unicode-bidi:isolate;">${esc(child.schoolYearLabel)}</span></td>
+            </tr>
+          </table>
+
+          <table dir="rtl" style="width:100%;border-collapse:collapse;border-top:1.5px solid #E4D4B7;padding-top:14px;">
+            <tr>
+              <td style="padding-top:12px;vertical-align:middle;text-align:right;">
+                ${renderOfficialStampHtml(inst, { size: 96, logoSrcOverride: monoLogo })}
+              </td>
+              <td style="padding-top:12px;vertical-align:middle;text-align:left;width:130px;">
+                <div style="display:inline-block;text-align:center;">
+                  ${qrHtml}
+                  <div style="font-size:9px;font-weight:700;color:#5C1224;margin-top:3px;">بوابة السنابل</div>
+                </div>
+              </td>
+            </tr>
+          </table>
+        </div>
+      </div>
+    `;
+
+    if (document.fonts?.ready) await document.fonts.ready;
+    const canvas = await html2canvas(host, safeCanvasOpts('#ffffff'));
+    const pdf = new jsPDF({ orientation: 'p', unit: 'mm', format: 'a4' });
+    const pw = pdf.internal.pageSize.getWidth();
+    const imgH = (canvas.height * pw) / canvas.width;
+    pdf.addImage(canvas.toDataURL('image/png'), 'PNG', 0, 12, pw, imgH, undefined, 'NONE');
+    const safeName = child.fullName.replace(/[^a-zA-Z0-9\u0600-\u06FF_-]+/g, '_').slice(0, 40);
+    savePdfReliable(pdf, `Carte_Scolaire_${safeName}.pdf`);
+    return true;
+  } finally {
+    document.body.removeChild(host);
+  }
+}
+
+/**
+ * تنزيل لائحة الأطفال المرشحين للانتقال إلى التعليم الابتدائي (GS / سن التمدرس) بصيغة PDF A4.
+ */
+export async function downloadPrimaryTransitionPdfDirect(
+  inst: InstitutionSettingsDto,
+  schoolYearLabel: string,
+  childrenList: Array<{
+    fullName: string;
+    classCode: string;
+    massarCode?: string;
+    birthDate?: string | null;
+    birthPlace?: string;
+  }>
+): Promise<boolean> {
+  const [{ jsPDF }, { default: html2canvas }] = await Promise.all([
+    import('jspdf'),
+    import('html2canvas'),
+  ]);
+  const logoSrc = resolveOfficialLogoSrc(inst);
+  const monoLogo = await toMonochromeLogoDataUrl(logoSrc);
+
+  const host = document.createElement('div');
+  host.setAttribute('dir', 'rtl');
+  host.style.direction = 'rtl';
+  host.style.position = 'fixed';
+  host.style.left = '-10000px';
+  host.style.top = '0';
+  host.style.width = '794px';
+  host.style.background = '#ffffff';
+  host.style.padding = '24px 28px';
+  host.style.fontFamily = '"Cairo", "Noto Sans Arabic", Tahoma, Arial, sans-serif';
+  host.style.letterSpacing = '0';
+  document.body.appendChild(host);
+
+  try {
+    const rowsHtml = childrenList
+      .map(
+        (c, idx) => `<tr>
+          <td style="padding:7px 8px;border:1px solid #D9C39E;text-align:center;font-weight:700;">${idx + 1}</td>
+          <td style="padding:7px 9px;border:1px solid #D9C39E;font-weight:800;color:#5C1224;">${esc(c.fullName)}</td>
+          <td style="padding:7px 9px;border:1px solid #D9C39E;font-family:monospace;font-weight:800;text-align:center;"><span dir="ltr">${esc(c.massarCode || '—')}</span></td>
+          <td style="padding:7px 8px;border:1px solid #D9C39E;text-align:center;font-weight:700;">${esc(c.classCode)}</td>
+          <td style="padding:7px 8px;border:1px solid #D9C39E;text-align:center;"><span dir="ltr">${esc(c.birthDate || '—')}</span></td>
+          <td style="padding:7px 8px;border:1px solid #D9C39E;">${esc(c.birthPlace || '—')}</td>
+        </tr>`
+      )
+      .join('');
+
+    host.innerHTML = `
+      <div dir="rtl" style="direction:rtl;">
+        <table dir="rtl" style="width:100%;border-collapse:collapse;border-bottom:2.5px solid #7A1C32;margin-bottom:14px;">
+          <tr>
+            <td style="padding-bottom:10px;width:65%;">
+              <table dir="rtl" style="border-collapse:collapse;">
+                <tr>
+                  <td style="padding-left:10px;">${renderLogoHtml(inst, 52)}</td>
+                  <td>
+                    <div style="font-size:15px;font-weight:900;color:#5C1224;">${esc(inst.nameAr)}</div>
+                    <div dir="ltr" style="font-size:10px;font-weight:700;color:#8F641B;text-align:right;">${esc(inst.nameFr)}</div>
+                  </td>
+                </tr>
+              </table>
+            </td>
+            <td style="padding-bottom:10px;text-align:left;font-size:11px;font-weight:800;color:#5C1224;">
+              الموسم الدراسي: <span dir="ltr">${esc(schoolYearLabel)}</span><br/>
+              العدد الإجمالي: ${childrenList.length} تلميذ(ة)
+            </td>
+          </tr>
+        </table>
+
+        <div style="background:#5C1224;color:#FFFFFF;border-radius:10px;padding:10px 14px;text-align:center;margin-bottom:14px;">
+          <div style="font-size:15px;font-weight:900;">لائحة الأطفال المرشحين للانتقال إلى التعليم الابتدائي (Grande Section)</div>
+          <div dir="ltr" style="font-size:10.5px;color:#F3D89B;margin-top:2px;">Liste officielle de passage vers l'Enseignement Primaire — Codes Massar</div>
+        </div>
+
+        <table dir="rtl" style="width:100%;border-collapse:collapse;font-size:11px;">
+          <thead>
+            <tr style="background:#FAF6EE;color:#5C1224;">
+              <th style="padding:8px;border:1px solid #D9C39E;width:36px;">#</th>
+              <th style="padding:8px;border:1px solid #D9C39E;text-align:right;">الاسم الكامل</th>
+              <th style="padding:8px;border:1px solid #D9C39E;">رمز مسار (Massar)</th>
+              <th style="padding:8px;border:1px solid #D9C39E;">القسم</th>
+              <th style="padding:8px;border:1px solid #D9C39E;">تاريخ الازدياد</th>
+              <th style="padding:8px;border:1px solid #D9C39E;">مكان الازدياد</th>
+            </tr>
+          </thead>
+          <tbody>${rowsHtml}</tbody>
+        </table>
+
+        <div style="margin-top:16px;text-align:left;">
+          ${renderOfficialStampHtml(inst, { size: 92, logoSrcOverride: monoLogo })}
+        </div>
+      </div>
+    `;
+
+    if (document.fonts?.ready) await document.fonts.ready;
+    const canvas = await html2canvas(host, safeCanvasOpts('#ffffff'));
+    const pdf = new jsPDF({ orientation: 'p', unit: 'mm', format: 'a4' });
+    const pageWidth = pdf.internal.pageSize.getWidth();
+    const pageHeight = pdf.internal.pageSize.getHeight();
+    const totalH = (canvas.height * pageWidth) / canvas.width;
+
+    if (totalH <= pageHeight) {
+      pdf.addImage(canvas.toDataURL('image/png'), 'PNG', 0, 0, pageWidth, totalH, undefined, 'NONE');
+    } else {
+      const slicePx = Math.floor((pageHeight / pageWidth) * canvas.width);
+      let y = 0;
+      let idx = 0;
+      while (y < canvas.height) {
+        const h = Math.min(slicePx, canvas.height - y);
+        const sc = document.createElement('canvas');
+        sc.width = canvas.width;
+        sc.height = h;
+        const ctx = sc.getContext('2d');
+        if (ctx) {
+          ctx.fillStyle = '#ffffff';
+          ctx.fillRect(0, 0, sc.width, sc.height);
+          ctx.drawImage(canvas, 0, y, canvas.width, h, 0, 0, canvas.width, h);
+        }
+        if (idx > 0) pdf.addPage();
+        pdf.addImage(sc.toDataURL('image/png'), 'PNG', 0, 0, pageWidth, (h * pageWidth) / canvas.width, undefined, 'NONE');
+        y += h;
+        idx++;
+      }
+    }
+
+    savePdfReliable(pdf, `Liste_Passage_Primaire_GS_${schoolYearLabel.replace(/\//g, '-')}.pdf`);
+    return true;
+  } finally {
+    document.body.removeChild(host);
+  }
+}
+
 export function downloadCredentialsTextFile(filename: string, lines: string[]): void {
   const content = '\uFEFF' + lines.join('\r\n') + '\r\n';
   const blob = new Blob([content], { type: 'text/plain;charset=utf-8' });

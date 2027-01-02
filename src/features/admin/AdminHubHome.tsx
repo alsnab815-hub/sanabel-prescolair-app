@@ -8,6 +8,7 @@ import {
   CheckCircle2,
   ClipboardList,
   Clock,
+  Download,
   GraduationCap,
   Layers,
   Megaphone,
@@ -20,6 +21,8 @@ import {
   Users,
 } from 'lucide-react';
 import type { AdminBootstrapResponse } from '../../domain/officialTypes';
+import { UpcomingBirthdaysCard } from '../../components/ui/UpcomingBirthdaysCard';
+import { downloadPrimaryTransitionPdfDirect } from '../reports/officialPdfBuilder';
 
 export type HubSectionId =
   | 'dashboard'
@@ -535,6 +538,49 @@ export function AdminHubHome({
           })}
         </div>
       </section>
+
+      {/* أعياد ميلاد الأطفال القريبة + لائحة الانتقال إلى التعليم الابتدائي (GS) */}
+      <div className="space-y-4">
+        <UpcomingBirthdaysCard
+          childrenList={data.children}
+          institutionName={data.institution.nameAr}
+        />
+        {(() => {
+          const gsChildren = data.children.filter((c) => c.levelCode === 'GS');
+          if (gsChildren.length === 0) return null;
+          const activeYr =
+            data.schoolYears.find((y) => y.isActive)?.label ||
+            data.schoolYears[0]?.label ||
+            '2026/2027';
+          return (
+            <section className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#E4D4B7] bg-gradient-to-l from-[#FAF6EE] via-white to-[#FDF2F4] p-4 shadow-xs">
+              <div className="flex items-center gap-3">
+                <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#5C1224] text-[#E8C97E]">
+                  <GraduationCap className="h-5 w-5" />
+                </div>
+                <div>
+                  <h3 className="text-xs font-black text-[#5C1224] sm:text-sm">
+                    قائمة الانتقال إلى التعليم الابتدائي (Grande Section — {gsChildren.length} تلميذ)
+                  </h3>
+                  <p className="text-[11px] text-slate-600">
+                    لائحة جاهزة برموز مسار وتواريخ ومكان الازدياد للطباعة والتسجيل بالتعليم الابتدائي.
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() =>
+                  void downloadPrimaryTransitionPdfDirect(data.institution, activeYr, gsChildren)
+                }
+                className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-[#7A1C32] px-3.5 py-2 text-xs font-extrabold text-white shadow-xs transition hover:bg-[#5C1224]"
+              >
+                <Download className="h-4 w-4 text-[#E8C97E]" />
+                <span>تنزيل لائحة الابتدائي PDF</span>
+              </button>
+            </section>
+          );
+        })()}
+      </div>
 
       {/* شبكة البطاقات والأيقونات الرئيسية مقسّمة إلى 3 مجموعات تنظيمية أنيقة */}
       <section aria-label="أقسام الإدارة" className="space-y-6">

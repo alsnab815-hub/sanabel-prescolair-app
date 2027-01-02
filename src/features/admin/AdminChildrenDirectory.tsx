@@ -99,7 +99,7 @@ export function AdminChildrenDirectory({
         return false;
       }
       if (q) {
-        const hay = `${ch.fullName} ${ch.classCode} ${ch.levelNameFr} ${ch.levelCode}`.toLowerCase();
+        const hay = `${ch.fullName} ${ch.massarCode || ''} ${ch.classCode} ${ch.levelNameFr} ${ch.levelCode}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
@@ -203,7 +203,17 @@ export function AdminChildrenDirectory({
           {items.map((ch) => (
             <tr key={ch.id} className="hover:bg-ivory/60">
               <td className="px-4 py-2.5 font-semibold text-emerald-deep">
-                {ch.fullName}
+                <div>{ch.fullName}</div>
+                {(ch.massarCode || ch.birthDate) && (
+                  <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[10.5px] font-normal text-slate-500" dir="ltr">
+                    {ch.massarCode && (
+                      <span className="rounded bg-[#FAF6EE] px-1.5 py-0.5 font-mono font-bold text-[#7A1C32]">
+                        {ch.massarCode}
+                      </span>
+                    )}
+                    {ch.birthDate && <span>🎂 {ch.birthDate}</span>}
+                  </div>
+                )}
               </td>
               <td className="px-4 py-2.5 text-slate-700" dir="ltr">
                 {ch.levelNameFr}

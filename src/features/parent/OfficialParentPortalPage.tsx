@@ -677,7 +677,11 @@ export function OfficialParentPortalPage() {
             childName={child.fullName}
           />
           <ChildMilestonesCard
+            institution={data.institution}
             childName={child.fullName}
+            classCode={child.classCode}
+            levelNameFr={child.levelNameFr}
+            schoolYearLabel={data.activeSchoolYear.label}
             massarCode={child.massarCode}
             birthDate={child.birthDate}
             birthPlace={child.birthPlace}

@@ -3,15 +3,23 @@ import {
   Cake,
   Check,
   Copy,
+  Download,
   GraduationCap,
   IdCard,
   MapPin,
   PartyPopper,
   ShieldPlus,
+  Sparkles,
 } from 'lucide-react';
+import type { InstitutionSettingsDto } from '../../domain/officialTypes';
+import { downloadChildStudentIdCardPdfDirect } from '../reports/officialPdfBuilder';
 
 interface ChildMilestonesCardProps {
+  institution?: InstitutionSettingsDto;
   childName: string;
+  classCode?: string;
+  levelNameFr?: string;
+  schoolYearLabel?: string;
   massarCode?: string;
   birthDate?: string | null;
   birthPlace?: string;
@@ -67,16 +75,77 @@ function computeAgeInfo(dob: Date) {
 }
 
 export function ChildMilestonesCard({
+  institution,
   childName,
+  classCode,
+  levelNameFr,
+  schoolYearLabel,
   massarCode,
   birthDate,
   birthPlace,
   uiLang = 'ar',
 }: ChildMilestonesCardProps) {
   const [copiedMassar, setCopiedMassar] = useState(false);
+  const [downloadingIdCard, setDownloadingIdCard] = useState(false);
   const isFr = uiLang === 'fr';
   const dob = useMemo(() => parseIsoDate(birthDate), [birthDate]);
   const ageInfo = useMemo(() => (dob ? computeAgeInfo(dob) : null), [dob]);
+
+  const handleDownloadIdCard = async () => {
+    if (!institution) return;
+    try {
+      setDownloadingIdCard(true);
+      await downloadChildStudentIdCardPdfDirect(institution, {
+        fullName: childName,
+        classCode: classCode || '',
+        levelNameFr: levelNameFr || '',
+        massarCode,
+        birthDate,
+        birthPlace,
+        schoolYearLabel: schoolYearLabel || '2026/2027',
+      });
+    } finally {
+      setDownloadingIdCard(false);
+    }
+  };
+
+  const ageMilestoneGuide = useMemo(() => {
+    if (!ageInfo) return null;
+    if (ageInfo.years <= 3) {
+      return {
+        titleAr: 'دليل التطور العمري (مرحلة 3 سنوات — PS)',
+        titleFr: 'Repères de développement (3 ans — PS)',
+        sleepAr: '11 إلى 13 ساعة نوم يومياً',
+        sleepFr: '11 à 13 h de sommeil / jour',
+        focusAr: 'مدة التركيز الطبيعية: 5–8 دقائق',
+        focusFr: 'Attention naturelle : 5–8 min',
+        tipAr: 'التشجيع على الكلام بجمل بسيطة، الاستقلالية في اللبس والأكل، وتقليل الشاشات قدر الإمكان.',
+        tipFr: 'Encourager les phrases courtes, l’autonomie au quotidien et limiter les écrans.',
+      };
+    }
+    if (ageInfo.years === 4) {
+      return {
+        titleAr: 'دليل التطور العمري (مرحلة 4 سنوات — MS)',
+        titleFr: 'Repères de développement (4 ans — MS)',
+        sleepAr: '10 إلى 12 ساعة نوم يومياً',
+        sleepFr: '10 à 12 h de sommeil / jour',
+        focusAr: 'مدة التركيز الطبيعية: 8–12 دقيقة',
+        focusFr: 'Attention naturelle : 8–12 min',
+        tipAr: 'تنمية الخيال بالقصص والرسم، احترام الدور في اللعب، وتثبيت مسك القلم والعدّ باللعب.',
+        tipFr: 'Stimuler l’imagination par les histoires, le partage et les jeux de comptage.',
+      };
+    }
+    return {
+      titleAr: 'دليل التطور العمري (مرحلة 5 سنوات — GS)',
+      titleFr: 'Repères de développement (5 ans — GS)',
+      sleepAr: '10 إلى 11 ساعة نوم منتظم ليلاً',
+      sleepFr: '10 à 11 h de sommeil régulier',
+      focusAr: 'مدة التركيز الطبيعية: 12–15 دقيقة',
+      focusFr: 'Attention naturelle : 12–15 min',
+      tipAr: 'تعزيز الثقة بالنفس، ترتيب الأدوات الشخصية، القراءة التفاعلية اليومية، وتهيئة الطفل بسلاسة للابتدائي.',
+      tipFr: 'Renforcer la confiance, l’organisation personnelle et la préparation sereine au primaire.',
+    };
+  }, [ageInfo]);
 
   if (!massarCode && !dob) return null;
 
@@ -188,6 +257,25 @@ export function ChildMilestonesCard({
                 )}
               </div>
             )}
+            {institution && (
+              <button
+                type="button"
+                disabled={downloadingIdCard}
+                onClick={() => void handleDownloadIdCard()}
+                className="mt-2.5 inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-xl bg-[#7A1C32] px-3 py-1.5 text-[11px] font-bold text-white transition hover:bg-[#5C1224] disabled:opacity-50"
+              >
+                <Download className="h-3.5 w-3.5 text-[#E8C97E]" />
+                <span>
+                  {downloadingIdCard
+                    ? isFr
+                      ? 'Préparation...'
+                      : 'جارٍ التجهيز...'
+                    : isFr
+                      ? 'Télécharger Carte Scolaire PDF'
+                      : 'تنزيل البطاقة المدرسية PDF'}
+                </span>
+              </button>
+            )}
           </div>
         )}
 
@@ -236,6 +324,29 @@ export function ChildMilestonesCard({
           </div>
         )}
       </div>
+
+      {/* 4. دليل التطور العمري المتوقع حسب عمر الطفل الدقيق */}
+      {ageMilestoneGuide && (
+        <div className="border-t border-[#efe4d6] bg-[#FAF6EE]/65 px-4 py-3 text-xs">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5 font-extrabold text-[#5C1224]">
+              <Sparkles className="h-3.5 w-3.5 text-[#B8862D]" />
+              <span>{isFr ? ageMilestoneGuide.titleFr : ageMilestoneGuide.titleAr}</span>
+            </div>
+            <div className="flex flex-wrap gap-1.5 text-[10.5px] font-bold">
+              <span className="rounded-lg border border-[#E4D4B7] bg-white px-2 py-0.5 text-[#5C1224]">
+                🌙 {isFr ? ageMilestoneGuide.sleepFr : ageMilestoneGuide.sleepAr}
+              </span>
+              <span className="rounded-lg border border-[#E4D4B7] bg-white px-2 py-0.5 text-[#047857]">
+                🎯 {isFr ? ageMilestoneGuide.focusFr : ageMilestoneGuide.focusAr}
+              </span>
+            </div>
+          </div>
+          <p className="mt-1.5 text-[11.5px] leading-relaxed text-slate-700">
+            {isFr ? ageMilestoneGuide.tipFr : ageMilestoneGuide.tipAr}
+          </p>
+        </div>
+      )}
     </section>
   );
 }

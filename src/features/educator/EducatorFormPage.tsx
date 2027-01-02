@@ -47,6 +47,7 @@ import { SignaturePadCard } from './SignaturePadCard';
 import { EducatorLessonPlansPanel } from './EducatorLessonPlansPanel';
 import { EducatorAbsencesPanel } from './EducatorAbsencesPanel';
 import { ChildAbsenceSummaryCard } from '../../components/ui/ChildAbsenceSummaryCard';
+import { UpcomingBirthdaysCard } from '../../components/ui/UpcomingBirthdaysCard';
 import { AnnouncementsBanner } from '../announcements/AnnouncementsBanner';
 
 interface LoadedAssessmentResponse {
@@ -1535,6 +1536,13 @@ export function EducatorFormPage() {
   return (
     <main dir={loc.dir} lang={loc.lang} className="mx-auto max-w-4xl px-3 py-5 sm:px-6">
       <AnnouncementsBanner />
+      <div className="mb-4">
+        <UpcomingBirthdaysCard
+          childrenList={workspace.children}
+          institutionName={institution.nameAr}
+          title="أعياد ميلاد أطفال أقسامك القريبة 🎂"
+        />
+      </div>
 
       {/* شريط التبديل بين استمارات التقييم وتوليد الجذاذات التربوية */}
       <div className="mb-4 flex flex-wrap gap-2">

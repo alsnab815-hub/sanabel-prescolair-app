@@ -2466,6 +2466,7 @@ export function createSanabelRequestHandler(dbOrRaw, options = {}) {
 
         const selectedChild = await db.get(
             `SELECT ch.id, ch.full_name, ch.photo_url, ch.class_id,
+                    ch.massar_code, ch.birth_date, ch.gender, ch.birth_place,
                     c.code AS class_code, c.name AS class_name,
                     l.id AS level_id, l.code AS level_code, l.name_fr AS level_name_fr, l.name_ar AS level_name_ar
              FROM children ch
@@ -2521,6 +2522,10 @@ export function createSanabelRequestHandler(dbOrRaw, options = {}) {
               levelCode: selectedChild.level_code,
               levelNameFr: selectedChild.level_name_fr,
               levelNameAr: selectedChild.level_name_ar,
+              massarCode: selectedChild.massar_code || '',
+              birthDate: selectedChild.birth_date || null,
+              gender: selectedChild.gender || '',
+              birthPlace: selectedChild.birth_place || '',
             },
           ],
           selectedChild: {
@@ -2532,6 +2537,10 @@ export function createSanabelRequestHandler(dbOrRaw, options = {}) {
             levelCode: selectedChild.level_code,
             levelNameFr: selectedChild.level_name_fr,
             levelNameAr: selectedChild.level_name_ar,
+            massarCode: selectedChild.massar_code || '',
+            birthDate: selectedChild.birth_date || null,
+            gender: selectedChild.gender || '',
+            birthPlace: selectedChild.birth_place || '',
           },
         });
         return;
@@ -4448,6 +4457,7 @@ export function createSanabelRequestHandler(dbOrRaw, options = {}) {
           const placeholders = assignedClassIds.map(() => '?').join(',');
           children = (await db.all(
               `SELECT ch.id, ch.full_name, ch.photo_url, ch.class_id,
+                      ch.massar_code, ch.birth_date, ch.gender, ch.birth_place,
                       c.code AS class_code, c.name AS class_name,
                       l.id AS level_id, l.code AS level_code, l.name_fr AS level_name_fr, l.name_ar AS level_name_ar
                FROM children ch
@@ -4460,6 +4470,10 @@ export function createSanabelRequestHandler(dbOrRaw, options = {}) {
               id: ch.id,
               fullName: ch.full_name,
               photoUrl: ch.photo_url,
+              massarCode: ch.massar_code || '',
+              birthDate: ch.birth_date || null,
+              gender: ch.gender || '',
+              birthPlace: ch.birth_place || '',
               classId: ch.class_id,
               classCode: ch.class_code,
               className: ch.class_name,
