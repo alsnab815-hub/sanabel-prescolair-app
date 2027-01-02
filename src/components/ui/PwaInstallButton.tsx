@@ -71,19 +71,19 @@ export function PwaInstallButton({ variant = 'header' }: { variant?: 'header' | 
         <button
           type="button"
           onClick={() => void handleClick()}
-          className="inline-flex w-full cursor-pointer items-center justify-center gap-2 rounded-xl border border-[#7A1C32]/25 bg-[#FDF2F4]/80 px-3.5 py-2 text-xs font-bold text-[#7A1C32] transition hover:bg-[#FCE7EB]"
+          className="inline-flex w-full cursor-pointer items-center justify-center gap-2 rounded-xl border border-[#34D399]/35 bg-gradient-to-l from-[#044732] via-[#065F46] to-[#047857] px-4 py-2.5 text-xs font-extrabold text-white shadow-[0_6px_18px_-4px_rgba(4,71,50,0.45)] ring-1 ring-inset ring-white/15 transition duration-200 hover:brightness-110 active:scale-[0.99]"
         >
-          <Smartphone className="h-4 w-4 shrink-0" />
+          <Smartphone className="h-4 w-4 shrink-0 text-[#A7F3D0]" />
           <span>تثبيت التطبيق على الهاتف — Installer l&apos;application</span>
         </button>
       ) : (
         <button
           type="button"
           onClick={() => void handleClick()}
-          className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-[#7A1C32]/30 bg-[#FDF2F4] px-2.5 py-1.5 text-xs font-bold text-[#7A1C32] transition hover:bg-[#FCE7EB]"
+          className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-[#34D399]/35 bg-gradient-to-l from-[#044732] via-[#065F46] to-[#047857] px-3 py-1.5 text-xs font-extrabold text-white shadow-[0_4px_12px_-3px_rgba(4,71,50,0.4)] ring-1 ring-inset ring-white/15 transition duration-200 hover:brightness-110 active:scale-[0.99]"
           title="تثبيت تطبيق مؤسسة السنابل على الهاتف"
         >
-          <Smartphone className="h-3.5 w-3.5" />
+          <Smartphone className="h-3.5 w-3.5 text-[#A7F3D0]" />
           <span className="hidden sm:inline">تثبيت التطبيق</span>
         </button>
       )}
