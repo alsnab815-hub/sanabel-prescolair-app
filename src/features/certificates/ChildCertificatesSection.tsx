@@ -1,7 +1,8 @@
 import { useState } from 'react';
-import { Award, Download, Eye, Printer, Sparkles, X } from 'lucide-react';
+import { Award, Calendar, Download, Eye, Printer, Sparkles, X } from 'lucide-react';
 import type {
   ChildCertificateDto,
+  ChildPeriodCertificateArchiveDto,
   InstitutionSettingsDto,
 } from '../../domain/officialTypes';
 import {
@@ -19,6 +20,7 @@ interface ChildCertificatesSectionProps {
   periodLabelAr: string;
   periodLabelFr: string;
   certificates: ChildCertificateDto[];
+  certificateHistory?: ChildPeriodCertificateArchiveDto[];
   onNotify?: (msg: string, tone?: 'success' | 'error' | 'warning') => void;
 }
 
@@ -31,15 +33,32 @@ export function ChildCertificatesSection({
   periodLabelAr,
   periodLabelFr,
   certificates,
+  certificateHistory,
   onNotify,
 }: ChildCertificatesSectionProps) {
   const [previewCert, setPreviewCert] = useState<ChildCertificateDto | null>(null);
   const [lang, setLang] = useState<'ar' | 'fr'>('ar');
   const [downloadingId, setDownloadingId] = useState<string | null>(null);
 
-  if (!certificates || certificates.length === 0) {
+  const hasCurrentCerts = certificates && certificates.length > 0;
+  const previousPeriodsArchive = (certificateHistory || []).filter(
+    (entry) =>
+      entry.certificates.length > 0 &&
+      entry.periodNameAr !== periodLabelAr
+  );
+
+  if (!hasCurrentCerts && previousPeriodsArchive.length === 0) {
     return null;
   }
+
+  const formatIssueDate = (iso?: string | null) => {
+    if (!iso) return '';
+    return new Date(iso).toLocaleDateString(lang === 'ar' ? 'ar-MA' : 'fr-FR', {
+      year: 'numeric',
+      month: 'short',
+      day: 'numeric',
+    });
+  };
 
   const handleDownload = async (cert: ChildCertificateDto, chosenLang: 'ar' | 'fr') => {
     try {
@@ -128,37 +147,59 @@ export function ChildCertificatesSection({
       <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2">
         {certificates.map((cert) => {
           const isBusy = downloadingId === `${cert.id}_${lang}`;
+          const issueText = formatIssueDate(cert.issuedAt);
           return (
             <article
               key={cert.id}
-              className="flex flex-col justify-between rounded-2xl border border-sage-200 bg-white p-4 shadow-2xs transition hover:border-[#7A1C32]/40"
+              className={`flex flex-col justify-between rounded-2xl border bg-white p-4 shadow-2xs transition hover:border-[#7A1C32]/40 ${
+                cert.isPrimary
+                  ? 'border-[#F5B8C6] ring-1 ring-[#F5B8C6]/60 sm:col-span-2'
+                  : 'border-sage-200'
+              }`}
             >
               <div>
                 <div className="flex items-start justify-between gap-2">
-                  <div className="flex items-center gap-2">
+                  <div className="flex items-center gap-2.5">
                     <span
-                      className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl text-white"
+                      className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-white shadow-xs"
                       style={{ backgroundColor: cert.accentColor }}
                     >
-                      <Sparkles className="h-4 w-4" />
+                      {cert.isPrimary ? (
+                        <Award className="h-5 w-5" />
+                      ) : (
+                        <Sparkles className="h-4 w-4" />
+                      )}
                     </span>
                     <div>
-                      <h3 className="text-sm font-extrabold text-emerald-deep">
-                        {lang === 'ar' ? cert.titleAr : cert.titleFr}
-                      </h3>
-                      <div className="text-[11px] font-semibold text-sage-600" dir={lang === 'ar' ? 'ltr' : 'rtl'}>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <h3 className="text-sm font-extrabold text-emerald-deep">
+                          {lang === 'ar' ? cert.titleAr : cert.titleFr}
+                        </h3>
+                        {cert.isPrimary && (
+                          <span className="rounded-full bg-[#FDF2F4] px-2 py-0.5 text-[10px] font-bold text-[#7A1C32]">
+                            الشهادة الرئيسية للدورة
+                          </span>
+                        )}
+                      </div>
+                      <div
+                        className="text-[11px] font-semibold text-sage-600"
+                        dir={lang === 'ar' ? 'ltr' : 'rtl'}
+                      >
                         {lang === 'ar' ? cert.titleFr : cert.titleAr}
                       </div>
                     </div>
                   </div>
-                  <span className="rounded-full bg-emerald-soft px-2 py-0.5 text-[11px] font-extrabold text-emerald-deep">
-                    {cert.scorePercent}%
-                  </span>
+                  {issueText && (
+                    <span className="inline-flex shrink-0 items-center gap-1 rounded-full border border-sage-200 bg-sage-50 px-2.5 py-0.5 text-[10px] font-bold text-slate-600">
+                      <Calendar className="h-3 w-3" />
+                      {issueText}
+                    </span>
+                  )}
                 </div>
 
                 <p
                   dir={lang === 'ar' ? 'rtl' : 'ltr'}
-                  className="mt-2.5 text-xs leading-relaxed text-slate-700"
+                  className="mt-2.5 text-xs leading-relaxed font-medium text-slate-800"
                 >
                   {lang === 'ar' ? cert.messageAr : cert.messageFr}
                 </p>
@@ -204,6 +245,58 @@ export function ChildCertificatesSection({
           );
         })}
       </div>
+
+      {/* أرشيف شهادات الدورات السابقة (للاحتفاظ بجميع شهادات الطفل عبر الدورات) */}
+      {previousPeriodsArchive.length > 0 && (
+        <div className="mt-4 rounded-xl border border-sage-200 bg-white/90 p-3.5">
+          <div className="text-xs font-extrabold text-emerald-deep">
+            شهادات الدورات السابقة المحفوظة ({previousPeriodsArchive.length})
+          </div>
+          <div className="mt-2.5 space-y-2">
+            {previousPeriodsArchive.map((entry) => {
+              const primary = entry.certificates[0];
+              if (!primary) return null;
+              return (
+                <div
+                  key={entry.periodId}
+                  className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-sage-100 bg-sage-50/50 px-3 py-2 text-xs"
+                >
+                  <div>
+                    <div className="font-bold text-emerald-deep">
+                      {lang === 'ar' ? primary.titleAr : primary.titleFr}
+                    </div>
+                    <div className="text-[11px] text-slate-600">
+                      {entry.periodNameAr} ({entry.schoolYearLabel})
+                      {entry.issuedAt ? ` • ${formatIssueDate(entry.issuedAt)}` : ''}
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      onClick={() => setPreviewCert(primary)}
+                    >
+                      <Eye className="h-3.5 w-3.5" />
+                      <span>معاينة</span>
+                    </Button>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="primary"
+                      onClick={() => void handleDownload(primary, lang)}
+                      disabled={downloadingId !== null}
+                    >
+                      <Download className="h-3.5 w-3.5" />
+                      <span>PDF</span>
+                    </Button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
 
       {/* نافذة معاينة الشهادة التقديرية */}
       {previewCert && (

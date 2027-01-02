@@ -521,11 +521,52 @@ function validateSignatureDataUrl(raw) {
 }
 
 /**
- * استخراج الشهادات التقديرية الذكية للطفل استناداً فقط إلى المهارات المقوَّمة فعلياً
- * دون أي تخمين أو احتساب للمهارات غير المقوَّمة.
+ * استخراج الشهادات التقديرية الذكية للطفل استناداً فقط إلى الاستمارات المعتمدة فعلياً.
+ * - لا تُصدر أي شهادة قبل اعتماد الإدارة للاستمارة (validated / sent_to_parent / viewed_by_parent).
+ * - كل طفل أُكملت استمارته واعتُمدت يحصل دون استثناء على شهادة تشجيعية أساسية صادقة تناسب مستواه وتقدمه،
+ *   بالإضافة إلى شهادات التميّز الخاصة بالمجالات التي أتقنها فعلياً.
  */
-function computeChildCertificates(sections, generalSummary, childFullName) {
+function computeChildCertificates(
+  sections,
+  generalSummary,
+  childFullName,
+  meta = {}
+) {
   if (!generalSummary || !generalSummary.hasAnyEvaluation) return [];
+
+  const validatedSections = (sections || []).filter(
+    (s) =>
+      s.evaluated &&
+      ['validated', 'sent_to_parent', 'viewed_by_parent'].includes(s.validationStatus || '')
+  );
+  if (validatedSections.length === 0) return [];
+
+  const latestIssuedMs = validatedSections.reduce((max, s) => {
+    const raw = s.validatedAt || s.sentToParentAt || s.updatedAt;
+    const t = raw ? new Date(raw).getTime() : 0;
+    return Number.isFinite(t) && t > max ? t : max;
+  }, 0);
+  const issuedAt = latestIssuedMs
+    ? new Date(latestIssuedMs).toISOString()
+    : new Date().toISOString();
+
+  const periodId = meta.periodId || null;
+  const periodNameAr = meta.periodNameAr || '';
+  const periodNameFr = meta.periodNameFr || '';
+  const schoolYearId = meta.schoolYearId || null;
+  const schoolYearLabel = meta.schoolYearLabel || '';
+  const idSuffix = periodId ? `_${periodId}` : '';
+
+  const attachMeta = (cert) => ({
+    ...cert,
+    id: `${cert.id}${idSuffix}`,
+    periodId,
+    periodNameAr,
+    periodNameFr,
+    schoolYearId,
+    schoolYearLabel,
+    issuedAt,
+  });
 
   // تجميع إحصائيات المجالات الثمانية حسب رقم المجال (1..8) عبر العربية والفرنسية
   const domainBucket = new Map();
@@ -539,9 +580,8 @@ function computeChildCertificates(sections, generalSummary, childFullName) {
 
   let englishMetrics = { evaluated: 0, acquired: 0 };
 
-  for (const sec of sections || []) {
+  for (const sec of validatedSections) {
     for (const dom of sec.domains || []) {
-      // استبعاد المهارات التي قيمت بـ not_evaluated لأنها غير مقوّمة فعلياً
       const allSkills = (dom.subdomains || []).flatMap((sd) => sd.skills || []);
       const actuallyEvaluated = allSkills.filter((sk) => sk.status !== 'not_evaluated');
       if (actuallyEvaluated.length === 0) continue;
@@ -582,11 +622,63 @@ function computeChildCertificates(sections, generalSummary, childFullName) {
   const masteredDomainIds = [1, 2, 3, 4, 5, 6, 7, 8].filter(isMastered);
   const certs = [];
   const name = childFullName || 'الطفل';
+  const overallPct = generalSummary.overallProgressPercent || 0;
+
+  // 0. الشهادة التشجيعية الأساسية المضمونة لكل طفل أُعتمدت استمارته (دون استثناء وبصدق تربوي تام)
+  if (overallPct >= 80) {
+    certs.push(
+      attachMeta({
+        id: 'cert_encouragement',
+        code: 'encouragement',
+        isPrimary: true,
+        titleAr: 'شهادة التألق والتميّز التربوي',
+        titleFr: "Certificat d'Excellence et de Réussite",
+        messageAr: `أحسنت يا ${name}، واصل التألق! لقد أظهرت تميّزاً جميلاً وحماساً رائعاً في اكتساب المهارات والمشاركة الإيجابية في أنشطة القسم خلال هذه الفترة.`,
+        messageFr: `Bravo ${name}, continue de briller ! Tu as fait preuve d'un bel élan et d'une remarquable réussite dans tes apprentissages durant cette période.`,
+        reasonAr: `تقدير لمكتسبات متميزة في المهارات المقوَّمة خلال هذه الدورة (${overallPct}%)`,
+        reasonFr: `Félicitations pour de très beaux acquis évalués sur cette période (${overallPct}%)`,
+        accentColor: '#7A1C32',
+        scorePercent: overallPct,
+      })
+    );
+  } else if (overallPct >= 45) {
+    certs.push(
+      attachMeta({
+        id: 'cert_encouragement',
+        code: 'encouragement',
+        isPrimary: true,
+        titleAr: 'شهادة التقدّم والاجتهاد',
+        titleFr: "Certificat de Progrès et d'Efforts",
+        messageAr: `أنت تتقدم بخطوات جميلة يا ${name}! نعتزّ بمجهودك المتواصل وتطوّرك الإيجابي في أنشطة القسم، واصل التعلم والاكتشاف بنفس الحماس.`,
+        messageFr: `Tu avances à beaux pas, ${name} ! Nous sommes fiers de tes progrès réguliers et de tes efforts quotidiens en classe.`,
+        reasonAr: `تقدير لتقدّم إيجابي ومثابرة مستمرة خلال هذه الدورة (${overallPct}%)`,
+        reasonFr: `Reconnaissance d'une belle progression et d'efforts constants (${overallPct}%)`,
+        accentColor: '#0284C7',
+        scorePercent: overallPct,
+      })
+    );
+  } else {
+    certs.push(
+      attachMeta({
+        id: 'cert_encouragement',
+        code: 'encouragement',
+        isPrimary: true,
+        titleAr: 'شهادة التشجيع والخطوات الواعدة',
+        titleFr: "Certificat d'Encouragement et de Persévérance",
+        messageAr: `كل محاولة تقربك من النجاح يا ${name}! نشجعك بكل محبة على مواصلة التعلم والاكتشاف بخطوات واثقة، ونحن فخورون بمشاركتك وحضورك الجميل معنا.`,
+        messageFr: `Chaque essai te rapproche de la réussite, ${name} ! Nous t'encourageons chaleureusement à poursuivre tes découvertes avec confiance et sourire.`,
+        reasonAr: 'شهادة تشجيعية تربوية لمواكبة مسار التعلّم وتعزيز الثقة بالنفس',
+        reasonFr: "Certificat d'encouragement bienveillant pour accompagner tes apprentissages",
+        accentColor: '#0F766E',
+        scorePercent: overallPct,
+      })
+    );
+  }
 
   // 1. شهادة الاستقلالية (المجال 1)
   if (isMastered(1)) {
     const pct = getPct(domainBucket.get(1));
-    certs.push({
+    certs.push(attachMeta({
       id: 'cert_autonomy',
       code: 'autonomy',
       titleAr: 'شهادة الاستقلالية',
@@ -597,7 +689,7 @@ function computeChildCertificates(sections, generalSummary, childFullName) {
       reasonFr: `Excellence en comportement scolaire et autonomie (${pct}%)`,
       accentColor: '#0284C7',
       scorePercent: pct,
-    });
+    }));
   }
 
   // 2. شهادة المثابرة والاجتهاد (المجال 7 أو التقدم العام القوي)
@@ -609,7 +701,7 @@ function computeChildCertificates(sections, generalSummary, childFullName) {
     const pct = isMastered(7)
       ? getPct(domainBucket.get(7))
       : generalSummary.overallProgressPercent;
-    certs.push({
+    certs.push(attachMeta({
       id: 'cert_perseverance',
       code: 'perseverance',
       titleAr: 'شهادة المثابرة والاجتهاد',
@@ -624,7 +716,7 @@ function computeChildCertificates(sections, generalSummary, childFullName) {
         : `Progression globale remarquable sur les acquis évalués (${pct}%)`,
       accentColor: '#7A1C32',
       scorePercent: pct,
-    });
+    }));
   }
 
   // 3. شهادة الصبر (المجال 2 أو المجال 8 أو التميز في حفظ القرآن الكريم)
@@ -640,7 +732,7 @@ function computeChildCertificates(sections, generalSummary, childFullName) {
       : isMastered(8)
         ? getPct(domainBucket.get(8))
         : getPct(domainBucket.get(2));
-    certs.push({
+    certs.push(attachMeta({
       id: 'cert_patience',
       code: 'patience',
       titleAr: 'شهادة الصبر',
@@ -655,13 +747,13 @@ function computeChildCertificates(sections, generalSummary, childFullName) {
         : `Excellence en découverte de soi et attention pédagogique (${pct}%)`,
       accentColor: '#0F766E',
       scorePercent: pct,
-    });
+    }));
   }
 
   // 4. شهادة الرسام الصغير (المجال 5)
   if (isMastered(5)) {
     const pct = getPct(domainBucket.get(5));
-    certs.push({
+    certs.push(attachMeta({
       id: 'cert_little_artist',
       code: 'little_artist',
       titleAr: 'شهادة الرسام الصغير',
@@ -672,7 +764,7 @@ function computeChildCertificates(sections, generalSummary, childFullName) {
       reasonFr: `Excellence en développement sensorimoteur et goût artistique (${pct}%)`,
       accentColor: '#B45309',
       scorePercent: pct,
-    });
+    }));
   }
 
   // 5. شهادة المبدع الصغير (التميز في مجالين على الأقل منها الإبداع/الاكتشاف/التخطيط)
@@ -682,7 +774,7 @@ function computeChildCertificates(sections, generalSummary, childFullName) {
       masteredDomainIds.reduce((acc, idx) => acc + getPct(domainBucket.get(idx)), 0) /
         masteredDomainIds.length
     );
-    certs.push({
+    certs.push(attachMeta({
       id: 'cert_little_creator',
       code: 'little_creator',
       titleAr: 'شهادة المبدع الصغير',
@@ -693,7 +785,7 @@ function computeChildCertificates(sections, generalSummary, childFullName) {
       reasonFr: `Excellence pluridisciplinaire (${masteredDomainIds.length} domaines maîtrisés à ${avgPct}%)`,
       accentColor: '#7C3AED',
       scorePercent: avgPct,
-    });
+    }));
   }
 
   // 6. شهادة التواصل والتعبير (المجال 4 أو اللغة الإنجليزية)
@@ -703,7 +795,7 @@ function computeChildCertificates(sections, generalSummary, childFullName) {
     getPct(englishMetrics) >= 75;
   if (isMastered(4) || englishMastered) {
     const pct = isMastered(4) ? getPct(domainBucket.get(4)) : getPct(englishMetrics);
-    certs.push({
+    certs.push(attachMeta({
       id: 'cert_communication',
       code: 'communication',
       titleAr: 'شهادة التواصل والتعبير',
@@ -714,13 +806,13 @@ function computeChildCertificates(sections, generalSummary, childFullName) {
       reasonFr: `Excellence en expression linguistique et communication (${pct}%)`,
       accentColor: '#0369A1',
       scorePercent: pct,
-    });
+    }));
   }
 
   // 7. شهادة التفكير المنطقي (المجال 3)
   if (isMastered(3)) {
     const pct = getPct(domainBucket.get(3));
-    certs.push({
+    certs.push(attachMeta({
       id: 'cert_logical_thinking',
       code: 'logical_thinking',
       titleAr: 'شهادة التفكير المنطقي',
@@ -731,13 +823,13 @@ function computeChildCertificates(sections, generalSummary, childFullName) {
       reasonFr: `Excellence en raisonnement mathématique et logique (${pct}%)`,
       accentColor: '#1D4ED8',
       scorePercent: pct,
-    });
+    }));
   }
 
   // 8. شهادة روح التعاون (المجال 6)
   if (isMastered(6)) {
     const pct = getPct(domainBucket.get(6));
-    certs.push({
+    certs.push(attachMeta({
       id: 'cert_cooperation',
       code: 'cooperation',
       titleAr: 'شهادة روح التعاون',
@@ -748,7 +840,7 @@ function computeChildCertificates(sections, generalSummary, childFullName) {
       reasonFr: `Excellence en valeurs et règles du vivre-ensemble (${pct}%)`,
       accentColor: '#15803D',
       scorePercent: pct,
-    });
+    }));
   }
 
   return certs;
@@ -1024,7 +1116,14 @@ async function buildChildReportData(
   const certificates = computeChildCertificates(
     sections,
     generalSummary,
-    selectedChild.full_name
+    selectedChild.full_name,
+    {
+      periodId: selectedPeriod?.id || null,
+      periodNameAr: selectedPeriod?.nameAr || selectedPeriod?.name_ar || '',
+      periodNameFr: selectedPeriod?.nameFr || selectedPeriod?.name_fr || '',
+      schoolYearId: schoolYearRow?.id || null,
+      schoolYearLabel: schoolYearRow?.label || '',
+    }
   );
 
   return {
@@ -4891,8 +4990,43 @@ export function createSanabelRequestHandler(dbOrRaw, options = {}) {
           { onlySentToParent: true }
         );
 
+        // أرشيف الشهادات المرتبطة بكل دورة مُرسلة إلى ولي الأمر (للاحتفاظ بالشهادات السابقة عند صدور دورة جديدة)
+        const certificateHistory = [];
+        for (const p of periods) {
+          if (selectedPeriod && p.id === selectedPeriod.id) {
+            if ((reportPayload.certificates || []).length > 0) {
+              certificateHistory.push({
+                periodId: p.id,
+                periodCode: p.code,
+                periodNameAr: p.nameAr,
+                periodNameFr: p.nameFr,
+                schoolYearLabel: selectedYear.label,
+                issuedAt: reportPayload.certificates[0]?.issuedAt || null,
+                certificates: reportPayload.certificates,
+              });
+            }
+          } else {
+            const pReport = await buildChildReportData(db, selectedChild, selectedYear, p, {
+              includePrivateNotes: false,
+              onlySentToParent: true,
+            });
+            if ((pReport.certificates || []).length > 0) {
+              certificateHistory.push({
+                periodId: p.id,
+                periodCode: p.code,
+                periodNameAr: p.nameAr,
+                periodNameFr: p.nameFr,
+                schoolYearLabel: selectedYear.label,
+                issuedAt: pReport.certificates[0]?.issuedAt || null,
+                certificates: pReport.certificates,
+              });
+            }
+          }
+        }
+
         sendJson(res, 200, {
           ...reportPayload,
+          certificateHistory,
           periodComparison,
           feedback: existingFeedback
             ? {

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
+  Award,
   BookOpen,
   Calendar,
   Download,
@@ -380,12 +381,49 @@ export function OfficialParentPortalPage() {
               </button>
             ))}
           </div>
+
+          {/* شريط تنقّل سريع وأنيق داخل فضاء ولي الأمر */}
+          <div className="flex flex-wrap items-center gap-2 border-t border-sage-200/70 pt-3 text-xs font-bold">
+            <a
+              href="#parent-summary"
+              className="inline-flex items-center gap-1.5 rounded-xl border border-sage-200 bg-white px-3 py-1.5 text-emerald-deep transition hover:border-emerald-brand hover:bg-emerald-soft/40"
+            >
+              <Sparkles className="h-3.5 w-3.5 text-emerald-brand" />
+              <span>ملخص المكتسبات</span>
+            </a>
+            <a
+              href="#parent-certificates"
+              className="inline-flex items-center gap-1.5 rounded-xl border border-[#F5B8C6] bg-[#FDF2F4] px-3 py-1.5 text-[#7A1C32] transition hover:bg-[#FCE7EB]"
+            >
+              <Award className="h-3.5 w-3.5" />
+              <span>
+                الشهادات التقديرية
+                {data.certificates && data.certificates.length > 0
+                  ? ` (${data.certificates.length})`
+                  : ''}
+              </span>
+            </a>
+            <a
+              href="#parent-evaluation-details"
+              className="inline-flex items-center gap-1.5 rounded-xl border border-sage-200 bg-white px-3 py-1.5 text-emerald-deep transition hover:border-emerald-brand hover:bg-emerald-soft/40"
+            >
+              <BookOpen className="h-3.5 w-3.5 text-[#0284C7]" />
+              <span>استمارة التقييم والمجالات</span>
+            </a>
+            <a
+              href="#parent-duas-feedback"
+              className="inline-flex items-center gap-1.5 rounded-xl border border-sage-200 bg-white px-3 py-1.5 text-emerald-deep transition hover:border-emerald-brand hover:bg-emerald-soft/40"
+            >
+              <Heart className="h-3.5 w-3.5 text-[#7A1C32]" />
+              <span>أدعية الأطفال والانطباع</span>
+            </a>
+          </div>
         </div>
       </section>
 
       {/* الملخص العام */}
       {sum && (
-        <section className="mt-4 rounded-2xl border border-sage-200 bg-sage-50/70 p-5">
+        <section id="parent-summary" className="mt-4 scroll-mt-20 rounded-2xl border border-sage-200 bg-sage-50/70 p-5">
           <h2 className="flex items-center gap-2 text-sm font-bold text-emerald-deep">
             <Sparkles className="h-4 w-4 text-emerald-brand" />
             ملخص عام عن مكتسبات طفلكم
@@ -469,6 +507,39 @@ export function OfficialParentPortalPage() {
         </section>
       )}
 
+      {/* الشهادات التقديرية التربوية للطفل المرتبطة بالاستمارة والدورة + أرشيف الدورات السابقة */}
+      <div id="parent-certificates" className="no-print scroll-mt-20">
+        {(data.certificates && data.certificates.length > 0) ||
+        (data.certificateHistory && data.certificateHistory.length > 0) ? (
+          <ChildCertificatesSection
+            institution={data.institution}
+            childName={child.fullName}
+            levelNameFr={child.levelNameFr}
+            classCode={child.classCode}
+            schoolYearLabel={data.activeSchoolYear.label}
+            periodLabelAr={
+              data.periods.find((p) => p.id === data.selectedPeriodId)?.nameAr || ''
+            }
+            periodLabelFr={
+              data.periods.find((p) => p.id === data.selectedPeriodId)?.nameFr || ''
+            }
+            certificates={data.certificates || []}
+            certificateHistory={data.certificateHistory}
+            onNotify={(msg, tone) => notify(msg, tone)}
+          />
+        ) : (
+          <section className="mt-5 rounded-2xl border border-dashed border-sage-300 bg-white p-5 text-center">
+            <Award className="mx-auto h-7 w-7 text-sage-400" />
+            <h2 className="mt-2 text-sm font-bold text-emerald-deep">
+              شهادة الطفل التقديرية لهذه الدورة
+            </h2>
+            <p className="mt-1 text-xs text-slate-500">
+              ستظهر الشهادة التربوية الخاصة بطفلكم هنا تلقائياً فور مصادقة الإدارة على استمارة التقييم وإرسالها إليكم.
+            </p>
+          </section>
+        )}
+      </div>
+
       {/* مقارنة تطور الطفل عبر الفترات الثلاث عند توفر أكثر من فترة مقوّمة */}
       {hasMultiPeriod && comp && (
         <section className="mt-4 rounded-2xl border border-sage-200 bg-white p-5 shadow-xs">
@@ -531,7 +602,7 @@ export function OfficialParentPortalPage() {
       )}
 
       {/* المحاور المقوّمة بلغة كل تخصص واتجاهه الصحيح */}
-      <div className="mt-5 space-y-5">
+      <div id="parent-evaluation-details" className="mt-5 scroll-mt-20 space-y-5">
         {SPECIALTIES.map((sp) => {
           const section = data.sections.find((s) => s.specialty === sp.code);
           if (!section || section.domains.length === 0) return null;
@@ -784,29 +855,8 @@ export function OfficialParentPortalPage() {
         </section>
       )}
 
-      {/* الشهادات التقديرية الذكية للطفل بناءً على نتائج تقييمه الفعلية */}
-      {data.certificates && data.certificates.length > 0 && (
-        <div className="no-print">
-          <ChildCertificatesSection
-            institution={data.institution}
-            childName={child.fullName}
-            levelNameFr={child.levelNameFr}
-            classCode={child.classCode}
-            schoolYearLabel={data.activeSchoolYear.label}
-            periodLabelAr={
-              data.periods.find((p) => p.id === data.selectedPeriodId)?.nameAr || ''
-            }
-            periodLabelFr={
-              data.periods.find((p) => p.id === data.selectedPeriodId)?.nameFr || ''
-            }
-            certificates={data.certificates}
-            onNotify={(msg, tone) => notify(msg, tone)}
-          />
-        </div>
-      )}
-
       {/* قسم أدعية الأطفال اليومية والقرآنية */}
-      <div className="no-print mt-6">
+      <div id="parent-duas-feedback" className="no-print mt-6 scroll-mt-20">
         <ChildrenDuasSection compact />
       </div>
 

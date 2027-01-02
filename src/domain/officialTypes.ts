@@ -443,6 +443,7 @@ export type CompletionStatusCode =
 export interface ChildCertificateDto {
   id: string;
   code:
+    | 'encouragement'
     | 'autonomy'
     | 'perseverance'
     | 'patience'
@@ -451,6 +452,7 @@ export interface ChildCertificateDto {
     | 'communication'
     | 'logical_thinking'
     | 'cooperation';
+  isPrimary?: boolean;
   titleAr: string;
   titleFr: string;
   messageAr: string;
@@ -459,6 +461,22 @@ export interface ChildCertificateDto {
   reasonFr: string;
   accentColor: string;
   scorePercent: number;
+  periodId?: string | null;
+  periodNameAr?: string;
+  periodNameFr?: string;
+  schoolYearId?: string | null;
+  schoolYearLabel?: string;
+  issuedAt?: string | null;
+}
+
+export interface ChildPeriodCertificateArchiveDto {
+  periodId: string;
+  periodCode: string;
+  periodNameAr: string;
+  periodNameFr: string;
+  schoolYearLabel: string;
+  issuedAt: string | null;
+  certificates: ChildCertificateDto[];
 }
 
 export interface ReportContributorDto {
@@ -906,6 +924,7 @@ export interface ParentPortalResponse {
   feedback?: ParentFeedbackDto | null;
   contributors: ReportContributorDto[];
   certificates?: ChildCertificateDto[];
+  certificateHistory?: ChildPeriodCertificateArchiveDto[];
   completion?: {
     status: CompletionStatusCode;
     labelFr: string;

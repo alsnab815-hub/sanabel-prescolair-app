@@ -1534,31 +1534,51 @@ function buildChildCertificateMarkup(params: {
   const isAr = lang === 'ar';
   const dir = isAr ? 'rtl' : 'ltr';
   const accent = certificate.accentColor || '#7A1C32';
-  const dateStr = new Date().toLocaleDateString(isAr ? 'ar-MA' : 'fr-FR', {
+  const issuedDateObj = certificate.issuedAt ? new Date(certificate.issuedAt) : new Date();
+  const dateStr = issuedDateObj.toLocaleDateString(isAr ? 'ar-MA' : 'fr-FR', {
     year: 'numeric',
     month: 'long',
     day: 'numeric',
   });
 
-  const heading = isAr ? 'شهادة تقديرية' : "Certificat d'Encouragement";
+  const heading = isAr ? 'شهادة تقديرية تربوية' : "Certificat Pédagogique d'Encouragement";
   const subHeading = isAr ? certificate.titleAr : certificate.titleFr;
   const presentedTo = isAr
     ? 'تُمنح بكل فخر واعتزاز للطفل(ة) المتألق(ة):'
     : 'Décerné avec grande fierté à l’élève :';
   const bodyMessage = isAr ? certificate.messageAr : certificate.messageFr;
   const reasonText = isAr ? certificate.reasonAr : certificate.reasonFr;
+  const resolvedPeriodAr = certificate.periodNameAr || periodLabelAr;
+  const resolvedPeriodFr = certificate.periodNameFr || periodLabelFr;
   const levelLine = isAr
-    ? `المستوى: ${levelNameFr} — القسم: ${classCode} • ${periodLabelAr} (${schoolYearLabel})`
-    : `Niveau : ${levelNameFr} — Classe : ${classCode} • ${periodLabelFr} (${schoolYearLabel})`;
+    ? `المستوى: ${levelNameFr} — القسم: ${classCode} • ${resolvedPeriodAr} (${schoolYearLabel})`
+    : `Niveau : ${levelNameFr} — Classe : ${classCode} • ${resolvedPeriodFr} (${schoolYearLabel})`;
   const dirSigLabel = isAr ? 'إدارة المؤسسة' : 'La Direction';
-  const dateLabel = isAr ? `حُرّر بتاريخ: ${dateStr}` : `Fait le : ${dateStr}`;
+  const dateLabel = isAr ? `تاريخ الإصدار: ${dateStr}` : `Date de délivrance : ${dateStr}`;
 
-  return `<div dir="${dir}" style="width:1040px;height:735px;background:#FFFDF9;padding:24px;box-sizing:border-box;font-family:${isAr ? "'Noto Sans Arabic','Cairo','Segoe UI',Tahoma,sans-serif" : "'Inter','Segoe UI',Arial,sans-serif"};position:relative;">
+  const cornerStarsSvg = `<svg width="42" height="42" viewBox="0 0 42 42" fill="none" xmlns="http://www.w3.org/2000/svg">
+    <path d="M16 4L18.4 11.2L26 13.5L18.4 15.8L16 23L13.6 15.8L6 13.5L13.6 11.2L16 4Z" fill="#F59E0B" fill-opacity="0.72"/>
+    <path d="M32 21L33.5 25.5L38 27L33.5 28.5L32 33L30.5 28.5L26 27L30.5 25.5L32 21Z" fill="#0284C7" fill-opacity="0.55"/>
+    <circle cx="9" cy="31" r="2.6" fill="#7A1C32" fill-opacity="0.35"/>
+  </svg>`;
+
+  const medalRibbonSvg = `<svg width="44" height="44" viewBox="0 0 48 48" fill="none" xmlns="http://www.w3.org/2000/svg" style="display:block;margin:0 auto 4px;">
+    <path d="M17 29L13 44L20 40.5L23.5 45L25 31" fill="#0284C7" fill-opacity="0.85"/>
+    <path d="M31 29L35 44L28 40.5L24.5 45L23 31" fill="#7A1C32" fill-opacity="0.9"/>
+    <circle cx="24" cy="20" r="14" fill="#FEF3C7" stroke="#F59E0B" stroke-width="2.5"/>
+    <path d="M24 11.5L26.5 16.8L32.3 17.5L28 21.4L29.1 27.1L24 24.3L18.9 27.1L20 21.4L15.7 17.5L21.5 16.8L24 11.5Z" fill="#F59E0B"/>
+  </svg>`;
+
+  return `<div dir="${dir}" style="width:1040px;height:735px;background:#FFFDF9;padding:22px;box-sizing:border-box;font-family:${isAr ? "'Noto Sans Arabic','Cairo','Segoe UI',Tahoma,sans-serif" : "'Inter','Segoe UI',Arial,sans-serif"};position:relative;">
     <!-- الإطار الخارجي المزدوج المزخرف -->
-    <div style="width:100%;height:100%;border:6px double #7A1C32;border-radius:18px;padding:12px;box-sizing:border-box;background:linear-gradient(135deg,#FFFDF9 0%,#FDF2F4 50%,#F0F9FF 100%);position:relative;">
-      <div style="width:100%;height:100%;border:2px solid #0284C7;border-radius:12px;padding:28px 42px;box-sizing:border-box;background:rgba(255,255,255,0.94);display:flex;flex-direction:column;justify-content:space-between;text-align:center;">
+    <div style="width:100%;height:100%;border:6px double #7A1C32;border-radius:20px;padding:11px;box-sizing:border-box;background:linear-gradient(135deg,#FFFDF9 0%,#FDF2F4 48%,#F0F9FF 100%);position:relative;">
+      <div style="width:100%;height:100%;border:2px solid #0284C7;border-radius:13px;padding:24px 40px;box-sizing:border-box;background:rgba(255,255,255,0.95);display:flex;flex-direction:column;justify-content:space-between;text-align:center;position:relative;overflow:hidden;">
+        <!-- نجوم وعناصر زخرفية طفولية خفيفة في الزوايا -->
+        <div style="position:absolute;top:10px;right:12px;pointer-events:none;">${cornerStarsSvg}</div>
+        <div style="position:absolute;top:10px;left:12px;transform:scaleX(-1);pointer-events:none;">${cornerStarsSvg}</div>
+
         <!-- الترويسة والشعار -->
-        <div style="display:flex;align-items:center;justify-content:space-between;border-bottom:2px solid #F8DCE2;padding-bottom:14px;">
+        <div style="display:flex;align-items:center;justify-content:space-between;border-bottom:2px solid #F8DCE2;padding-bottom:12px;position:relative;z-index:1;">
           <div style="display:flex;align-items:center;gap:12px;text-align:${isAr ? 'right' : 'left'};">
             ${renderLogoHtml(inst, 62)}
             <div>
@@ -1567,48 +1587,49 @@ function buildChildCertificateMarkup(params: {
             </div>
           </div>
           <div style="display:inline-flex;align-items:center;gap:8px;background:#FDF2F4;border:1.5px solid #F5B8C6;border-radius:999px;padding:6px 16px;font-size:12px;font-weight:800;color:#7A1C32;">
-            ★ ${esc(schoolYearLabel)} ★
+            ★ ${esc(isAr ? resolvedPeriodAr : resolvedPeriodFr)} • ${esc(schoolYearLabel)} ★
           </div>
         </div>
 
         <!-- العنوان والوسام واسم الطفل -->
-        <div style="padding:10px 0;">
-          <div style="font-size:15px;font-weight:800;letter-spacing:${isAr ? '0' : '1.5px'};color:#0369A1;text-transform:uppercase;">
+        <div style="padding:4px 0;position:relative;z-index:1;">
+          ${medalRibbonSvg}
+          <div style="font-size:14.5px;font-weight:800;letter-spacing:${isAr ? '0' : '1.4px'};color:#0369A1;text-transform:uppercase;">
             ${esc(heading)}
           </div>
-          <div style="margin:8px auto 0;display:inline-block;background:${esc(accent)};color:#ffffff;padding:8px 28px;border-radius:999px;font-size:24px;font-weight:800;box-shadow:0 4px 12px rgba(15,23,42,0.12);">
+          <div style="margin:6px auto 0;display:inline-block;background:${esc(accent)};color:#ffffff;padding:8px 28px;border-radius:999px;font-size:23px;font-weight:800;box-shadow:0 4px 12px rgba(15,23,42,0.12);">
             ${esc(subHeading)}
           </div>
 
-          <div style="margin-top:18px;font-size:14px;color:#475569;font-weight:600;">
+          <div style="margin-top:14px;font-size:13.5px;color:#475569;font-weight:600;">
             ${esc(presentedTo)}
           </div>
-          <div style="margin-top:8px;font-size:34px;font-weight:900;color:#5C1224;letter-spacing:0.3px;">
+          <div style="margin-top:6px;font-size:33px;font-weight:900;color:#5C1224;letter-spacing:0.3px;">
             <span dir="auto">${esc(childName)}</span>
           </div>
-          <div style="margin-top:6px;font-size:12.5px;font-weight:700;color:#0369A1;">
+          <div style="margin-top:5px;font-size:12.5px;font-weight:700;color:#0369A1;">
             ${esc(levelLine)}
           </div>
 
-          <div style="margin:18px auto 0;max-width:780px;background:#F8FAFC;border:1.5px solid #BAE6FD;border-radius:14px;padding:16px 22px;">
+          <div style="margin:14px auto 0;max-width:790px;background:linear-gradient(180deg,#F8FAFC,#F0F9FF);border:1.5px solid #BAE6FD;border-radius:14px;padding:15px 22px;">
             <div style="font-size:15.5px;line-height:1.75;font-weight:700;color:#1E293B;">
               ${esc(bodyMessage)}
             </div>
-            <div style="margin-top:8px;font-size:12px;font-weight:700;color:${esc(accent)};">
+            <div style="margin-top:7px;font-size:11.8px;font-weight:700;color:${esc(accent)};">
               ★ ${esc(reasonText)} ★
             </div>
           </div>
         </div>
 
-        <!-- التذييل والتوقيع -->
-        <div style="display:flex;align-items:flex-end;justify-content:space-between;border-top:1.5px dashed #CBD5E1;padding-top:14px;font-size:12px;color:#475569;">
+        <!-- التذييل وتاريخ الإصدار والتوقيع -->
+        <div style="display:flex;align-items:flex-end;justify-content:space-between;border-top:1.5px dashed #CBD5E1;padding-top:12px;font-size:12px;color:#475569;position:relative;z-index:1;">
           <div style="text-align:${isAr ? 'right' : 'left'};">
-            <div style="font-weight:700;color:#334155;">${esc(dateLabel)}</div>
+            <div style="font-weight:800;color:#334155;">${esc(dateLabel)}</div>
             ${inst.address ? `<div style="font-size:11px;color:#64748B;margin-top:2px;">${esc(inst.address)}</div>` : ''}
           </div>
           <div style="text-align:center;min-width:190px;">
             <div style="font-weight:800;color:#5C1224;font-size:13px;">${esc(dirSigLabel)}</div>
-            <div style="margin-top:22px;border-bottom:1.5px solid #94A3B8;width:170px;margin-left:auto;margin-right:auto;"></div>
+            <div style="margin-top:20px;border-bottom:1.5px solid #94A3B8;width:170px;margin-left:auto;margin-right:auto;"></div>
           </div>
         </div>
       </div>

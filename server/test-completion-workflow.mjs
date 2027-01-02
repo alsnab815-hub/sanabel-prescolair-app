@@ -666,6 +666,27 @@ try {
     403
   );
 
+  // قبل إرسال الإدارة للاستمارة: ولي الأمر لا يرى أي شهادة تقديرية
+  const p3BeforeSend = await api('/api/parent/portal', { token: p3Tok });
+  assert.equal(p3BeforeSend.status, 200);
+  assert.equal(
+    (p3BeforeSend.json.certificates || []).length,
+    0,
+    'Certificates must NOT appear to parent before Admin validates and sends the assessment'
+  );
+
+  assert.equal(
+    (await api(`/api/admin/assessments/${rAr3.json.assessment.id}/validate`, { method: 'POST', token: adminToken })).status,
+    200
+  );
+  assert.equal(
+    (await api(`/api/admin/assessments/${rFr3.json.assessment.id}/validate`, { method: 'POST', token: adminToken })).status,
+    200
+  );
+  assert.equal(
+    (await api(`/api/admin/assessments/${rEng3.json.assessment.id}/validate`, { method: 'POST', token: adminToken })).status,
+    200
+  );
   assert.equal(
     (await api(`/api/admin/assessments/${rCor3.json.assessment.id}/validate`, { method: 'POST', token: adminToken })).status,
     200
@@ -681,21 +702,31 @@ try {
   assert.equal(corSecP3.evaluated, true);
   assert.ok(corSecP3.teacherSignatureDataUrl, 'Signed teacher signature must appear in final parent report');
   assert.ok(corSecP3.teacherSignedAt, 'Signature timestamp must appear in final parent report');
+  assert.ok(
+    Array.isArray(p3BeforeDel.json.certificates) &&
+      p3BeforeDel.json.certificates.some((c) => c.isPrimary && c.periodId === p1.id && c.issuedAt),
+    'Parent portal must automatically receive the period-linked primary certificate once sent'
+  );
+  assert.equal(
+    (p3BeforeDel.json.certificateHistory || []).length,
+    1,
+    'Certificate archive must record Period 1 certificate'
+  );
 
-  // التحقق من توليد الشهادات التقديرية الذكية للطفل بناءً على نتائجه الفعلية فقط
+  // التحقق من توليد الشهادات التقديرية الذكية للطفل بناءً على الاستمارات المعتمدة فعلياً فقط
   const adminRepCh3 = await api(`/api/admin/reports/child?childId=${ch3.json.id}&periodId=${p1.id}`, {
     token: adminToken,
   });
   assert.equal(adminRepCh3.status, 200);
   assert.ok(
     Array.isArray(adminRepCh3.json.certificates) && adminRepCh3.json.certificates.length >= 4,
-    'Child with mastered evaluations across domains must earn personalized certificates'
+    'Child with mastered validated evaluations across domains must earn personalized certificates'
   );
   assert.ok(
     adminRepCh3.json.certificates.every((c) => c.messageAr.includes('عمر السعدي') && c.messageFr.includes('عمر السعدي')),
     'Every certificate must carry the child full name in both Arabic and French'
   );
-  // طفل بدون تقييمات في الفترة الثانية -> 0 شهادات (منع التخمين)
+  // طفل بدون تقييمات في الفترة الثانية -> 0 شهادات (لا تُصدر شهادة قبل التقييم والاعتماد)
   const adminRepCh3Empty = await api(`/api/admin/reports/child?childId=${ch3.json.id}&periodId=${p2Test.id}`, {
     token: adminToken,
   });
@@ -704,6 +735,52 @@ try {
     (adminRepCh3Empty.json.certificates || []).length,
     0,
     'Child with no evaluations must earn 0 certificates (no guessing)'
+  );
+
+  // اختبار حصول كل طفل على شهادة تشجيعية حتى لو كانت جميع مهاراته «غير مكتسبة» + حفظ شهادات الدورتين P1 وP2 معاً
+  const eng1AllNotAcquired = buildAllSkillResults(eng1Ws.json, 'Anglais', 'MS', 'not_acquired');
+  const ch1P2Save = await api('/api/teacher/assessments', {
+    method: 'POST',
+    token: eng1Token,
+    body: {
+      childId: ch1.json.id,
+      periodId: p2Test.id,
+      specialty: 'Anglais',
+      results: eng1AllNotAcquired,
+      signatureDataUrl: TEST_PNG_SIG,
+      submitForValidation: true,
+    },
+  });
+  assert.equal(ch1P2Save.status, 200);
+  assert.equal(
+    (await api(`/api/admin/assessments/${ch1P2Save.json.assessment.id}/validate`, { method: 'POST', token: adminToken })).status,
+    200
+  );
+  assert.equal(
+    (await api(`/api/admin/assessments/${ch1P2Save.json.assessment.id}/send-to-parent`, { method: 'POST', token: adminToken })).status,
+    200
+  );
+  const p1Cred = ch1.json.generatedCredentials;
+  const p1Tok = (
+    await api('/api/auth/login', {
+      method: 'POST',
+      body: { identifier: p1Cred.username, password: p1Cred.temporaryPassword },
+    })
+  ).json.token;
+  const ch1P2Portal = await api(`/api/parent/portal?periodId=${p2Test.id}`, { token: p1Tok });
+  assert.equal(ch1P2Portal.status, 200);
+  assert.equal(
+    ch1P2Portal.json.certificates.length,
+    1,
+    'Child with all not_acquired skills still earns 1 honest encouraging certificate without false mastery claims'
+  );
+  assert.equal(ch1P2Portal.json.certificates[0].code, 'encouragement');
+  assert.equal(ch1P2Portal.json.certificates[0].isPrimary, true);
+  assert.equal(ch1P2Portal.json.certificates[0].periodId, p2Test.id);
+  assert.equal(
+    (ch1P2Portal.json.certificateHistory || []).length,
+    2,
+    'Certificate history must preserve Period 1 certificate alongside new Period 2 certificate'
   );
 
   // منع المربية من حذف الاستمارة بعد إرسالها لولي الأمر (403)، بينما الإدارة تستطيع حذفها نهائياً وتختفي من جميع الواجهات
