@@ -37,6 +37,7 @@ import {
 } from '../reports/officialPdfBuilder';
 import { ChildrenDuasSection } from '../duas/ChildrenDuasSection';
 import { ChildCertificatesSection } from '../certificates/ChildCertificatesSection';
+import { ChildPedagogicalInsights } from './ChildPedagogicalInsights';
 import { AnnouncementsBanner } from '../announcements/AnnouncementsBanner';
 import { OfficialInstitutionStamp } from '../../components/ui/OfficialInstitutionStamp';
 import { Button } from '../../components/ui/Primitives';
@@ -550,6 +551,12 @@ export function OfficialParentPortalPage() {
           </section>
         )}
       </div>
+
+      {/* الرؤى التربوية: رادار المجالات الثمانية + جاهزية GS للابتدائي + خطة الدعم المنزلية */}
+      <ChildPedagogicalInsights
+        insights={data.pedagogicalInsights}
+        childName={child.fullName}
+      />
 
       {/* مقارنة تطور الطفل عبر الفترات الثلاث عند توفر أكثر من فترة مقوّمة */}
       {hasMultiPeriod && comp && (

@@ -483,6 +483,53 @@ export interface ChildCertificateDto {
   issuedAt?: string | null;
 }
 
+export interface ChildRadarAxisDto {
+  domainIndex: number;
+  shortLabelAr: string;
+  shortLabelFr: string;
+  titleAr: string;
+  titleFr: string;
+  evaluatedCount: number;
+  acquiredCount: number;
+  percent: number | null;
+}
+
+export interface ChildSupportPlanItemDto {
+  id: string;
+  domainIndex: number;
+  domainTitleAr: string;
+  domainTitleFr: string;
+  activityTitleAr: string;
+  activityTitleFr: string;
+  homeTipAr: string;
+  homeTipFr: string;
+  frequencyAr: string;
+  relatedSkills: string[];
+}
+
+export interface ChildGsReadinessPillarDto {
+  key: 'autonomy' | 'literacy' | 'logic' | 'social';
+  labelAr: string;
+  labelFr: string;
+  evaluatedCount: number;
+  percent: number | null;
+}
+
+export interface ChildGsReadinessDto {
+  overallPercent: number;
+  levelLabelAr: string;
+  levelLabelFr: string;
+  summaryAr: string;
+  summaryFr: string;
+  pillars: ChildGsReadinessPillarDto[];
+}
+
+export interface ChildPedagogicalInsightsDto {
+  radarAxes: ChildRadarAxisDto[];
+  supportPlan: ChildSupportPlanItemDto[];
+  gsReadiness: ChildGsReadinessDto | null;
+}
+
 export interface ChildPeriodCertificateArchiveDto {
   periodId: string;
   periodCode: string;
@@ -939,6 +986,7 @@ export interface ParentPortalResponse {
   contributors: ReportContributorDto[];
   certificates?: ChildCertificateDto[];
   certificateHistory?: ChildPeriodCertificateArchiveDto[];
+  pedagogicalInsights?: ChildPedagogicalInsightsDto | null;
   completion?: {
     status: CompletionStatusCode;
     labelFr: string;

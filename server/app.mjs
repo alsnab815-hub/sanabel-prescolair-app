@@ -846,6 +846,296 @@ function computeChildCertificates(
   return certs;
 }
 
+const EIGHT_DOMAINS_META = [
+  {
+    idx: 1,
+    shortLabelAr: 'الاستقلالية',
+    shortLabelFr: 'Autonomie',
+    titleAr: 'السلوك المدرسي والاستقلالية',
+    titleFr: 'Comportement scolaire et autonomie',
+    activityTitleAr: 'روتين الاستقلالية اليومي',
+    activityTitleFr: "Routine quotidienne d'autonomie",
+    homeTipAr: 'اشرك الطفل في ترتيب أدواته وملابسه وحقيبته لمدة 10 دقائق يومياً مع تشجيعه على إتمام المهمة بمفرده.',
+    homeTipFr: "Impliquez l'enfant 10 min par jour dans le rangement de ses affaires en l'encourageant à terminer seul.",
+    frequencyAr: '10 دقائق يومياً لمدة أسبوعين',
+  },
+  {
+    idx: 2,
+    shortLabelAr: 'اكتشاف الذات',
+    shortLabelFr: 'Découverte',
+    titleAr: 'استكشاف الذات والمحيط',
+    titleFr: 'Découverte de soi et de son environnement',
+    activityTitleAr: 'لعبة المستكشف الصغير',
+    activityTitleFr: 'Jeu du petit explorateur',
+    homeTipAr: 'تحدّث مع الطفل حول الأشياء المحيطة به (النباتات، الفصول، الحواس) واطلب منه تسميتها ووصفها بأسلوب ممتع.',
+    homeTipFr: "Observez ensemble l'environnement (saisons, nature, sens) et invitez l'enfant à nommer et décrire ce qu'il voit.",
+    frequencyAr: '3 مرات أسبوعياً',
+  },
+  {
+    idx: 3,
+    shortLabelAr: 'التفكير المنطقي',
+    shortLabelFr: 'Logique',
+    titleAr: 'بناء أدوات التفكير الرياضي والمنطقي',
+    titleFr: 'Raisonnement mathématique et logique',
+    activityTitleAr: 'ألعاب الفرز والعدّ والترتيب',
+    activityTitleFr: 'Jeux de tri, comptage et classement',
+    homeTipAr: 'استعمل أشياء منزلية آمنة (أزرار كبيرة، مكعبات، فواكه) لفرزها حسب اللون والحجم والعدّ معاً بطريقة لعبية.',
+    homeTipFr: 'Utilisez des objets du quotidien (cubes, fruits) pour trier par couleur/taille et compter en jouant.',
+    frequencyAr: '10 دقائق • 4 مرات أسبوعياً',
+  },
+  {
+    idx: 4,
+    shortLabelAr: 'التواصل اللغوي',
+    shortLabelFr: 'Langage',
+    titleAr: 'التعبير اللغوي والتواصل',
+    titleFr: 'Expression linguistique et communication',
+    activityTitleAr: 'قصة قصيرة وحوار يومي',
+    activityTitleFr: 'Histoire courte et dialogue quotidien',
+    homeTipAr: 'اقرأ للطفل قصة قصيرة قبل النوم واطلب منه إعادة حكاية حدثين منها بجمل بسيطة، مع تسمية الصور والكلمات الجديدة.',
+    homeTipFr: "Lisez une courte histoire le soir puis demandez à l'enfant de raconter deux moments avec ses propres mots.",
+    frequencyAr: '10 دقائق كل مساء',
+  },
+  {
+    idx: 5,
+    shortLabelAr: 'الحسي والفني',
+    shortLabelFr: 'Artistique',
+    titleAr: 'السلوك الحسي الحركي والذوق الفني',
+    titleFr: 'Sensorimoteur et goût artistique',
+    activityTitleAr: 'تمارين الرسم والقصّ والخطوط',
+    activityTitleFr: 'Ateliers dessin, tracés et motricité fine',
+    homeTipAr: 'خصّص وقتاً للتلوين داخل الإطار، رسم الخطوط المستقيمة والمنحنية، وتشكيل العجين لتقوية عضلات اليد ومسك القلم.',
+    homeTipFr: 'Pratiquez le coloriage, le tracé de lignes et la pâte à modeler pour renforcer la motricité fine et la tenue du crayon.',
+    frequencyAr: '15 دقيقة • 3 مرات أسبوعياً',
+  },
+  {
+    idx: 6,
+    shortLabelAr: 'العيش المشترك',
+    shortLabelFr: 'Vivre-ensemble',
+    titleAr: 'القيم وقواعد العيش المشترك',
+    titleFr: 'Valeurs et règles du vivre-ensemble',
+    activityTitleAr: 'ألعاب الأدوار واحترام الدور',
+    activityTitleFr: 'Jeux de rôle et partage',
+    homeTipAr: 'مارسوا ألعاباً عائلية بسيطة تعتمد على انتظار الدور، استخدام عبارات اللطف (شكراً، من فضلك)، والتعاون في مهمة مشتركة.',
+    homeTipFr: 'Jouez à des jeux de société simples pour pratiquer le tour de rôle, la politesse et entraide.',
+    frequencyAr: '3 مرات أسبوعياً',
+  },
+  {
+    idx: 7,
+    shortLabelAr: 'التخطيط والتنظيم',
+    shortLabelFr: 'Organisation',
+    titleAr: 'التخطيط والتنظيم والوظائف التنفيذية',
+    titleFr: 'Planification et fonctions exécutives',
+    activityTitleAr: 'تحدي الخطوتين والتركيز',
+    activityTitleFr: 'Défi des étapes et concentration',
+    homeTipAr: 'أعطِ الطفل تعليمات بسيطة من خطوتين متتاليتين (مثلاً: ضع الكأس ثم اغسل يديك) وألعاب الذاكرة والتركيز القصيرة.',
+    homeTipFr: 'Donnez des consignes simples en 2 étapes et proposez de courts jeux de mémoire ou de puzzle.',
+    frequencyAr: '10 دقائق • 3 مرات أسبوعياً',
+  },
+  {
+    idx: 8,
+    shortLabelAr: 'الملاحظة والقدرات',
+    shortLabelFr: 'Observation',
+    titleAr: 'الملاحظة التربوية وقدرات الطفل',
+    titleFr: "Observation pédagogique et facultés",
+    activityTitleAr: 'لعبة الملاحظة والاختلافات',
+    activityTitleFr: "Jeu d'observation et des différences",
+    homeTipAr: 'شجّع الطفل على ملاحظة التفاصيل في الصور (البحث عن الاختلافات أو الأشياء المتشابهة) لتنمية الانتباه والفضول.',
+    homeTipFr: "Encouragez l'enfant à observer les détails d'une image (jeu des différences) pour stimuler son attention.",
+    frequencyAr: '10 دقائق • 3 مرات أسبوعياً',
+  },
+];
+
+function classifyDomainIndex(dom) {
+  const idMatch = String(dom.id || '').match(/^dom_(?:ar|fr)_([1-8])$/);
+  if (idMatch) return Number(idMatch[1]);
+  const hay = `${dom.titleAr || ''} ${dom.titleFr || ''}`.toLowerCase();
+  if (/استقلالي|autonomie|comportement scolaire/.test(hay)) return 1;
+  if (/استكشاف الذات|découverte de soi|environnement/.test(hay)) return 2;
+  if (/منطق|رياضي|mathématique|logique/.test(hay)) return 3;
+  if (/تعبير|تواصل|linguistique|communication/.test(hay)) return 4;
+  if (/حسي|فني|جمالي|sensorimoteur|artistique|esthétique/.test(hay)) return 5;
+  if (/قيم|عيش مشترك|valeurs|vivre-ensemble/.test(hay)) return 6;
+  if (/تخطيط|تنظيم|تنفيذ|planification|organisation|exécutive/.test(hay)) return 7;
+  if (/ملاحظة|قدرات|observation pédagogique|facultés/.test(hay)) return 8;
+  return null;
+}
+
+/**
+ * بناء الرؤى التربوية للطفل انطلاقاً من نتائجه الفعلية فقط (دون أي تخمين):
+ * 1. رادار المجالات التربوية الثمانية (Profil de l'enfant)
+ * 2. خطة دعم فردية منزلية لمدة أسبوعين للمهارات التي تحتاج مواكبة
+ * 3. مؤشر جاهزية الانتقال إلى التعليم الابتدائي (خاص بمستوى Grande Section - GS فقط)
+ */
+function computePedagogicalInsights(sections, generalSummary, levelCode) {
+  if (!generalSummary || !generalSummary.hasAnyEvaluation) return null;
+
+  const bucket = new Map();
+  for (const m of EIGHT_DOMAINS_META) {
+    bucket.set(m.idx, {
+      evaluated: 0,
+      acquired: 0,
+      weighted: 0,
+      weakSkills: [],
+    });
+  }
+
+  for (const sec of sections || []) {
+    if (!sec.evaluated) continue;
+    for (const dom of sec.domains || []) {
+      const idx = classifyDomainIndex(dom);
+      if (!idx) continue;
+      const entry = bucket.get(idx);
+      const allSkills = (dom.subdomains || []).flatMap((sd) => sd.skills || []);
+      for (const sk of allSkills) {
+        if (sk.status === 'not_evaluated') continue;
+        entry.evaluated++;
+        if (sk.status === 'acquired') {
+          entry.acquired++;
+          entry.weighted += 1;
+        } else if (sk.status === 'in_progress') {
+          entry.weighted += 0.5;
+          if (entry.weakSkills.length < 4) {
+            entry.weakSkills.push(sk.titleAr || sk.titleFr);
+          }
+        } else if (sk.status === 'not_acquired') {
+          if (entry.weakSkills.length < 4) {
+            entry.weakSkills.push(sk.titleAr || sk.titleFr);
+          }
+        }
+      }
+    }
+  }
+
+  // 1. رادار المجالات الثمانية
+  const radarAxes = EIGHT_DOMAINS_META.map((m) => {
+    const b = bucket.get(m.idx);
+    const pct = b.evaluated > 0 ? Math.round((b.weighted / b.evaluated) * 100) : null;
+    return {
+      domainIndex: m.idx,
+      shortLabelAr: m.shortLabelAr,
+      shortLabelFr: m.shortLabelFr,
+      titleAr: m.titleAr,
+      titleFr: m.titleFr,
+      evaluatedCount: b.evaluated,
+      acquiredCount: b.acquired,
+      percent: pct,
+    };
+  });
+
+  // 2. خطة الدعم الفردية التلقائية (تُبنى فقط من المجالات التي فيها مهارات غير مكتسبة أو في طور الاكتساب)
+  const supportPlan = EIGHT_DOMAINS_META.map((m) => {
+    const b = bucket.get(m.idx);
+    const pct = b.evaluated > 0 ? Math.round((b.weighted / b.evaluated) * 100) : 100;
+    return { meta: m, b, pct };
+  })
+    .filter((item) => item.b.evaluated > 0 && item.b.weakSkills.length > 0 && item.pct < 85)
+    .sort((a, b) => a.pct - b.pct)
+    .slice(0, 4)
+    .map(({ meta, b }) => ({
+      id: `plan_dom_${meta.idx}`,
+      domainIndex: meta.idx,
+      domainTitleAr: meta.titleAr,
+      domainTitleFr: meta.titleFr,
+      activityTitleAr: meta.activityTitleAr,
+      activityTitleFr: meta.activityTitleFr,
+      homeTipAr: meta.homeTipAr,
+      homeTipFr: meta.homeTipFr,
+      frequencyAr: meta.frequencyAr,
+      relatedSkills: b.weakSkills,
+    }));
+
+  // 3. مؤشر جاهزية الانتقال إلى الابتدائي (خاص بقسم Grande Section - GS فقط)
+  let gsReadiness = null;
+  if (String(levelCode || '').toUpperCase() === 'GS') {
+    const combineDomains = (indices) => {
+      let ev = 0;
+      let w = 0;
+      for (const i of indices) {
+        const b = bucket.get(i);
+        if (b) {
+          ev += b.evaluated;
+          w += b.weighted;
+        }
+      }
+      return {
+        evaluatedCount: ev,
+        percent: ev > 0 ? Math.round((w / ev) * 100) : null,
+      };
+    };
+
+    const pillars = [
+      {
+        key: 'autonomy',
+        labelAr: 'الاستقلالية والتركيز',
+        labelFr: 'Autonomie & Concentration',
+        ...combineDomains([1, 7]),
+      },
+      {
+        key: 'literacy',
+        labelAr: 'الاستعداد للقراءة والكتابة',
+        labelFr: "Préparation lecture & écriture",
+        ...combineDomains([4, 5]),
+      },
+      {
+        key: 'logic',
+        labelAr: 'التفكير المنطقي والعدّ',
+        labelFr: 'Logique & Calcul',
+        ...combineDomains([3]),
+      },
+      {
+        key: 'social',
+        labelAr: 'التواصل والاندماج الاجتماعي',
+        labelFr: 'Communication & Vie sociale',
+        ...combineDomains([6, 2]),
+      },
+    ];
+
+    const validPillars = pillars.filter((p) => p.percent !== null);
+    if (validPillars.length > 0) {
+      const overallPercent = Math.round(
+        validPillars.reduce((sum, p) => sum + p.percent, 0) / validPillars.length
+      );
+      let levelLabelAr = 'جاهزية جيدة مع مواصلة التمرّن';
+      let levelLabelFr = 'Bonne préparation — à consolider';
+      let summaryAr =
+        'يُظهر الطفل تقدّماً مشجّعاً نحو التعليم الابتدائي؛ يُنصح بمواصلة التمرّن المنزلي الهادئ على المحاور التي ما زالت في طور الاكتساب.';
+      let summaryFr =
+        "L'enfant progresse bien vers le primaire ; une consolidation régulière et ludique à la maison est recommandée.";
+
+      if (overallPercent >= 80) {
+        levelLabelAr = 'جاهز بثقة للانتقال إلى التعليم الابتدائي';
+        levelLabelFr = 'Prêt avec confiance pour le primaire';
+        summaryAr =
+          'مكتسبات متينة ومتوازنة تؤهّل الطفل للالتحاق بالسنة الأولى ابتدائي بثقة واستقلالية عالية.';
+        summaryFr =
+          "Des acquis solides et équilibrés qui préparent l'enfant à entrer en 1re année primaire avec confiance.";
+      } else if (overallPercent < 55) {
+        levelLabelAr = 'يحتاج إلى مواكبة ودعم مركّز قبل الانتقال';
+        levelLabelFr = 'Accompagnement renforcé recommandé';
+        summaryAr =
+          'يحتاج الطفل إلى مرافقة تربوية منتظمة بين المؤسسة والأسرة لتعزيز المهارات الأساسية قبل الالتحاق بالابتدائي.';
+        summaryFr =
+          'Un accompagnement régulier entre la famille et les éducatrices aidera à renforcer les bases avant le primaire.';
+      }
+
+      gsReadiness = {
+        overallPercent,
+        levelLabelAr,
+        levelLabelFr,
+        summaryAr,
+        summaryFr,
+        pillars,
+      };
+    }
+  }
+
+  return {
+    radarAxes,
+    supportPlan,
+    gsReadiness,
+  };
+}
+
 async function buildChildReportData(
   db,
   selectedChild,
@@ -1126,11 +1416,18 @@ async function buildChildReportData(
     }
   );
 
+  const pedagogicalInsights = computePedagogicalInsights(
+    sections,
+    generalSummary,
+    selectedChild.level_code
+  );
+
   return {
     institution: await getInstitutionSettings(db),
     generalSummary,
     contributors,
     certificates,
+    pedagogicalInsights,
     completion: completion
       ? {
           status: completion.status,

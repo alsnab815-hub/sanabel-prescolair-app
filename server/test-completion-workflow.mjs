@@ -459,6 +459,29 @@ try {
   });
   assert.equal(send2.status, 200);
   assert.equal(send2.json.sentCount, 2);
+
+  // التحقق من رادار المجالات الثمانية، مؤشر جاهزية GS للابتدائي، وخطة الدعم المنزلية التلقائية
+  const p2Cred = ch2.json.generatedCredentials;
+  const p2Tok = (
+    await api('/api/auth/login', {
+      method: 'POST',
+      body: { identifier: p2Cred.username, password: p2Cred.temporaryPassword },
+    })
+  ).json.token;
+  const p2Portal = await api('/api/parent/portal', { token: p2Tok });
+  assert.equal(p2Portal.status, 200);
+  assert.ok(p2Portal.json.pedagogicalInsights, 'GS child report must include pedagogicalInsights');
+  assert.equal(p2Portal.json.pedagogicalInsights.radarAxes.length, 8, 'Radar must contain all 8 pedagogical domains');
+  assert.ok(
+    p2Portal.json.pedagogicalInsights.gsReadiness &&
+      p2Portal.json.pedagogicalInsights.gsReadiness.pillars.length === 4,
+    'GS child must receive 4-pillar Primary School Readiness Bilan'
+  );
+  assert.ok(
+    p2Portal.json.pedagogicalInsights.supportPlan.length >= 1,
+    'Child with not_acquired/in_progress domains must receive tailored home support plan'
+  );
+
   console.log(`✓ [2/3] حالة مربيتين: تقدم دقيق (${expectedPctAfterFr}% -> 100%)، عرض المكتملات والمتبقيات، وفرض 100% قبل المصادقة والإرسال`);
 
   // =========================================================================

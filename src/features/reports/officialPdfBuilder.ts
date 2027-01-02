@@ -18,6 +18,7 @@ import {
   resolveOfficialLogoSrc,
   toMonochromeLogoDataUrl,
 } from './officialStamp';
+import { renderEightDomainRadarSvgHtml } from './pedagogicalRadarSvg';
 
 function esc(str: string | null | undefined): string {
   return String(str ?? '')
@@ -303,6 +304,81 @@ function buildOfficialChildReportBlocks(
         </div>
       </section>
     `);
+  }
+
+  // الكتلة 2ب: رادار المجالات الثمانية + مؤشر جاهزية GS للابتدائي + خطة الدعم المنزلية (عند توفرها)
+  const insights = report.pedagogicalInsights;
+  if (insights) {
+    const hasRadar = insights.radarAxes.some((a) => a.percent !== null);
+    if (hasRadar) {
+      const radarSvg = renderEightDomainRadarSvgHtml(insights.radarAxes, 240);
+      const gsHtml = insights.gsReadiness
+        ? `<div style="border:1px solid #BAE6FD;background:#F0F9FF;border-radius:10px;padding:9px 11px;">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;border-bottom:1px solid #BAE6FD;padding-bottom:5px;margin-bottom:6px;">
+              <div>
+                <div style="font-weight:800;font-size:9pt;color:#5C1224;">جاهزية الانتقال إلى الابتدائي (GS)</div>
+                <div dir="ltr" style="font-size:7.6pt;color:#0369A1;font-weight:700;text-align:right;">Bilan de maturité GS</div>
+              </div>
+              <span style="background:#7A1C32;color:#fff;padding:2px 9px;border-radius:999px;font-weight:800;font-size:9pt;">${insights.gsReadiness.overallPercent}%</span>
+            </div>
+            <div style="font-size:8pt;font-weight:700;color:#5C1224;margin-bottom:4px;">${esc(insights.gsReadiness.levelLabelAr)}</div>
+            <div style="font-size:7.7pt;color:#334155;line-height:1.45;margin-bottom:6px;">${esc(insights.gsReadiness.summaryAr)}</div>
+            ${insights.gsReadiness.pillars
+              .map(
+                (p) => `<div style="display:flex;justify-content:space-between;font-size:7.8pt;margin-top:3px;">
+                  <span>${esc(p.labelAr)}</span>
+                  <strong>${p.percent !== null ? `${p.percent}%` : '—'}</strong>
+                </div>`
+              )
+              .join('')}
+          </div>`
+        : `<div style="border:1px solid #e2e8f0;background:#F8FAFC;border-radius:10px;padding:9px 11px;">
+            <div style="font-weight:800;font-size:9pt;color:#5C1224;margin-bottom:6px;">ملخص نسب المجالات التربوية الثمانية</div>
+            ${insights.radarAxes
+              .map(
+                (ax) => `<div style="display:flex;justify-content:space-between;font-size:7.8pt;padding:2px 0;border-bottom:1px dashed #e2e8f0;">
+                  <span>${ax.domainIndex}. ${esc(ax.shortLabelAr)}</span>
+                  <strong>${ax.percent !== null ? `${ax.percent}%` : '—'}</strong>
+                </div>`
+              )
+              .join('')}
+          </div>`;
+
+      blocks.push(`
+        <section dir="rtl" class="avoid-break" style="margin-top:12px;border:1px solid #BAE6FD;border-radius:10px;padding:10px 12px;background:#ffffff;">
+          <div style="font-weight:800;font-size:9.6pt;color:#5C1224;margin-bottom:8px;">
+            مؤشر التوازن التربوي للطفل — Profil des 8 domaines pédagogiques
+          </div>
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;align-items:center;">
+            <div style="text-align:center;">${radarSvg}</div>
+            <div>${gsHtml}</div>
+          </div>
+        </section>
+      `);
+    }
+
+    if (insights.supportPlan.length > 0) {
+      blocks.push(`
+        <section dir="rtl" class="avoid-break" style="margin-top:12px;border:1px solid #FDBA74;background:#FFF7ED;border-radius:10px;padding:10px 12px;">
+          <div style="font-weight:800;font-size:9.6pt;color:#9A3412;margin-bottom:6px;">
+            خطة الدعم الفردية المنزلية (لمدة أسبوعين) — Plan d'accompagnement personnalisé
+          </div>
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+            ${insights.supportPlan
+              .map(
+                (sp) => `<div style="background:#ffffff;border:1px solid #FED7AA;border-radius:8px;padding:7px 9px;font-size:8pt;">
+                  <div style="display:flex;justify-content:space-between;gap:4px;font-weight:800;color:#5C1224;">
+                    <span>${esc(sp.activityTitleAr)}</span>
+                    <span style="color:#C2410C;font-size:7.3pt;">${esc(sp.frequencyAr)}</span>
+                  </div>
+                  <div style="color:#334155;margin-top:3px;line-height:1.45;">${esc(sp.homeTipAr)}</div>
+                </div>`
+              )
+              .join('')}
+          </div>
+        </section>
+      `);
+    }
   }
 
   // الكتل 3..N: كل مجال داخل كل تخصص في كتلة مستقلة لضمان توزيع نظيف ومريح على الصفحات
