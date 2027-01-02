@@ -39,6 +39,7 @@ import {
 import { ChildrenDuasSection } from '../duas/ChildrenDuasSection';
 import { ChildCertificatesSection } from '../certificates/ChildCertificatesSection';
 import { ChildPedagogicalInsights } from './ChildPedagogicalInsights';
+import { ChildTalentSpotlight } from './ChildTalentSpotlight';
 import { AssessmentReleaseCountdown } from './AssessmentReleaseCountdown';
 import { AnnouncementsBanner } from '../announcements/AnnouncementsBanner';
 import { OfficialInstitutionStamp } from '../../components/ui/OfficialInstitutionStamp';
@@ -294,6 +295,14 @@ export function OfficialParentPortalPage() {
         uiLang={uiLang}
         hasPublishedReport={Boolean(data.generalSummary?.hasAnyEvaluation)}
         childName={child.fullName}
+      />
+      <ChildTalentSpotlight
+        childId={child.id}
+        childName={child.fullName}
+        insights={data.pedagogicalInsights}
+        quranMemorizedCount={sum?.quranSummary?.memorizedCount ?? 0}
+        quranEvaluatedCount={sum?.quranSummary?.evaluatedCount ?? 0}
+        uiLang={uiLang}
       />
       {/* رسالة ترحيبية شخصية أنيقة بلمسة عاجية وذهبية ملكية قابلة للإغلاق */}
       {showWelcome && (

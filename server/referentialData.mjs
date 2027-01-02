@@ -2334,18 +2334,73 @@ export const QURAN_REFERENTIAL = [
     id: 'dom_qr_duas',
     specialty: 'Coran',
     scaleType: 'skill_3',
-    titleAr: 'الأدعية والآداب الإسلامية',
-    titleFr: 'Invocations quotidiennes (Al-Adiya)',
+    titleAr: 'الأدعية القرآنية واليومية والآداب الإسلامية',
+    titleFr: 'Invocations coraniques et quotidiennes (Al-Adiya)',
     descriptionAr:
-      'قسم مستقل لتقويم الأدعية المأثورة اليومية المناسبة لأطفال التعليم الأولي (قابل للإدارة والإضافة من طرف المدير).',
+      'تقويم حفظ وترديد الأدعية القرآنية واليومية المأثورة المناسبة لأطفال التعليم الأولي بنفس سلم التقييم المعتمد.',
     subdomains: [
       {
         id: 'sub_qr_duas_1',
-        titleAr: 'الأدعية اليومية المقررة',
-        titleFr: 'Invocations quotidiennes',
+        titleAr: 'الأدعية اليومية والقرآنية المقررة',
+        titleFr: 'Invocations quotidiennes et coraniques',
         descriptionAr:
-          'الأدعية القصيرة المرتبطة بالمواقف اليومية للطفل؛ يمكن للإدارة إضافة وتعديل الأدعية حسب البرنامج السنوي.',
-        skills: [],
+          'الأدعية القصيرة المرتبطة بالمواقف اليومية والآيات القرآنية؛ قابلة للتقييم والتعديل من طرف الإدارة والمربيات.',
+        skills: [
+          ['دعاء الاستيقاظ من النوم', 'Invocation au réveil'],
+          ['دعاء الصباح والمساء', 'Invocation du matin et du soir'],
+          ['دعاء قبل الأكل وبعده (بسم الله / الحمد لله)', 'Invocation avant et après le repas'],
+          ['دعاء دخول الخلاء والخروج منه', 'Invocation en entrant et sortant des toilettes'],
+          ['دعاء النوم (باسمك اللهم أموت وأحيا)', 'Invocation avant de dormir'],
+          ['دعاء الخروج من المنزل وركوب النقل', 'Invocation en sortant de la maison et en transport'],
+          ['دعاء طلب العلم (رب زدني علماً)', 'Invocation coranique du savoir'],
+          ['دعاء للوالدين (رب ارحمهما كما ربياني صغيراً)', 'Invocation coranique pour les parents'],
+          ['دعاء موسى عليه السلام (رب اشرح لي صدري)', 'Invocation coranique de Moussa'],
+          ['دعاء طلب العفو عند النسيان (ربنا لا تؤاخذنا)', 'Invocation coranique du pardon'],
+          ['دعاء الخير في الدنيا والآخرة (ربنا آتنا في الدنيا حسنة)', 'Invocation coranique du bien'],
+          ['دعاء الصبر والرحمة والهداية (قرآني)', 'Invocation coranique de patience et guidance'],
+        ].map(([ar, fr]) =>
+          sk(
+            ar,
+            ALL,
+            `قدرة الطفل على ترديد ${ar} واستعماله في موقفه اليومي المناسب.`,
+            `ترديد ${ar} يومياً مع الطفل في البيت بابتسامة وتشجيع.`,
+            fr
+          )
+        ),
+      },
+    ],
+  },
+  {
+    id: 'dom_qr_values',
+    specialty: 'Coran',
+    scaleType: 'skill_3',
+    titleAr: 'القيم الوطنية والدينية',
+    titleFr: 'Valeurs nationales et religieuses',
+    descriptionAr:
+      'تقويم ترسيخ القيم الوطنية المغربية والآداب الدينية والسلوك الحسن لدى الطفل في فضاء المؤسسة.',
+    subdomains: [
+      {
+        id: 'sub_qr_values_1',
+        titleAr: 'الهوية الوطنية والآداب الدينية والسلوكية',
+        titleFr: 'Identité nationale et valeurs civiques & religieuses',
+        descriptionAr:
+          'متابعة ترديد النشيد الوطني واحترام العلم وحب الوطن والتحلي بالآداب الإسلامية والقيم النبيلة.',
+        skills: [
+          ['ترديد النشيد الوطني المغربي باعتزاز وانتباه', 'Chanter l’hymne national marocain avec respect'],
+          ['احترام العلم الوطني والوقوف له بأدب', 'Respecter le drapeau national'],
+          ['حب الوطن والمحافظة على نظافة المؤسسة والبيئة', 'Aimer sa patrie et préserver la propreté'],
+          ['إلقاء التحية والاستئذان والتحدث بأدب', 'Saluer, demander la permission et parler poliment'],
+          ['احترام الوالدين والمربيات والزملاء', 'Respecter les parents, éducatrices et camarades'],
+          ['التحلي بالصدق والأمانة وروح التعاون والمشاركة', 'Faire preuve d’honnêteté, entraide et partage'],
+        ].map(([ar, fr]) =>
+          sk(
+            ar,
+            ALL,
+            `تقييم تمثّل الطفل لقيمة: ${ar} في المواقف اليومية داخل القسم والمؤسسة.`,
+            `تعزيز هذه القيمة في البيت بالقدوة الحسنة والقصص التربوية القصيرة.`,
+            fr
+          )
+        ),
       },
     ],
   },

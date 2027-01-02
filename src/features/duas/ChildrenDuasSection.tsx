@@ -79,7 +79,59 @@ const CHILDREN_DUAS: ChildDuaItem[] = [
     text: 'بِاسْمِكَ اللَّهُمَّ أَمُوتُ وَأَحْيَا',
     meaning: 'ننام باسم الله مطمئنين في حفظه ورعايته.',
   },
-  // ب. أدعية قرآنية قصيرة (3)
+  {
+    id: 'dua_leave_home',
+    title: 'دعاء الخروج من المنزل',
+    category: 'morning_evening',
+    occasionLabel: 'الخروج من المنزل',
+    text: 'بِسْمِ اللَّهِ تَوَكَّلْتُ عَلَى اللَّهِ، لَا حَوْلَ وَلَا قُوَّةَ إِلَّا بِاللَّهِ',
+    meaning: 'نتوكل على الله عند خروجنا إلى المؤسسة ليحفظنا في طريقنا.',
+  },
+  {
+    id: 'dua_riding',
+    title: 'دعاء ركوب السيارة أو النقل',
+    category: 'morning_evening',
+    occasionLabel: 'الركوب والتنقل',
+    text: 'سُبْحَانَ الَّذِي سَخَّرَ لَنَا هَٰذَا وَمَا كُنَّا لَهُ مُقْرِنِينَ',
+    meaning: 'نشكر الله على نعمة وسائل النقل ونسأله السلامة في الطريق.',
+  },
+  // ب. أدعية قرآنية قصيرة (7)
+  {
+    id: 'dua_quran_knowledge',
+    title: 'دعاء طلب العلم (قرآني)',
+    category: 'quran',
+    occasionLabel: 'دعاء قرآني',
+    text: 'رَبِّ زِدْنِي عِلْمًا',
+    meaning: 'ندعو الله أن يزيدنا علماً نافعاً وفهماً جميلاً كل يوم.',
+    isQuran: true,
+  },
+  {
+    id: 'dua_quran_parents',
+    title: 'دعاء للوالدين (قرآني)',
+    category: 'quran',
+    occasionLabel: 'دعاء قرآني',
+    text: 'رَبِّ ارْحَمْهُمَا كَمَا رَبَّيَانِي صَغِيرًا',
+    meaning: 'ندعو الله أن يرحم والدينا ويحفظهما جزاء تربيتهما ومحبتهما لنا.',
+    isQuran: true,
+  },
+  {
+    id: 'dua_quran_patience',
+    title: 'دعاء الصبر والثبات (قرآني)',
+    category: 'quran',
+    occasionLabel: 'دعاء قرآني',
+    text: 'رَبَّنَا أَفْرِغْ عَلَيْنَا صَبْرًا وَتَوَفَّنَا مُسْلِمِينَ',
+    meaning: 'نطلب من الله الصبر والهدوء والثبات في كل أعمالنا.',
+    isQuran: true,
+  },
+  {
+    id: 'dua_quran_guidance',
+    title: 'دعاء الرحمة والهداية (قرآني)',
+    category: 'quran',
+    occasionLabel: 'دعاء قرآني',
+    text: 'رَبَّنَا آتِنَا مِنْ لَدُنْكَ رَحْمَةً وَهَيِّئْ لَنَا مِنْ أَمْرِنَا رَشَدًا',
+    meaning: 'ندعو الله أن يرزقنا الرحمة والتوفيق للصواب في كل أمورنا.',
+    isQuran: true,
+  },
   {
     id: 'dua_quran_moussa',
     title: 'دعاء موسى عليه السلام',
@@ -114,7 +166,7 @@ const CATEGORIES: Array<{
   label: string;
   icon: React.ComponentType<{ className?: string }>;
 }> = [
-  { id: 'all', label: 'جميع الأدعية (11)', icon: BookHeart },
+  { id: 'all', label: `جميع الأدعية (${CHILDREN_DUAS.length})`, icon: BookHeart },
   { id: 'morning_evening', label: 'الصباح والمساء', icon: Sun },
   { id: 'food', label: 'الأكل', icon: Utensils },
   { id: 'sleep', label: 'النوم', icon: Moon },

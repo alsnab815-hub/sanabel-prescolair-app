@@ -144,8 +144,8 @@ try {
   assert.equal(ch3Res.status, 201);
 
   // إضافة مهارة في القيم الوطنية ودعاء في قسم الأدعية من طرف الإدارة
-  // المرجع المفصل: 8 مجالات عربية + 2 قرآن + 8 فرنسية + 10 إنجليزية = 28 مجالاً رئيسياً
-  assert.equal(boot0.json.domains.length, 28);
+  // المرجع المفصل: 8 مجالات عربية + 3 قرآن (السور والأدعية والقيم الوطنية والدينية) + 8 فرنسية + 10 إنجليزية = 29 مجالاً رئيسياً
+  assert.equal(boot0.json.domains.length, 29);
   const enDomains = boot0.json.domains.filter((d) => d.specialty === 'Anglais');
   const enSkills = boot0.json.skills.filter((s) => enDomains.some((d) => d.id === s.domainId));
   assert.equal(enDomains.length, 10, 'English must have exact 10 domains');
