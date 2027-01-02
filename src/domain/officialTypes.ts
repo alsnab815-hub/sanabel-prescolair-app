@@ -872,6 +872,15 @@ export interface TeacherWorkspaceResponse {
     domainTitle: string;
     notAcquiredCount: number;
   }>;
+  teachingMasterySummary?: Array<{
+    classId: string;
+    periodId: string;
+    specialty: Specialty;
+    totalEvaluated: number;
+    acquiredCount: number;
+    inProgressCount: number;
+    notAcquiredCount: number;
+  }>;
 }
 
 export interface ParentEvaluatedSkillDto {

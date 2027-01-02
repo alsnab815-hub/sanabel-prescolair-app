@@ -416,62 +416,84 @@ export function EducatorFormPage() {
       .slice(0, 3);
   }, [workspace?.weakSkillsSummary, selectedPeriodId, selectedClassFilter]);
 
-  const totalNotAcquiredInScope = useMemo(() => {
-    return (workspace?.weakSkillsSummary ?? [])
-      .filter(
-        (w) =>
-          (!selectedPeriodId || w.periodId === selectedPeriodId) &&
-          (selectedClassFilter === 'all' || w.classId === selectedClassFilter)
-      )
-      .reduce((acc, w) => acc + w.notAcquiredCount, 0);
-  }, [workspace?.weakSkillsSummary, selectedPeriodId, selectedClassFilter]);
+  // إحصاء مردودية التدريس الفعلية (نسبة إتقان الأطفال مقابل المهارات غير المكتسبة في أقسام المربية)
+  const teachingMasteryInScope = useMemo(() => {
+    const rows = (workspace?.teachingMasterySummary ?? []).filter(
+      (r) =>
+        (!selectedPeriodId || r.periodId === selectedPeriodId) &&
+        (selectedClassFilter === 'all' || r.classId === selectedClassFilter)
+    );
+    let totalEvaluated = 0;
+    let acquiredCount = 0;
+    let inProgressCount = 0;
+    let notAcquiredCount = 0;
+    for (const r of rows) {
+      totalEvaluated += r.totalEvaluated;
+      acquiredCount += r.acquiredCount;
+      inProgressCount += r.inProgressCount;
+      notAcquiredCount += r.notAcquiredCount;
+    }
+    const acquiredPct =
+      totalEvaluated > 0 ? Math.round((acquiredCount / totalEvaluated) * 100) : 0;
+    const inProgressPct =
+      totalEvaluated > 0 ? Math.round((inProgressCount / totalEvaluated) * 100) : 0;
+    const notAcquiredPct =
+      totalEvaluated > 0 ? Math.round((notAcquiredCount / totalEvaluated) * 100) : 0;
+    return {
+      totalEvaluated,
+      acquiredCount,
+      inProgressCount,
+      notAcquiredCount,
+      acquiredPct,
+      inProgressPct,
+      notAcquiredPct,
+    };
+  }, [workspace?.teachingMasterySummary, selectedPeriodId, selectedClassFilter]);
 
-  // رسالة تقييمية ومحاسبية تلقائية لأداء المربية تستند إلى النقص الفعلي والمهارات غير المكتسبة
+  // رسالة تقييمية ومحاسبية تلقائية تقيس مردودية تدريس الأطفال بناءً على المجالات المتقنة وغير المكتسبة
   const educatorPerformanceBanner = useMemo(() => {
-    if (!workspace || workspaceKpis.total === 0) return null;
-    const pct = Math.round((workspaceKpis.evaluated / workspaceKpis.total) * 100);
-    const remaining = workspaceKpis.draft + workspaceKpis.notEvaluated;
+    if (!workspace || teachingMasteryInScope.totalEvaluated === 0) return null;
+    const {
+      totalEvaluated,
+      acquiredCount,
+      notAcquiredCount,
+      acquiredPct,
+      inProgressPct,
+      notAcquiredPct,
+    } = teachingMasteryInScope;
     const weakDomNames = Array.from(
       new Set(topWeakSkillsForScope.map((w) => w.domainTitle).filter(Boolean))
     ).slice(0, 2);
+    const weakNote =
+      weakDomNames.length > 0 ? ` أبرزها في (${weakDomNames.join('، ')})` : '';
 
-    if (pct < 50) {
+    if (acquiredPct < 50 || notAcquiredPct >= 35) {
       return {
         tone: 'urgent' as const,
-        title: 'تنبيه تقييمي ومحاسبي للأداء التربوي',
-        message: `نسبة إنجازك الحالية هي ${pct}% فقط (${workspaceKpis.evaluated} من أصل ${workspaceKpis.total} طفلاً). لا يزال ${workspaceKpis.notEvaluated} طفلاً دون تقييم و${workspaceKpis.draft} مسودة غير مكتملة${
-          totalNotAcquiredInScope > 0
-            ? `، مع تسجيل ${totalNotAcquiredInScope} مهارة غير مكتسبة${weakDomNames.length > 0 ? ` أبرزها في (${weakDomNames.join('، ')})` : ''}`
-            : ''
-        }. يُرجى تحمل المسؤولية التربوية واستكمال جميع الاستمارات الناقصة في أقرب وقت.`,
+        title: `تنبيه تقييمي ومحاسبي لمردودية التدريس — نسبة إتقان الأطفال: ${acquiredPct}%`,
+        message: `تعكس نتائج أطفال أقسامك وجود تقصير تربوي يحتاج إلى تدخل عاجل: نسبة المكتسب هي ${acquiredPct}% فقط (${acquiredCount} من ${totalEvaluated} مهارة)، مقابل ${notAcquiredPct}% مهارات غير مكتسبة (${notAcquiredCount} مهارة)${weakNote}. يُرجى مراجعة منهجية التدريس وتكثيف حصص الدعم التربوي لمعالجة هذه التعثرات ورفع مستوى الأطفال.`,
       };
     }
-    if (remaining > 0) {
+    if (acquiredPct < 75) {
       return {
         tone: 'warning' as const,
-        title: 'متابعة ومحاسبة تقدّم العمل التربوي',
-        message: `أنجزتِ ${workspaceKpis.evaluated} من أصل ${workspaceKpis.total} طفلاً (${pct}%)، وما يزال متبقياً ${remaining} طفلاً (${workspaceKpis.draft} مسودة و${workspaceKpis.notEvaluated} لم يُقيَّموا بعد).${
-          totalNotAcquiredInScope > 0
-            ? ` كما توجد ${totalNotAcquiredInScope} مهارة غير مكتسبة${weakDomNames.length > 0 ? ` خصوصاً في (${weakDomNames.join('، ')})` : ''} تتطلب حصص دعم ومراجعة مع الأطفال.`
-            : ''
-        } يرجى استكمال النقص قبل إغلاق الفترة.`,
+        title: `متابعة مردودية التدريس والتحصيل — نسبة إتقان الأطفال: ${acquiredPct}%`,
+        message: `بلغت نسبة إتقان أطفال أقسامك ${acquiredPct}%، بينما ما تزال ${inProgressPct}% في طور الاكتساب و${notAcquiredPct}% غير مكتسبة (${notAcquiredCount} مهارة)${weakNote}. يُنصح بتقوية الأنشطة التطبيقية والمراجعة الجماعية في هذه المجالات لرفع مردودية التعلم.`,
       };
     }
-    if (totalNotAcquiredInScope > 0) {
+    if (notAcquiredCount > 0) {
       return {
         tone: 'support' as const,
-        title: 'إنجاز كامل 100% — مع توصية بدعم المهارات المتعثرة',
-        message: `أحسنتِ في استكمال تقييم جميع أطفال أقسامك (${workspaceKpis.total}/${workspaceKpis.total}). ومع ذلك، سُجّلت ${totalNotAcquiredInScope} مهارة غير مكتسبة${
-          weakDomNames.length > 0 ? ` أبرزها في (${weakDomNames.join('، ')})` : ''
-        }؛ يُرجى تكثيف أنشطة الدعم الجماعي لتجاوز هذه الصعوبات لدى الأطفال.`,
+        title: `مردودية تدريس جيدة (${acquiredPct}%) — مع نقاط محدودة للدعم`,
+        message: `مجهود تربوي مشرّف يعكس جودة تدريسِك: أتقن أطفال أقسامك ${acquiredPct}% من المهارات (${acquiredCount} من ${totalEvaluated}). مع ذلك تبقى ${notAcquiredCount} مهارة غير مكتسبة${weakNote} تستحق التفاتة دعم مركّزة لتحقيق التميّز الكامل.`,
       };
     }
     return {
       tone: 'excellent' as const,
-      title: 'تقدير للأداء التربوي المتميز',
-      message: `عمل متقن ومشرّف! تم استكمال جميع استمارات الأطفال بنسبة 100% بنتائج إيجابية متميزة. شكراً لالتزامك وانضباطك التربوي في مؤسسة السنابل.`,
+      title: `تقدير لمردودية التدريس المتميزة — نسبة إتقان الأطفال: ${acquiredPct}%`,
+      message: `عمل تربوي رائع يعكس إتقانكِ وتفانيكِ في تدريس الأطفال! حقق أطفال أقسامك نسبة إتقان عالية بلغت ${acquiredPct}% (${acquiredCount} من ${totalEvaluated} مهارة مكتسبة). شكراً على عطائكِ في مؤسسة السنابل.`,
     };
-  }, [workspace, workspaceKpis, topWeakSkillsForScope, totalNotAcquiredInScope]);
+  }, [workspace, teachingMasteryInScope, topWeakSkillsForScope]);
 
   const alreadyEvaluatedChildIds = useMemo(() => {
     if (!workspace || !selectedPeriodId || !selectedSpecialty) return new Set<string>();

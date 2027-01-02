@@ -4427,6 +4427,35 @@ export function createSanabelRequestHandler(dbOrRaw, options = {}) {
               }))
             : [];
 
+        const teachingMasterySummary =
+          assignedClassIds.length > 0 && assignedSpecialties.length > 0
+            ? (
+                await db.all(
+                  `SELECT a.class_id, a.period_id, a.specialty,
+                          COUNT(*) AS total_eval,
+                          SUM(CASE WHEN ar.status = 'acquired' THEN 1 ELSE 0 END) AS acquired_cnt,
+                          SUM(CASE WHEN ar.status = 'in_progress' THEN 1 ELSE 0 END) AS in_progress_cnt,
+                          SUM(CASE WHEN ar.status = 'not_acquired' THEN 1 ELSE 0 END) AS not_acquired_cnt
+                   FROM assessment_results ar
+                   JOIN assessments a ON a.id = ar.assessment_id
+                   JOIN teacher_assignments ta
+                     ON ta.class_id = a.class_id AND ta.specialty = a.specialty AND ta.teacher_id = ?
+                   WHERE a.school_year_id = ? AND ar.status != 'not_evaluated'
+                   GROUP BY a.class_id, a.period_id, a.specialty`,
+                  user.id,
+                  activeYear.id
+                )
+              ).map((r) => ({
+                classId: r.class_id,
+                periodId: r.period_id,
+                specialty: r.specialty,
+                totalEvaluated: Number(r.total_eval || 0),
+                acquiredCount: Number(r.acquired_cnt || 0),
+                inProgressCount: Number(r.in_progress_cnt || 0),
+                notAcquiredCount: Number(r.not_acquired_cnt || 0),
+              }))
+            : [];
+
         sendJson(res, 200, {
           teacher: sanitizeUser(user),
           activeSchoolYear: {
@@ -4439,6 +4468,7 @@ export function createSanabelRequestHandler(dbOrRaw, options = {}) {
           domains,
           savedAssessments,
           weakSkillsSummary,
+          teachingMasterySummary,
         });
         return;
       }
