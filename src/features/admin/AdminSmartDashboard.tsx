@@ -543,8 +543,20 @@ export function AdminSmartDashboard({
               />
             </div>
             <div className="flex items-end justify-end gap-2">
+              <Button
+                size="sm"
+                type="button"
+                variant="outline"
+                disabled={savingCfg}
+                onClick={() => {
+                  if (analytics?.alertSettings) setCfg(analytics.alertSettings);
+                  setShowThresholds(false);
+                }}
+              >
+                إلغاء
+              </Button>
               <Button size="sm" type="submit" disabled={savingCfg}>
-                حفظ المعايير
+                {savingCfg ? 'جاري الحفظ...' : 'حفظ المعايير'}
               </Button>
             </div>
           </form>

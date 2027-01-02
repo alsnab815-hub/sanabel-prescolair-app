@@ -1019,18 +1019,35 @@ export function OfficialParentPortalPage() {
             type="text"
             value={comment}
             onChange={(e) => setComment(e.target.value)}
-            placeholder="تعليق أو ملاحظة اختيارية لإدارة المؤسسة..."
+            placeholder={
+              isFr
+                ? 'Commentaire ou remarque optionnelle pour la direction...'
+                : 'تعليق أو ملاحظة اختيارية لإدارة المؤسسة...'
+            }
             className="h-10 flex-1 rounded-xl border border-sage-200 bg-ivory/60 px-3 text-xs focus:border-emerald-brand focus:bg-white focus:outline-none"
           />
-          <Button
-            size="sm"
-            variant="outline"
-            disabled={!reaction || savingFeedback}
-            onClick={() => handleSaveFeedback()}
-          >
-            <Send className="h-3.5 w-3.5" />
-            <span>حفظ التعليق</span>
-          </Button>
+          <div className="flex items-center gap-2">
+            {comment !== (data.feedback?.comment || '') && (
+              <Button
+                size="sm"
+                variant="outline"
+                type="button"
+                disabled={savingFeedback}
+                onClick={() => setComment(data.feedback?.comment || '')}
+              >
+                {isFr ? 'Annuler' : 'إلغاء'}
+              </Button>
+            )}
+            <Button
+              size="sm"
+              variant="primary"
+              disabled={!reaction || savingFeedback}
+              onClick={() => handleSaveFeedback()}
+            >
+              <Send className="h-3.5 w-3.5" />
+              <span>{isFr ? 'Enregistrer' : 'حفظ التعليق'}</span>
+            </Button>
+          </div>
         </div>
       </section>
     </main>

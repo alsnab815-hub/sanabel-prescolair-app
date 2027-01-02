@@ -225,10 +225,25 @@ export function AdminAnnouncementsPanel({
             </div>
           </div>
 
-          <div className="flex justify-end">
+          <div className="flex items-center justify-end gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              disabled={submitting || (!title.trim() && !body.trim())}
+              onClick={() => {
+                setTitle('');
+                setBody('');
+                setTargetAudience('all');
+                setTargetLevelId('');
+                setTargetClassId('');
+                setPriority('normal');
+              }}
+            >
+              إلغاء
+            </Button>
             <Button type="submit" disabled={submitting}>
               <Send className="h-3.5 w-3.5" />
-              <span>{submitting ? 'جارٍ النشر...' : 'نشر الإعلان الآن'}</span>
+              <span>{submitting ? 'جارٍ الحفظ والنشر...' : 'حفظ ونشر الإعلان'}</span>
             </Button>
           </div>
         </form>

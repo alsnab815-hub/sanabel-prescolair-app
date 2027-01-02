@@ -1138,6 +1138,58 @@ export function EducatorFormPage() {
     return null;
   }, [workspace, filteredChildrenList, selectedChildId, childEvalStatusMap]);
 
+  const handleCancelUnsavedEdits = async () => {
+    if (!selectedChildId || !selectedPeriodId || !selectedSpecialty) return;
+    if (
+      !window.confirm(
+        isPureEnglish
+          ? 'Discard unsaved changes and reload the last saved version?'
+          : primaryTeacherSpecialty === 'Français'
+            ? 'Annuler les modifications non enregistrées et recharger la dernière version sauvegardée ?'
+            : 'هل تريد إلغاء التعديلات غير المحفوظة والعودة إلى آخر نسخة محفوظة؟'
+      )
+    ) {
+      return;
+    }
+    try {
+      setLoadingForm(true);
+      const query = new URLSearchParams({
+        childId: selectedChildId,
+        periodId: selectedPeriodId,
+        specialty: selectedSpecialty,
+      }).toString();
+      const data = await apiRequest<LoadedAssessmentResponse>(
+        `/api/teacher/assessments?${query}`
+      );
+      setResults(data.results || {});
+      setGeneralNotes(data.assessment?.generalNotes || '');
+      setDifficulties(data.assessment?.difficulties || '');
+      setSupportNeeded(data.assessment?.supportNeeded || '');
+      setRecommendations(data.assessment?.recommendations || '');
+      setShareWithParent(data.assessment ? data.assessment.shareWithParent : true);
+      setLastUpdatedAt(data.assessment?.updatedAt || null);
+      setAssessmentId(data.assessment?.id || null);
+      setValidationStatus(data.assessment?.validationStatus || 'draft');
+      setAssessmentVersion(data.assessment?.version ?? null);
+      setTeacherSignatureDataUrl(data.assessment?.teacherSignatureDataUrl || null);
+      setTeacherSignedAt(data.assessment?.teacherSignedAt || null);
+      setDirtyVersion(0);
+      setAutoSaveState('idle');
+      setAutoSaveError(null);
+      notify(
+        isPureEnglish
+          ? 'Unsaved changes discarded.'
+          : primaryTeacherSpecialty === 'Français'
+            ? 'Modifications non enregistrées annulées.'
+            : 'تم إلغاء التعديلات غير المحفوظة.'
+      );
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'تعذّر استعادة النسخة المحفوظة.', 'error');
+    } finally {
+      setLoadingForm(false);
+    }
+  };
+
   const handleNextUnassessedChild = () => {
     if (!nextUnassessedChild) return;
     setSelectedChildId(nextUnassessedChild.id);
@@ -2248,6 +2300,23 @@ export function EducatorFormPage() {
                   )}
                   {!isLockedValidated && (
                     <>
+                      {dirtyVersion > 0 && (
+                        <Button
+                          variant="outline"
+                          size="md"
+                          onClick={() => void handleCancelUnsavedEdits()}
+                          disabled={saving || loadingForm}
+                          title="إلغاء التعديلات غير المحفوظة والعودة لآخر نسخة محفوظة"
+                        >
+                          <span>
+                            {isPureEnglish
+                              ? 'Cancel'
+                              : primaryTeacherSpecialty === 'Français'
+                                ? 'Annuler'
+                                : 'إلغاء'}
+                          </span>
+                        </Button>
+                      )}
                       <Button
                         variant="outline"
                         size="md"

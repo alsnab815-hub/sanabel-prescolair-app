@@ -201,15 +201,39 @@ export function InstitutionSettingsPanel({
           </div>
         </div>
 
-        <div className="flex items-center justify-between border-t border-sage-100 pt-4">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-sage-100 pt-4">
           <div className="flex items-center gap-1.5 text-xs text-slate-500">
             <Building2 className="h-4 w-4 text-sage-600" />
             <span>تنعكس التغييرات فوراً على كل الوثائق والتقارير الجديدة.</span>
           </div>
-          <Button type="submit" disabled={saving}>
-            <Save className="h-4 w-4" />
-            {saving ? 'جاري الحفظ...' : 'حفظ إعدادات المؤسسة'}
-          </Button>
+          <div className="flex items-center gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              disabled={
+                saving ||
+                (nameAr === initial.nameAr &&
+                  nameFr === initial.nameFr &&
+                  nameEn === (initial.nameEn || '') &&
+                  address === (initial.address || '') &&
+                  logoDataUrl === initial.logoDataUrl)
+              }
+              onClick={() => {
+                setNameAr(initial.nameAr);
+                setNameFr(initial.nameFr);
+                setNameEn(initial.nameEn || '');
+                setAddress(initial.address || '');
+                setLogoDataUrl(initial.logoDataUrl);
+                notify('تم إلغاء التعديلات غير المحفوظة.');
+              }}
+            >
+              إلغاء
+            </Button>
+            <Button type="submit" disabled={saving}>
+              <Save className="h-4 w-4" />
+              {saving ? 'جاري الحفظ...' : 'حفظ إعدادات المؤسسة'}
+            </Button>
+          </div>
         </div>
       </form>
     </Card>
