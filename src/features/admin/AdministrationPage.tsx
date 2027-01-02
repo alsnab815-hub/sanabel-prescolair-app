@@ -60,6 +60,7 @@ import { AdminAnnouncementsPanel } from '../announcements/AdminAnnouncementsPane
 import {
   downloadCredentialsTextFile,
   downloadOfficialChildReportPdfDirect,
+  downloadParentMeetingSheetPdfDirect,
   downloadTeachersCredentialsPdfDirect,
   printChildrenListPdf,
   printClassSummaryReportPdf,
@@ -2836,7 +2837,19 @@ export function AdministrationPage() {
                   )
                 </div>
               </div>
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <Button
+                  size="sm"
+                  variant="gold"
+                  onClick={() =>
+                    void downloadParentMeetingSheetPdfDirect(parentPreviewReport).then(() =>
+                      notify('تم تنزيل بطاقة الاجتماع الفردي مع ولي الأمر PDF بنجاح.')
+                    )
+                  }
+                >
+                  <Printer className="h-3.5 w-3.5" />
+                  <span>ورقة اجتماع ولي الأمر PDF</span>
+                </Button>
                 <Button
                   size="sm"
                   variant="primary"

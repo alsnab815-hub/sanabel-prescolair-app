@@ -721,28 +721,67 @@ export function OfficialParentPortalPage() {
         uiLang={uiLang}
       />
 
-      {/* مقارنة تطور الطفل عبر الفترات الثلاث عند توفر أكثر من فترة مقوّمة */}
-      {hasMultiPeriod && comp && (
-        <section className="mt-4 rounded-2xl border border-sage-200 bg-white p-5 shadow-xs">
-          <h2 className="flex items-center gap-2 text-sm font-bold text-emerald-deep">
-            <TrendingUp className="h-4 w-4 text-emerald-brand" />
-            تطور مكتسبات الطفل عبر الفترات الدراسية
-          </h2>
+      {/* رحلة تطور الطفل بين الدورتين عند توفر أكثر من فترة مقوّمة */}
+      {hasMultiPeriod && comp && (() => {
+        const evalSnaps = comp.periodSnapshots.filter((s) => s.evaluatedCount > 0);
+        const firstSnap = evalSnaps[0];
+        const latestSnap = evalSnaps[evalSnaps.length - 1];
+        const deltaPct =
+          firstSnap && latestSnap
+            ? latestSnap.progressPercent - firstSnap.progressPercent
+            : 0;
+        return (
+        <section className="mt-4 overflow-hidden rounded-2xl border border-[#E4D4B7] bg-white shadow-xs">
+          <div className="h-1.5 bg-gradient-to-l from-[#047857] via-[#B8862D] to-[#7A1C32]" />
+          <div className="p-5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="flex items-center gap-2 text-sm font-extrabold text-[#5C1224]">
+              <TrendingUp className="h-4 w-4 text-[#047857]" />
+              <span>
+                {isFr
+                  ? 'Parcours de progression entre les périodes'
+                  : 'رحلة تطور مكتسبات طفلكم بين الدورتين'}
+              </span>
+            </h2>
+            <div className="flex flex-wrap items-center gap-2 text-[11px] font-extrabold">
+              {deltaPct > 0 && (
+                <span className="rounded-full border border-[#6EE7B7] bg-[#ECFDF5] px-3 py-0.5 text-[#047857]">
+                  +{deltaPct}% {isFr ? 'de progression' : 'تحسّن ملحوظ'}
+                </span>
+              )}
+              {comp.newlyAcquired.length > 0 && (
+                <span className="rounded-full border border-[#E8C97E] bg-[#FBF4E4] px-3 py-0.5 text-[#8F641B]">
+                  ★ {comp.newlyAcquired.length}{' '}
+                  {isFr ? 'nouvelles compétences acquises' : 'مهارة جديدة أتقنها الطفل'}
+                </span>
+              )}
+            </div>
+          </div>
           <div className="mt-3 grid grid-cols-1 gap-2.5 sm:grid-cols-2">
             {comp.periodSnapshots.map((ps) => (
               <div
                 key={ps.periodId}
-                className="rounded-xl border border-sage-200 bg-sage-50/50 p-3 text-xs"
+                className="rounded-xl border border-[#E4D4B7] bg-[#FAF6EE]/70 p-3.5 text-xs"
               >
-                <div className="font-bold text-emerald-deep" dir="ltr">
-                  {ps.nameFr}
+                <div className="flex items-center justify-between">
+                  <span className="font-extrabold text-[#5C1224]" dir="ltr">
+                    {ps.nameFr}
+                  </span>
+                  {ps.evaluatedCount > 0 && (
+                    <span className="font-black text-[#047857] tabular-nums">
+                      {ps.progressPercent}%
+                    </span>
+                  )}
                 </div>
                 {ps.evaluatedCount === 0 ? (
                   <p className="mt-1 text-[11px] text-slate-400">لم تُقوَّم بعد</p>
                 ) : (
-                  <div className="mt-1 space-y-0.5">
-                    <div className="font-bold text-sage-700">
-                      التقدم: {ps.progressPercent}%
+                  <div className="mt-2 space-y-1.5">
+                    <div className="h-2 w-full overflow-hidden rounded-full bg-white">
+                      <div
+                        className="h-full rounded-full bg-gradient-to-l from-[#065F46] to-[#10B981]"
+                        style={{ width: `${ps.progressPercent}%` }}
+                      />
                     </div>
                     <div className="text-[11px] text-slate-600">
                       مكتسب: {ps.acquiredCount} • في طور: {ps.inProgressCount} • غير مكتسب: {ps.notAcquiredCount}
@@ -779,8 +818,10 @@ export function OfficialParentPortalPage() {
               </div>
             )}
           </div>
+          </div>
         </section>
-      )}
+        );
+      })()}
 
       {/* المحاور المقوّمة بلغة كل تخصص واتجاهه الصحيح */}
       <div id="parent-evaluation-details" className="mt-5 scroll-mt-20 space-y-5">

@@ -2485,6 +2485,155 @@ export async function downloadClassHonorBoardPdfDirect(
 }
 
 /**
+ * تنزيل «بطاقة الاجتماع الفردي مع ولي الأمر» (Fiche d'Entretien Parent — PDF A4 من صفحة واحدة).
+ */
+export async function downloadParentMeetingSheetPdfDirect(
+  report: ParentPortalResponse
+): Promise<boolean> {
+  const child = report.selectedChild;
+  if (!child) return false;
+  const [{ jsPDF }, { default: html2canvas }] = await Promise.all([
+    import('jspdf'),
+    import('html2canvas'),
+  ]);
+  const inst = report.institution;
+  const logoSrc = resolveOfficialLogoSrc(inst);
+  const monoLogo = await toMonochromeLogoDataUrl(logoSrc);
+  const todayStr = new Date().toLocaleDateString('fr-MA');
+  const selectedPeriod = report.periods.find((p) => p.id === report.selectedPeriodId);
+  const sum = report.generalSummary;
+  const strengths = (sum?.progressingDomains ?? []).slice(0, 4);
+  const supportAreas = (sum?.domainsNeedingSupport ?? []).slice(0, 4);
+
+  const host = document.createElement('div');
+  host.setAttribute('dir', 'rtl');
+  host.style.position = 'fixed';
+  host.style.left = '-10000px';
+  host.style.top = '0';
+  host.style.width = '794px';
+  host.style.minHeight = '1122px';
+  host.style.background = '#ffffff';
+  host.style.padding = '28px 30px';
+  host.style.fontFamily = '"Noto Sans Arabic", Tahoma, Arial, sans-serif';
+  host.style.color = '#14161D';
+  host.style.boxSizing = 'border-box';
+  document.body.appendChild(host);
+
+  try {
+    host.innerHTML = `
+      <div style="display:flex;align-items:center;justify-content:space-between;border-bottom:2.5px solid #7A1C32;padding-bottom:12px;margin-bottom:16px;">
+        <div style="display:flex;align-items:center;gap:12px;">
+          ${renderLogoHtml(inst, 54)}
+          <div>
+            <div style="font-size:16px;font-weight:900;color:#5C1224;">${esc(inst.nameAr)}</div>
+            <div dir="ltr" style="font-size:11px;font-weight:700;color:#8F641B;text-align:right;">${esc(inst.nameFr)}</div>
+          </div>
+        </div>
+        <div style="text-align:left;font-size:11px;color:#334155;">
+          <div><strong>السنة الدراسية:</strong> <span dir="ltr">${esc(report.activeSchoolYear.label)}</span></div>
+          <div><strong>الفترة:</strong> ${esc(selectedPeriod?.nameAr || selectedPeriod?.nameFr || '')}</div>
+          <div><strong>تاريخ اللقاء:</strong> <span dir="ltr">${esc(todayStr)}</span></div>
+        </div>
+      </div>
+
+      <div style="background:#FAF6EE;border:1.5px solid #E4D4B7;border-radius:12px;padding:12px 16px;margin-bottom:16px;text-align:center;">
+        <div style="font-size:17px;font-weight:900;color:#5C1224;">بطاقة الاجتماع الفردي مع ولي الأمر</div>
+        <div dir="ltr" style="font-size:11px;font-weight:700;color:#8F641B;margin-top:2px;">Fiche d'Entretien Individuel avec les Parents</div>
+      </div>
+
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;border:1px solid #E4D4B7;border-radius:10px;padding:12px 14px;margin-bottom:16px;font-size:12px;">
+        <div><strong>الاسم الكامل للطفل(ة):</strong> <span style="color:#5C1224;font-weight:900;">${esc(child.fullName)}</span></div>
+        <div><strong>المستوى والقسم:</strong> <span dir="ltr" style="font-weight:800;">${esc(child.levelNameFr)} — ${esc(child.classCode)}</span></div>
+        <div><strong>نسبة التقدم الإجمالية:</strong> <strong style="color:#047857;">${sum?.totalEvaluatedSkills ? `${sum.overallProgressPercent}%` : '—'}</strong></div>
+        <div><strong>ملخص المهارات:</strong> مكتسب (${sum?.acquiredCount ?? 0}) • في طور (${sum?.inProgressCount ?? 0}) • غير مكتسب (${sum?.notAcquiredCount ?? 0})</div>
+      </div>
+
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:16px;">
+        <div style="border:1.5px solid #6EE7B7;background:#ECFDF5;border-radius:10px;padding:12px;">
+          <div style="font-size:12.5px;font-weight:900;color:#047857;margin-bottom:6px;">★ أبرز نقاط القوة والتميز</div>
+          <ul style="margin:0;padding-right:18px;font-size:11.5px;line-height:1.7;color:#14161D;">
+            ${
+              strengths.length > 0
+                ? strengths.map((d) => `<li>${esc(d.titleAr)} (${d.acquiredCount}/${d.evaluatedCount})</li>`).join('')
+                : '<li>يُظهر الطفل تفاعلاً إيجابياً ومجهودات مشجعة في القسم.</li>'
+            }
+          </ul>
+        </div>
+        <div style="border:1.5px solid #E8C97E;background:#FBF4E4;border-radius:10px;padding:12px;">
+          <div style="font-size:12.5px;font-weight:900;color:#8F641B;margin-bottom:6px;">✦ مجالات المواكبة والدعم المشترك</div>
+          <ul style="margin:0;padding-right:18px;font-size:11.5px;line-height:1.7;color:#14161D;">
+            ${
+              supportAreas.length > 0
+                ? supportAreas.map((d) => `<li>${esc(d.titleAr)}</li>`).join('')
+                : '<li>مواصلة التشجيع اليومي وتعزيز الاستقلالية في البيت.</li>'
+            }
+          </ul>
+        </div>
+      </div>
+
+      <div style="margin-bottom:18px;">
+        <div style="font-size:13px;font-weight:900;color:#5C1224;margin-bottom:8px;">خطة الاتفاق التربوي المشترك بين المؤسسة والأسرة:</div>
+        <table style="width:100%;border-collapse:collapse;font-size:11.5px;">
+          <thead>
+            <tr style="background:#5C1224;color:#ffffff;">
+              <th style="padding:8px 10px;border:1px solid #5C1224;width:28%;">المحور</th>
+              <th style="padding:8px 10px;border:1px solid #5C1224;">الإجراءات المتفق عليها أثناء الاجتماع</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td style="padding:14px 10px;border:1px solid #E4D4B7;font-weight:800;background:#FAF6EE;">التزام المؤسسة والمربيات</td>
+              <td style="padding:14px 10px;border:1px solid #E4D4B7;height:58px;"></td>
+            </tr>
+            <tr>
+              <td style="padding:14px 10px;border:1px solid #E4D4B7;font-weight:800;background:#FAF6EE;">مواكبة الأسرة في البيت</td>
+              <td style="padding:14px 10px;border:1px solid #E4D4B7;height:58px;"></td>
+            </tr>
+            <tr>
+              <td style="padding:14px 10px;border:1px solid #E4D4B7;font-weight:800;background:#FAF6EE;">ملاحظات ولي الأمر وموعد التتبع</td>
+              <td style="padding:14px 10px;border:1px solid #E4D4B7;height:58px;"></td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div style="margin-top:26px;display:grid;grid-template-columns:1fr 1fr;gap:20px;align-items:end;border-top:1.5px solid #E4D4B7;padding-top:16px;">
+        <div style="text-align:center;">
+          <div style="font-size:12px;font-weight:800;color:#14161D;">توقيع ولي الأمر</div>
+          <div style="font-size:10px;color:#64748b;" dir="ltr">Signature du parent / tuteur</div>
+          <div style="margin-top:46px;border-bottom:1px dashed #94a3b8;width:75%;margin-left:auto;margin-right:auto;"></div>
+        </div>
+        <div style="text-align:center;">
+          <div style="font-size:12px;font-weight:800;color:#5C1224;margin-bottom:6px;">توقيع وخاتم إدارة المؤسسة</div>
+          ${renderOfficialStampHtml(inst, { size: 96, logoSrcOverride: monoLogo })}
+        </div>
+      </div>
+    `;
+
+    const canvas = await html2canvas(host, safeCanvasOpts('#ffffff'));
+    const pdf = new jsPDF({ orientation: 'p', unit: 'mm', format: 'a4' });
+    const pageWidth = pdf.internal.pageSize.getWidth();
+    const pageHeight = pdf.internal.pageSize.getHeight();
+    const imgH = (canvas.height * pageWidth) / canvas.width;
+    pdf.addImage(
+      canvas.toDataURL('image/png'),
+      'PNG',
+      0,
+      0,
+      pageWidth,
+      Math.min(pageHeight, imgH),
+      undefined,
+      'NONE'
+    );
+    const safeName = child.fullName.replace(/[^a-zA-Z0-9\u0600-\u06FF_-]+/g, '_');
+    savePdfReliable(pdf, `Fiche_Entretien_Parent_${safeName}.pdf`);
+    return true;
+  } finally {
+    document.body.removeChild(host);
+  }
+}
+
+/**
  * تنزيل ملف نصي مرتب (UTF-8) لبيانات دخول فردية دون الحاجة لنوافذ منبثقة.
  */
 export function downloadCredentialsTextFile(filename: string, lines: string[]): void {

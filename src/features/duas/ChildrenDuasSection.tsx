@@ -1,5 +1,5 @@
-import { useState } from 'react';
-import { BookHeart, Moon, Sparkles, Sun, Utensils } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { BookHeart, Moon, Sparkles, Square, Sun, Utensils, Volume2 } from 'lucide-react';
 
 type DuaCategory = 'all' | 'morning_evening' | 'food' | 'restroom' | 'sleep' | 'quran';
 
@@ -176,6 +176,36 @@ const CATEGORIES: Array<{
 
 export function ChildrenDuasSection({ compact = false }: { compact?: boolean }) {
   const [selectedCat, setSelectedCat] = useState<DuaCategory>('all');
+  const [speakingId, setSpeakingId] = useState<string | null>(null);
+  const canSpeak = typeof window !== 'undefined' && 'speechSynthesis' in window;
+
+  useEffect(() => {
+    return () => {
+      if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+        window.speechSynthesis.cancel();
+      }
+    };
+  }, []);
+
+  const handleToggleSpeak = (dua: ChildDuaItem) => {
+    if (!canSpeak) return;
+    if (speakingId === dua.id) {
+      window.speechSynthesis.cancel();
+      setSpeakingId(null);
+      return;
+    }
+    window.speechSynthesis.cancel();
+    const utter = new SpeechSynthesisUtterance(dua.text);
+    utter.lang = 'ar-SA';
+    utter.rate = 0.8;
+    const voices = window.speechSynthesis.getVoices();
+    const arVoice = voices.find((v) => v.lang.toLowerCase().startsWith('ar'));
+    if (arVoice) utter.voice = arVoice;
+    utter.onend = () => setSpeakingId(null);
+    utter.onerror = () => setSpeakingId(null);
+    setSpeakingId(dua.id);
+    window.speechSynthesis.speak(utter);
+  };
 
   const visibleDuas =
     selectedCat === 'all'
@@ -262,10 +292,36 @@ export function ChildrenDuasSection({ compact = false }: { compact?: boolean }) 
               </p>
             </div>
 
-            <p className="mt-2.5 text-xs leading-relaxed text-slate-600">
-              <strong className="text-emerald-deep">المعنى المبسّط:</strong>{' '}
-              {dua.meaning}
-            </p>
+            <div className="mt-2.5 flex items-end justify-between gap-2">
+              <p className="text-xs leading-relaxed text-slate-600">
+                <strong className="text-emerald-deep">المعنى المبسّط:</strong>{' '}
+                {dua.meaning}
+              </p>
+              {canSpeak && (
+                <button
+                  type="button"
+                  onClick={() => handleToggleSpeak(dua)}
+                  className={`inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-xl border px-2.5 py-1.5 text-[11px] font-extrabold transition ${
+                    speakingId === dua.id
+                      ? 'border-[#7A1C32] bg-[#7A1C32] text-white'
+                      : 'border-[#E4D4B7] bg-[#FAF6EE] text-[#5C1224] hover:bg-[#FBF4E4]'
+                  }`}
+                  title="الاستماع إلى نطق الدعاء بصوت هادئ لتسهيل الحفظ"
+                >
+                  {speakingId === dua.id ? (
+                    <>
+                      <Square className="h-3 w-3 fill-current" />
+                      <span>إيقاف</span>
+                    </>
+                  ) : (
+                    <>
+                      <Volume2 className="h-3.5 w-3.5 text-[#8F641B]" />
+                      <span>استماع</span>
+                    </>
+                  )}
+                </button>
+              )}
+            </div>
           </article>
         ))}
       </div>

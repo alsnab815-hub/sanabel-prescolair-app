@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { Award, Sparkles, Star, X } from 'lucide-react';
+import { Award, Download, Sparkles, Star, X } from 'lucide-react';
 import type { ChildPedagogicalInsightsDto } from '../../domain/officialTypes';
 
 interface DiscoveredTalent {
@@ -164,6 +164,102 @@ export function ChildTalentSpotlight({
     }
   };
 
+  const handleDownloadTalentPng = (t: DiscoveredTalent) => {
+    if (typeof document === 'undefined') return;
+    const canvas = document.createElement('canvas');
+    canvas.width = 1080;
+    canvas.height = 1080;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+
+    // خلفية عاجية فاخرة
+    ctx.fillStyle = '#FAF7F0';
+    ctx.fillRect(0, 0, 1080, 1080);
+
+    // إطار ملكي مزدوج ذهبي وعنابي
+    ctx.strokeStyle = '#7A1C32';
+    ctx.lineWidth = 14;
+    ctx.strokeRect(32, 32, 1016, 1016);
+    ctx.strokeStyle = '#B8862D';
+    ctx.lineWidth = 4;
+    ctx.strokeRect(54, 54, 972, 972);
+
+    // شريط علوي ملكي عنابي → بنفسجي → أسود لامع
+    const grad = ctx.createLinearGradient(54, 54, 1026, 310);
+    grad.addColorStop(0, '#7A1C32');
+    grad.addColorStop(0.55, '#4C1D95');
+    grad.addColorStop(1, '#14161D');
+    ctx.fillStyle = grad;
+    ctx.fillRect(54, 54, 972, 260);
+
+    ctx.textAlign = 'center';
+    ctx.fillStyle = '#E8C97E';
+    ctx.font = 'bold 28px "Noto Sans Arabic", Tahoma, Arial, sans-serif';
+    ctx.fillText('مؤسسة السنابل للتربية والتعليم الأولي', 540, 130);
+
+    ctx.fillStyle = '#FAF7F0';
+    ctx.font = 'bold 46px "Noto Sans Arabic", Tahoma, Arial, sans-serif';
+    ctx.fillText(
+      isFr ? '✦ Talent Découvert ✦' : '✦ موهبة طفلكم المكتشفة ✦',
+      540,
+      205
+    );
+
+    ctx.fillStyle = '#FBF4E4';
+    ctx.font = 'bold 24px "Segoe UI", Arial, sans-serif';
+    ctx.fillText('Institution Al-Sanabel — École Préscolaire Privée', 540, 265);
+
+    // الأيقونة والاسم والموهبة
+    ctx.font = '110px "Segoe UI Emoji", "Apple Color Emoji", sans-serif';
+    ctx.fillText(t.emoji, 540, 445);
+
+    ctx.fillStyle = '#14161D';
+    ctx.font = 'bold 48px "Noto Sans Arabic", Tahoma, Arial, sans-serif';
+    ctx.fillText(childName, 540, 535);
+
+    ctx.fillStyle = '#7A1C32';
+    ctx.font = 'bold 44px "Noto Sans Arabic", Tahoma, Arial, sans-serif';
+    ctx.fillText(isFr ? t.titleFr : t.titleAr, 540, 620);
+
+    // شارة المجال والنسبة
+    ctx.fillStyle = '#ECFDF5';
+    ctx.fillRect(220, 665, 640, 74);
+    ctx.strokeStyle = '#047857';
+    ctx.lineWidth = 3;
+    ctx.strokeRect(220, 665, 640, 74);
+    ctx.fillStyle = '#047857';
+    ctx.font = 'bold 30px "Noto Sans Arabic", Tahoma, Arial, sans-serif';
+    ctx.fillText(
+      `${isFr ? t.domainFr : t.domainAr}  •  ${t.percent}% ★`,
+      540,
+      714
+    );
+
+    // عبارة تشجيعية
+    ctx.fillStyle = '#5C1224';
+    ctx.font = 'bold 26px "Noto Sans Arabic", Tahoma, Arial, sans-serif';
+    ctx.fillText(
+      isFr
+        ? 'Félicitations ! Chaque talent mérite d’être encouragé.'
+        : 'هنيئاً لبطلنا الصغير! كل موهبة تستحق التشجيع والرعاية.',
+      540,
+      835
+    );
+
+    ctx.fillStyle = '#8F641B';
+    ctx.font = 'bold 22px Consolas, monospace';
+    ctx.fillText('sanabel-prescolair-app.vercel.app', 540, 950);
+
+    const url = canvas.toDataURL('image/png');
+    const a = document.createElement('a');
+    const safeName = childName.replace(/[^a-zA-Z0-9\u0600-\u06FF_-]+/g, '_');
+    a.href = url;
+    a.download = `Talent_${safeName}.png`;
+    document.body.appendChild(a);
+    a.click();
+    window.setTimeout(() => a.remove(), 5000);
+  };
+
   return (
     <>
       {/* بطاقة دائمة أنيقة في فضاء ولي الأمر تعرض موهبة الطفل المكتشفة */}
@@ -190,14 +286,25 @@ export function ChildTalentSpotlight({
               </h2>
             </div>
           </div>
-          <button
-            type="button"
-            onClick={() => setPopupOpen(true)}
-            className="inline-flex cursor-pointer items-center gap-1 rounded-xl border border-[#E8C97E] bg-white px-3 py-1.5 text-[11px] font-extrabold text-[#8F641B] transition hover:bg-[#FAF6EE]"
-          >
-            <Award className="h-3.5 w-3.5" />
-            <span>{isFr ? 'Voir la carte talent' : 'عرض بطاقة الموهبة'}</span>
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => handleDownloadTalentPng(primary)}
+              className="inline-flex cursor-pointer items-center gap-1 rounded-xl border border-[#047857]/35 bg-[#ECFDF5] px-3 py-1.5 text-[11px] font-extrabold text-[#047857] transition hover:bg-[#D1FAE5]"
+              title="حفظ بطاقة الموهبة كصورة PNG جاهزة للمشاركة على واتساب"
+            >
+              <Download className="h-3.5 w-3.5" />
+              <span>{isFr ? 'Image WhatsApp' : 'حفظ كصورة للمشاركة'}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setPopupOpen(true)}
+              className="inline-flex cursor-pointer items-center gap-1 rounded-xl border border-[#E8C97E] bg-white px-3 py-1.5 text-[11px] font-extrabold text-[#8F641B] transition hover:bg-[#FAF6EE]"
+            >
+              <Award className="h-3.5 w-3.5" />
+              <span>{isFr ? 'Voir la carte talent' : 'عرض بطاقة الموهبة'}</span>
+            </button>
+          </div>
         </div>
 
         <div className="mt-3.5 grid grid-cols-1 gap-3 md:grid-cols-2">
@@ -271,13 +378,23 @@ export function ChildTalentSpotlight({
                 </strong>
                 <span>{isFr ? primary.tipFr : primary.tipAr}</span>
               </div>
-              <button
-                type="button"
-                onClick={closePopup}
-                className="w-full cursor-pointer rounded-xl bg-gradient-to-l from-[#7A1C32] to-[#5C1224] px-4 py-2.5 text-xs font-extrabold text-white shadow-sm transition hover:brightness-110"
-              >
-                {isFr ? 'Merveilleux ! Découvrir la fiche complète' : 'رائع! متابعة الاطلاع على التقييم'}
-              </button>
+              <div className="flex flex-col gap-2 sm:flex-row">
+                <button
+                  type="button"
+                  onClick={() => handleDownloadTalentPng(primary)}
+                  className="inline-flex flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-xl border border-[#047857]/40 bg-[#ECFDF5] px-4 py-2.5 text-xs font-extrabold text-[#047857] transition hover:bg-[#D1FAE5]"
+                >
+                  <Download className="h-3.5 w-3.5" />
+                  <span>{isFr ? 'Télécharger en image' : 'حفظ كصورة للمشاركة'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={closePopup}
+                  className="flex-1 cursor-pointer rounded-xl bg-gradient-to-l from-[#7A1C32] to-[#5C1224] px-4 py-2.5 text-xs font-extrabold text-white shadow-sm transition hover:brightness-110"
+                >
+                  {isFr ? 'Merveilleux ! Continuer' : 'رائع! متابعة التقييم'}
+                </button>
+              </div>
             </div>
           </div>
         </div>

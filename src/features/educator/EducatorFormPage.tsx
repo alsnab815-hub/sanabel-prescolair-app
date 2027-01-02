@@ -189,6 +189,17 @@ export function EducatorFormPage() {
     validationStatus === 'validated' ||
     validationStatus === 'sent_to_parent' ||
     validationStatus === 'viewed_by_parent';
+
+  // حماية المربية من إغلاق الصفحة بالخطأ أثناء وجود تعديلات لم تُحفظ بعد
+  useEffect(() => {
+    if (isLockedValidated || dirtyVersion <= 0 || autoSaveState === 'saved') return;
+    const handleBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = '';
+    };
+    window.addEventListener('beforeunload', handleBeforeUnload);
+    return () => window.removeEventListener('beforeunload', handleBeforeUnload);
+  }, [isLockedValidated, dirtyVersion, autoSaveState]);
   const validationMeta = getValidationStatusMeta(validationStatus);
 
   const assignedLevelsList = useMemo(() => {
