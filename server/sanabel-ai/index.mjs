@@ -4,9 +4,14 @@
 import crypto from 'node:crypto';
 import { buildScopedAiContext } from './contextBuilder.mjs';
 import { generateSanabelAiReply, getActiveAiProviderInfo } from './provider.mjs';
+import {
+  classifySanabelScope,
+  STANDARD_CLARIFICATION_MESSAGE,
+  STANDARD_OUT_OF_SCOPE_MESSAGE,
+} from './scopeGuard.mjs';
 
 const burstLimiter = new Map(); // userId -> timestamps[] within last 60s
-const MAX_BURST_PER_MINUTE = 10;
+const MAX_BURST_PER_MINUTE = Number(process.env.SANABEL_AI_BURST_LIMIT || 12);
 
 const CHILD_BLOCKED_PATTERNS =
   /(عنف|سلاح|قتل|دم|مخدر|كحول|سياس|حرب|كلمة مرور|باسورد|هاتف|رقم الهاتف|عنوان المنزل|بطاقة بنكية|violence|arme|drogue|mot de passe|adresse|telephone|credit card)/i;
@@ -149,6 +154,7 @@ export async function handleSanabelAiChat(db, { user, requestedSpaceMode, messag
         reply:
           '🔒 حفاظاً على أمان قاعدة بيانات المؤسسة، لا ينفّذ **Sanabel AI** عمليات الحذف أو تعديل الحسابات أو تغيير الصلاحيات أو كلمات المرور عبر المحادثة. يمكنك تنفيذ هذه العمليات بأمان وتأكيد مباشر من لوحة الإدارة.',
         spaceMode,
+        scopeDecision: 'OUT_OF_SCOPE',
         provider: 'sanabel_guardrail',
         model: 'admin-readonly-v1',
         remainingToday: Math.max(0, dailyLimit - usedToday),
@@ -156,10 +162,49 @@ export async function handleSanabelAiChat(db, { user, requestedSpaceMode, messag
     };
   }
 
+  // Strict Domain Scope Classification (BEFORE DB context & BEFORE any LLM call)
+  const scope = classifySanabelScope(cleanMessage, spaceMode);
+  if (scope.decision === 'OUT_OF_SCOPE') {
+    return {
+      status: 200,
+      body: {
+        reply: STANDARD_OUT_OF_SCOPE_MESSAGE,
+        spaceMode,
+        scopeDecision: 'OUT_OF_SCOPE',
+        scopeReason: scope.reason,
+        provider: 'sanabel_scope_guard',
+        model: 'scope-classifier-v1',
+        usedDbContext: false,
+        remainingToday: Math.max(0, dailyLimit - usedToday),
+      },
+    };
+  }
+
+  if (scope.decision === 'NEEDS_CLARIFICATION') {
+    return {
+      status: 200,
+      body: {
+        reply: STANDARD_CLARIFICATION_MESSAGE,
+        spaceMode,
+        scopeDecision: 'NEEDS_CLARIFICATION',
+        scopeReason: scope.reason,
+        provider: 'sanabel_scope_guard',
+        model: 'scope-classifier-v1',
+        usedDbContext: false,
+        remainingToday: Math.max(0, dailyLimit - usedToday),
+      },
+    };
+  }
+
+  const effectiveMessage =
+    scope.decision === 'MIXED' && scope.cleanedEducationalPart
+      ? scope.cleanedEducationalPart
+      : cleanMessage;
+
   const { usedDbContext, summary } = await buildScopedAiContext(db, {
     user,
     spaceMode,
-    message: cleanMessage,
+    message: effectiveMessage,
   });
 
   const safeHistory = Array.isArray(history)
@@ -170,10 +215,15 @@ export async function handleSanabelAiChat(db, { user, requestedSpaceMode, messag
 
   const result = await generateSanabelAiReply({
     spaceMode,
-    message: cleanMessage,
+    message: effectiveMessage,
     history: safeHistory,
     contextSummary: summary,
   });
+
+  const finalReply =
+    scope.decision === 'MIXED'
+      ? `${result.reply}\n\n_(ملاحظة: تمت الإجابة فقط عن الجزء التربوي المرتبط باختصاص مؤسسة السنابل وتجاهل الجزء الخارج عن النطاق)._`
+      : result.reply;
 
   const logId = `ail_${crypto.randomBytes(6).toString('hex')}`;
   await db.run(
@@ -196,8 +246,9 @@ export async function handleSanabelAiChat(db, { user, requestedSpaceMode, messag
   return {
     status: 200,
     body: {
-      reply: result.reply,
+      reply: finalReply,
       spaceMode,
+      scopeDecision: scope.decision,
       provider: result.provider,
       model: result.model,
       usedDbContext,
