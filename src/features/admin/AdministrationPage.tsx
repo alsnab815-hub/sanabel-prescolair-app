@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Activity,
   AlertCircle,
@@ -48,19 +48,42 @@ import {
 import { AdminHubHome } from './AdminHubHome';
 import { AdminChildrenDirectory } from './AdminChildrenDirectory';
 import { AdminAssessmentsManager } from './AdminAssessmentsManager';
-import { AdminSmartDashboard } from './AdminSmartDashboard';
-import { AdminActivityPanel } from './AdminActivityPanel';
-import { CurriculumManager } from './CurriculumManager';
-import { CredentialsPrintPanel } from './CredentialsPrintPanel';
-import { InstitutionSettingsPanel } from './InstitutionSettingsPanel';
-import { ChildrenDuasSection } from '../duas/ChildrenDuasSection';
 import { ChildCertificatesSection } from '../certificates/ChildCertificatesSection';
 import { ChildPedagogicalInsights } from '../parent/ChildPedagogicalInsights';
 import { OfficialInstitutionStamp } from '../../components/ui/OfficialInstitutionStamp';
-import { AdminAnnouncementsPanel } from '../announcements/AdminAnnouncementsPanel';
-import { AdminLessonPlansPanel } from './AdminLessonPlansPanel';
-import { AdminAbsencesPanel } from './AdminAbsencesPanel';
-import { AdminAiGovernancePanel } from './AdminAiGovernancePanel';
+
+const AdminSmartDashboard = lazy(() =>
+  import('./AdminSmartDashboard').then((m) => ({ default: m.AdminSmartDashboard }))
+);
+const AdminActivityPanel = lazy(() =>
+  import('./AdminActivityPanel').then((m) => ({ default: m.AdminActivityPanel }))
+);
+const CurriculumManager = lazy(() =>
+  import('./CurriculumManager').then((m) => ({ default: m.CurriculumManager }))
+);
+const CredentialsPrintPanel = lazy(() =>
+  import('./CredentialsPrintPanel').then((m) => ({ default: m.CredentialsPrintPanel }))
+);
+const InstitutionSettingsPanel = lazy(() =>
+  import('./InstitutionSettingsPanel').then((m) => ({ default: m.InstitutionSettingsPanel }))
+);
+const ChildrenDuasSection = lazy(() =>
+  import('../duas/ChildrenDuasSection').then((m) => ({ default: m.ChildrenDuasSection }))
+);
+const AdminAnnouncementsPanel = lazy(() =>
+  import('../announcements/AdminAnnouncementsPanel').then((m) => ({
+    default: m.AdminAnnouncementsPanel,
+  }))
+);
+const AdminLessonPlansPanel = lazy(() =>
+  import('./AdminLessonPlansPanel').then((m) => ({ default: m.AdminLessonPlansPanel }))
+);
+const AdminAbsencesPanel = lazy(() =>
+  import('./AdminAbsencesPanel').then((m) => ({ default: m.AdminAbsencesPanel }))
+);
+const AdminAiGovernancePanel = lazy(() =>
+  import('./AdminAiGovernancePanel').then((m) => ({ default: m.AdminAiGovernancePanel }))
+);
 import {
   downloadCredentialsTextFile,
   downloadOfficialChildReportPdfDirect,
@@ -1187,6 +1210,7 @@ export function AdministrationPage() {
         </>
       )}
 
+      <Suspense fallback={<div className="py-12 text-center text-xs font-bold text-slate-500">جارٍ تحميل القسم...</div>}>
       {/* 0. لوحة القيادة التربوية الذكية وقائمة الأطفال الذين يحتاجون إلى متابعة */}
       {tab === 'dashboard' && <AdminSmartDashboard data={data} />}
 
@@ -1695,6 +1719,7 @@ export function AdministrationPage() {
       {tab === 'curriculum' && (
         <CurriculumManager data={data} onReload={reload} />
       )}
+      </Suspense>
 
       {/* =================================================================== */}
       {/* 6. تبويب السنة الدراسية والفترات ونتائج التقويمات */}

@@ -281,7 +281,7 @@ async function computeCompletionStatus(
   classId,
   schoolYearId,
   periodId,
-  { skillSetsByLevelSpec = null, levelCode = null } = {}
+  { skillSetsByLevelSpec = null, levelCode = null, preloaded = null } = {}
 ) {
   let resolvedLevelCode = levelCode;
   if (!resolvedLevelCode) {
@@ -299,14 +299,16 @@ async function computeCompletionStatus(
     skillSetsByLevelSpec || (await buildRequiredSkillSetsByLevelAndSpecialty(db));
 
   // المربيات والأساتذة المسندون فعلياً لهذا القسم (مع منع احتساب نفس التخصص مرتين)
-  const rawSlots = await db.all(
-    `SELECT ta.specialty, ta.teacher_id, u.full_name AS teacher_name
-     FROM teacher_assignments ta
-     JOIN users u ON u.id = ta.teacher_id
-     WHERE ta.class_id = ? AND u.is_active = TRUE
-     ORDER BY ta.specialty ASC`,
-    classId
-  );
+  const rawSlots = preloaded?.slotsByClassId
+    ? preloaded.slotsByClassId.get(classId) || []
+    : await db.all(
+        `SELECT ta.specialty, ta.teacher_id, u.full_name AS teacher_name
+         FROM teacher_assignments ta
+         JOIN users u ON u.id = ta.teacher_id
+         WHERE ta.class_id = ? AND u.is_active = TRUE
+         ORDER BY ta.specialty ASC`,
+        classId
+      );
   const uniqueSlotsBySpec = new Map();
   for (const s of rawSlots) {
     if (!uniqueSlotsBySpec.has(s.specialty)) {
@@ -316,19 +318,29 @@ async function computeCompletionStatus(
   const slots = Array.from(uniqueSlotsBySpec.values());
 
   // المهارات المقوّمة فعلياً لكل تخصص في هذه الاستمارة (مع إزالة أي تكرار عبر Set)
-  const assessRows = await db.all(
-    `SELECT a.id, a.specialty, a.updated_at, a.validation_status,
-            a.teacher_signature_data_url, a.teacher_signed_at, a.teacher_signed_by
-     FROM assessments a
-     WHERE a.child_id = ? AND a.school_year_id = ? AND a.period_id = ?`,
-    childId,
-    schoolYearId,
-    periodId
-  );
+  const bulkKey = `${childId}::${schoolYearId}::${periodId}`;
+  const assessRows = preloaded?.assessByKey
+    ? preloaded.assessByKey.get(bulkKey) || []
+    : await db.all(
+        `SELECT a.id, a.specialty, a.updated_at, a.validation_status,
+                a.teacher_signature_data_url, a.teacher_signed_at, a.teacher_signed_by
+         FROM assessments a
+         WHERE a.child_id = ? AND a.school_year_id = ? AND a.period_id = ?`,
+        childId,
+        schoolYearId,
+        periodId
+      );
   const assessBySp = new Map(assessRows.map((r) => [r.specialty, r]));
 
   const evaluatedSkillsBySp = new Map();
-  if (assessRows.length > 0) {
+  if (preloaded?.evalSkillsByKey) {
+    const preMap = preloaded.evalSkillsByKey.get(bulkKey);
+    if (preMap) {
+      for (const [sp, skSet] of preMap.entries()) {
+        evaluatedSkillsBySp.set(sp, skSet);
+      }
+    }
+  } else if (assessRows.length > 0) {
     const resultRows = await db.all(
       `SELECT a.specialty, ar.skill_id
        FROM assessment_results ar
@@ -2135,6 +2147,36 @@ export function createSanabelRequestHandler(dbOrRaw, options = {}) {
             specialty: a.specialty,
           }));
 
+        // استعلام واحد مجمّع لعلاقات أولياء الأمور والأطفال بدل 216 استعلاماً متسلسلاً (N+1 -> 1)
+        const allPcrRows = await db.all(
+          `SELECT pcr.child_id, pcr.parent_id,
+                  u.full_name AS parent_full_name, u.email AS parent_email,
+                  u.username AS parent_username, u.pin_encrypted AS parent_pin_encrypted,
+                  ch.full_name AS child_full_name, c.code AS child_class_code
+           FROM parent_child_relationships pcr
+           JOIN users u ON u.id = pcr.parent_id
+           JOIN children ch ON ch.id = pcr.child_id
+           JOIN classes c ON c.id = ch.class_id`
+        );
+        const parentsByChildId = new Map();
+        const childrenByParentId = new Map();
+        for (const r of allPcrRows) {
+          if (!parentsByChildId.has(r.child_id)) parentsByChildId.set(r.child_id, []);
+          parentsByChildId.get(r.child_id).push({
+            id: r.parent_id,
+            fullName: r.parent_full_name,
+            email: r.parent_email,
+            username: r.parent_username || r.parent_email,
+            savedPin: decryptPinFromVault(r.parent_pin_encrypted),
+          });
+          if (!childrenByParentId.has(r.parent_id)) childrenByParentId.set(r.parent_id, []);
+          childrenByParentId.get(r.parent_id).push({
+            id: r.child_id,
+            fullName: r.child_full_name,
+            classCode: r.child_class_code,
+          });
+        }
+
         const childRows = await db.all(
           `SELECT ch.*, c.code AS class_code, c.name AS class_name,
                   l.id AS level_id, l.code AS level_code, l.name_fr AS level_name_fr, l.name_ar AS level_name_ar
@@ -2143,35 +2185,19 @@ export function createSanabelRequestHandler(dbOrRaw, options = {}) {
            JOIN levels l ON l.id = c.level_id
            ORDER BY l.sort_order ASC, c.code ASC, ch.full_name ASC`
         );
-        const children = [];
-        for (const ch of childRows) {
-          const chParents = await db.all(
-            `SELECT u.id, u.full_name, u.email, u.username, u.pin_encrypted
-             FROM parent_child_relationships pcr
-             JOIN users u ON u.id = pcr.parent_id
-             WHERE pcr.child_id = ?`,
-            ch.id
-          );
-          children.push({
-            id: ch.id,
-            fullName: ch.full_name,
-            classId: ch.class_id,
-            classCode: ch.class_code,
-            className: ch.class_name,
-            levelId: ch.level_id,
-            levelCode: ch.level_code,
-            levelNameFr: ch.level_name_fr,
-            levelNameAr: ch.level_name_ar,
-            photoUrl: ch.photo_url || null,
-            parents: chParents.map((p) => ({
-              id: p.id,
-              fullName: p.full_name,
-              email: p.email,
-              username: p.username || p.email,
-              savedPin: decryptPinFromVault(p.pin_encrypted),
-            })),
-          });
-        }
+        const children = childRows.map((ch) => ({
+          id: ch.id,
+          fullName: ch.full_name,
+          classId: ch.class_id,
+          classCode: ch.class_code,
+          className: ch.class_name,
+          levelId: ch.level_id,
+          levelCode: ch.level_code,
+          levelNameFr: ch.level_name_fr,
+          levelNameAr: ch.level_name_ar,
+          photoUrl: ch.photo_url || null,
+          parents: parentsByChildId.get(ch.id) || [],
+        }));
 
         const teacherLoginRows = await db.all(
           "SELECT user_id, MAX(created_at) AS last_login FROM activity_logs WHERE event_type = 'login' GROUP BY user_id"
@@ -2189,25 +2215,10 @@ export function createSanabelRequestHandler(dbOrRaw, options = {}) {
         const parentRows = await db.all(
           "SELECT * FROM users WHERE role = 'parent' ORDER BY full_name ASC"
         );
-        const parents = [];
-        for (const p of parentRows) {
-          const linked = await db.all(
-            `SELECT ch.id, ch.full_name, c.code AS class_code
-             FROM parent_child_relationships pcr
-             JOIN children ch ON ch.id = pcr.child_id
-             JOIN classes c ON c.id = ch.class_id
-             WHERE pcr.parent_id = ?`,
-            p.id
-          );
-          parents.push({
-            ...sanitizeUser(p),
-            children: linked.map((c) => ({
-              id: c.id,
-              fullName: c.full_name,
-              classCode: c.class_code,
-            })),
-          });
-        }
+        const parents = parentRows.map((p) => ({
+          ...sanitizeUser(p),
+          children: childrenByParentId.get(p.id) || [],
+        }));
 
         const domains = (await db.all(
             'SELECT * FROM assessment_domains WHERE is_archived = FALSE ORDER BY specialty ASC, sort_order ASC'
@@ -2313,7 +2324,51 @@ export function createSanabelRequestHandler(dbOrRaw, options = {}) {
             updatedAt: a.updated_at,
           }));
 
-        const skillSetsByLevelSpec = await buildRequiredSkillSetsByLevelAndSpecialty(db);
+        // تحميل مجمّع مسبق لحساب اكتمال جميع الاستمارات في الذاكرة (بدل 430+ استعلاماً متسلسلاً!)
+        const [skillSetsByLevelSpec, activeSlotsRows, allAssessBulkRows, allEvalBulkRows] =
+          await Promise.all([
+            buildRequiredSkillSetsByLevelAndSpecialty(db),
+            db.all(
+              `SELECT ta.class_id, ta.specialty, ta.teacher_id, u.full_name AS teacher_name
+               FROM teacher_assignments ta
+               JOIN users u ON u.id = ta.teacher_id
+               WHERE u.is_active = TRUE
+               ORDER BY ta.specialty ASC`
+            ),
+            db.all(
+              `SELECT a.id, a.child_id, a.school_year_id, a.period_id, a.specialty,
+                      a.updated_at, a.validation_status,
+                      a.teacher_signature_data_url, a.teacher_signed_at, a.teacher_signed_by
+               FROM assessments a`
+            ),
+            db.all(
+              `SELECT a.child_id, a.school_year_id, a.period_id, a.specialty, ar.skill_id
+               FROM assessment_results ar
+               JOIN assessments a ON a.id = ar.assessment_id`
+            ),
+          ]);
+
+        const slotsByClassId = new Map();
+        for (const r of activeSlotsRows) {
+          if (!slotsByClassId.has(r.class_id)) slotsByClassId.set(r.class_id, []);
+          slotsByClassId.get(r.class_id).push(r);
+        }
+        const assessByKey = new Map();
+        for (const r of allAssessBulkRows) {
+          const k = `${r.child_id}::${r.school_year_id}::${r.period_id}`;
+          if (!assessByKey.has(k)) assessByKey.set(k, []);
+          assessByKey.get(k).push(r);
+        }
+        const evalSkillsByKey = new Map();
+        for (const r of allEvalBulkRows) {
+          const k = `${r.child_id}::${r.school_year_id}::${r.period_id}`;
+          if (!evalSkillsByKey.has(k)) evalSkillsByKey.set(k, new Map());
+          const spMap = evalSkillsByKey.get(k);
+          if (!spMap.has(r.specialty)) spMap.set(r.specialty, new Set());
+          spMap.get(r.specialty).add(r.skill_id);
+        }
+        const preloadedCompletion = { slotsByClassId, assessByKey, evalSkillsByKey };
+
         const completionCache = new Map();
         const getCompletionCached = async (cId, clsId, lvlCode, syId, perId) => {
           const key = `${cId}::${syId}::${perId}`;
@@ -2323,6 +2378,7 @@ export function createSanabelRequestHandler(dbOrRaw, options = {}) {
               await computeCompletionStatus(db, cId, clsId, syId, perId, {
                 skillSetsByLevelSpec,
                 levelCode: lvlCode,
+                preloaded: preloadedCompletion,
               })
             );
           }
