@@ -251,9 +251,13 @@ export function OfficialParentPortalPage() {
       className="mx-auto max-w-4xl px-3 py-6 sm:px-6"
     >
       <AnnouncementsBanner />
-      {/* رسالة ترحيبية شخصية أنيقة قابلة للإغلاق */}
+      {/* رسالة ترحيبية شخصية أنيقة بلمسة عاجية وذهبية ملكية قابلة للإغلاق */}
       {showWelcome && (
-        <section className="no-print relative mb-5 overflow-hidden rounded-2xl border border-sage-200 bg-gradient-to-l from-emerald-soft via-white to-sage-50 p-5 shadow-xs">
+        <section className="no-print relative mb-5 overflow-hidden rounded-2xl border border-[#E4D4B7] bg-gradient-to-l from-[#FDF2F4] via-[#FAF7F0] to-[#FBF4E4] p-5 shadow-[0_4px_16px_-8px_rgba(92,18,36,0.14)]">
+          <div
+            aria-hidden="true"
+            className="absolute inset-x-0 top-0 h-[2px] bg-gradient-to-l from-[#7A1C32] via-[#B8862D] to-[#5B21B6]"
+          />
           <button
             type="button"
             onClick={dismissWelcome}
@@ -263,16 +267,16 @@ export function OfficialParentPortalPage() {
             <X className="h-4 w-4" />
           </button>
           <div className="flex items-start gap-3">
-            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-emerald-brand text-white shadow-xs">
-              <Heart className="h-5 w-5" />
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-[#E8C97E]/50 bg-gradient-to-br from-[#7A1C32] to-[#5C1224] text-[#FAF7F0] shadow-xs">
+              <Heart className="h-5 w-5 text-[#E8C97E]" />
             </div>
             <div className="pl-6">
-              <h2 className="text-sm font-bold text-emerald-deep sm:text-base">
+              <h2 className="text-sm font-extrabold text-[#5C1224] sm:text-base">
                 مرحباً بك، {user?.fullName}!
               </h2>
-              <p className="mt-1 text-xs leading-relaxed text-slate-700">
+              <p className="mt-1 text-xs leading-relaxed text-[#14161D]/85">
                 يسعدنا وجودك معنا لمتابعة مسار طفلك{' '}
-                <strong className="text-emerald-brand">{child.fullName}</strong>.{' '}
+                <strong className="text-[#7A1C32]">{child.fullName}</strong>.{' '}
                 {WELCOME_QUOTES[quoteIndex]}
               </p>
             </div>
@@ -299,23 +303,23 @@ export function OfficialParentPortalPage() {
         </div>
       )}
 
-      <section className="overflow-hidden rounded-2xl border border-sage-200 bg-white shadow-xs">
-        <div className="h-2 bg-gradient-to-l from-emerald-brand via-emerald-deep to-gold-brand" />
+      <section className="overflow-hidden rounded-2xl border border-[#E4D4B7] bg-white shadow-[0_6px_22px_-10px_rgba(92,18,36,0.16)]">
+        <div className="h-2 bg-gradient-to-l from-[#7A1C32] via-[#B8862D] via-55% via-[#047857] to-[#14161D]" />
         <div className="flex flex-col justify-between gap-4 p-5 sm:flex-row sm:items-center">
           <div className="flex items-center gap-4">
             {child.photoUrl ? (
               <img
                 src={child.photoUrl}
                 alt={child.fullName}
-                className="h-16 w-16 rounded-2xl border border-sage-200 object-cover"
+                className="h-16 w-16 rounded-2xl border-2 border-[#E4D4B7] object-cover shadow-xs"
               />
             ) : (
-              <div className="flex h-16 w-16 items-center justify-center rounded-2xl border border-sage-200 bg-emerald-soft text-lg font-bold text-emerald-deep">
+              <div className="flex h-16 w-16 items-center justify-center rounded-2xl border border-[#E8C97E]/80 bg-gradient-to-br from-[#FDF2F4] to-[#FAF6EE] text-lg font-extrabold text-[#5C1224]">
                 {initials || 'ط'}
               </div>
             )}
             <div>
-              <div className="text-[11px] font-semibold text-sage-600">
+              <div className="text-[11px] font-bold text-[#8F641B]">
                 استمارة تقييم مكتسبات الطفل • Fiche d&apos;évaluation des acquis de l&apos;enfant
               </div>
               <h1 className="text-xl font-bold text-emerald-deep">
@@ -531,16 +535,16 @@ export function OfficialParentPortalPage() {
             <div className="mt-3 space-y-3 text-xs text-slate-800">
               {sum.totalEvaluatedSkills > 0 && (
                 <div className="flex flex-wrap gap-2">
-                  <span className="rounded-full border border-[#86efac] bg-[#dcfce7] px-3 py-1 font-bold text-[#15803d]">
+                  <span className="rounded-full border border-[#6EE7B7] bg-[#ECFDF5] px-3 py-1 font-bold text-[#047857]">
                     مكتسب: {sum.acquiredCount}
                   </span>
-                  <span className="rounded-full border border-[#fdba74] bg-[#ffedd5] px-3 py-1 font-bold text-[#c2410c]">
+                  <span className="rounded-full border border-[#E8C97E] bg-[#FBF4E4] px-3 py-1 font-bold text-[#8F641B]">
                     في طور الاكتساب: {sum.inProgressCount}
                   </span>
-                  <span className="rounded-full border border-[#fca5a5] bg-[#fee2e2] px-3 py-1 font-bold text-[#b91c1c]">
+                  <span className="rounded-full border border-[#FDA4AF] bg-[#FFF1F2] px-3 py-1 font-bold text-[#7A1C32]">
                     غير مكتسب: {sum.notAcquiredCount}
                   </span>
-                  <span className="rounded-full border border-sage-200 bg-white px-3 py-1 font-bold text-emerald-deep">
+                  <span className="rounded-full border border-[#E4D4B7] bg-[#FAF7F0] px-3 py-1 font-bold text-[#14161D]">
                     نسبة التقدم: {sum.overallProgressPercent}%
                   </span>
                 </div>

@@ -1261,17 +1261,17 @@ export function EducatorFormPage() {
   return (
     <main dir={loc.dir} lang={loc.lang} className="mx-auto max-w-4xl px-3 py-5 sm:px-6">
       <AnnouncementsBanner />
-      {/* 1. بطاقة هوية المربي والمواد والأقسام المسندة وملخص الإنجاز */}
-      <section className="overflow-hidden rounded-2xl border border-sage-200 bg-white shadow-xs">
-        <div className="h-2.5 bg-gradient-to-l from-[#7A1C32] via-[#5C1224] to-[#0284C7]" />
+      {/* 1. بطاقة هوية المربي والمواد والأقسام المسندة وملخص الإنجاز (بساطة ملكية مغربية معاصرة) */}
+      <section className="overflow-hidden rounded-2xl border border-sage-200/90 bg-white shadow-[0_6px_22px_-10px_rgba(92,18,36,0.16)]">
+        <div className="h-2 bg-gradient-to-l from-[#7A1C32] via-[#4C1D95] via-55% via-[#B8862D] to-[#14161D]" />
         <div className="p-5 sm:p-6">
           <div className="flex flex-col justify-between gap-4 border-b border-sage-100 pb-4 sm:flex-row sm:items-center">
             <div className="flex items-start gap-3.5">
-              <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-[#FDF2F4] text-[#7A1C32] ring-1 ring-[#F5B8C6]">
+              <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl border border-[#E8C97E]/70 bg-gradient-to-br from-[#FDF2F4] to-[#FAF6EE] text-[#7A1C32] shadow-xs">
                 <User className="h-6 w-6" />
               </div>
               <div>
-                <div className="text-[11px] font-bold text-[#0369A1]">
+                <div className="text-[11px] font-extrabold tracking-wide text-[#8F641B]">
                   {loc.formTitle} • {loc.sectionTitle}
                 </div>
                 <h1 className="text-lg font-extrabold text-emerald-deep sm:text-xl">
