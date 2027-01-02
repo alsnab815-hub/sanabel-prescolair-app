@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../../application/AuthContext';
 import { SanabelLogo } from '../../components/brand/SanabelLogo';
+import { PwaInstallButton } from '../../components/ui/PwaInstallButton';
 
 /**
  * زخرفة زاوية مغربية رقيقة (SVG خفيف جداً دون صور خارجية)
@@ -382,8 +383,10 @@ export function OfficialLoginPage() {
                 </button>
               </form>
 
-              {/* التواصل عبر الواتساب وتذييل الأمان */}
+              {/* زر تثبيت التطبيق على الهاتف والتواصل عبر الواتساب وتذييل الأمان */}
               <div className="mt-6 space-y-3 border-t border-[#EADFD1] pt-4">
+                <PwaInstallButton variant="login" />
+
                 <div className="rounded-xl border border-[#E5D3B3] bg-[#FBF8F3] px-4 py-3 text-center sm:px-3.5 sm:py-2.5">
                   <p className="text-xs font-medium text-slate-600 sm:text-[11.5px]">
                     في حالة تعذّر تسجيل الدخول، يرجى التواصل عبر الواتساب:

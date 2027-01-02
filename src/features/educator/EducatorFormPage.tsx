@@ -587,6 +587,22 @@ export function EducatorFormPage() {
     setAutoSaveError(null);
   }, [isLockedValidated]);
 
+  const handleQuickFillDomain = (
+    skillIds: string[],
+    status: EvaluationStatus = 'acquired'
+  ) => {
+    if (isLockedValidated || skillIds.length === 0) return;
+    setSaveBanner(null);
+    setResults((prev) => {
+      const next = { ...prev };
+      for (const id of skillIds) {
+        next[id] = status;
+      }
+      return next;
+    });
+    markDirty();
+  };
+
   const handleSelectStatus = (skillId: string, status: EvaluationStatus) => {
     if (isLockedValidated) return;
     setSaveBanner(null);
@@ -1769,10 +1785,34 @@ export function EducatorFormPage() {
                     key={domain.id}
                     className="rounded-2xl border border-sage-200 bg-white p-5 shadow-xs"
                   >
-                    <div className="border-b border-sage-100 pb-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-sage-100 pb-3">
                       <h2 className="text-sm font-bold text-emerald-deep sm:text-base">
                         {domTitle}
                       </h2>
+                      {!isLockedValidated && domain.visibleSkills.length > 1 && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            handleQuickFillDomain(
+                              domain.visibleSkills.map((s) => s.id),
+                              'acquired'
+                            )
+                          }
+                          className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-[#86efac] bg-[#f0fdf4] px-2.5 py-1 text-[11px] font-bold text-[#15803d] transition hover:bg-[#dcfce7]"
+                          title="تحديد جميع مهارات هذا المجال كمكتسبة مع إمكانية تعديل كل مهارة على حدة"
+                        >
+                          <CheckCircle2 className="h-3.5 w-3.5" />
+                          <span>
+                            {isPureEnglish
+                              ? 'Quick fill: All Acquired'
+                              : selectedSpecialty === 'Français'
+                                ? 'Tout cocher : Acquis'
+                                : domain.scaleType === 'quran_3'
+                                  ? 'تحديد الكل: حفظها وأتقنها'
+                                  : 'تحديد الكل: مكتسب'}
+                          </span>
+                        </button>
+                      )}
                     </div>
 
                     {domain.visibleSkills.length === 0 ? (

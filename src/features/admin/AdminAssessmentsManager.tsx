@@ -14,6 +14,7 @@ import {
   Eye,
   FileEdit,
   Filter,
+  MessageCircle,
   Printer,
   RotateCcw,
   Search,
@@ -590,6 +591,22 @@ export function AdminAssessmentsManager({
                         <Send className="h-3.5 w-3.5" />
                         <span>إرسال لولي الأمر</span>
                       </Button>
+                    )}
+
+                    {/* إشعار ولي الأمر عبر الواتساب بعد الإرسال */}
+                    {isSent && (
+                      <a
+                        href={`https://wa.me/?text=${encodeURIComponent(
+                          `السلام عليكم ورحمة الله،\nتُخبركم إدارة مؤسسة السنابل للتربية والتعليم الأولي بأن استمارة تقييم مكتسبات طفلكم (${a.childName} — ${a.classCode}) للفترة (${a.periodNameAr || a.periodNameFr}) والشهادة التقديرية الخاصة به أصبحتا متاحتين الآن في فضاء ولي الأمر.\n\nBonjour, la fiche d'évaluation et le certificat de votre enfant (${a.childName} - ${a.classCode}) sont désormais disponibles sur votre espace parent :\n${typeof window !== 'undefined' ? window.location.origin : ''}`
+                        )}`}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex h-8 items-center gap-1 rounded-lg border border-[#86efac] bg-[#f0fdf4] px-2.5 text-xs font-bold text-[#15803d] transition hover:bg-[#dcfce7]"
+                        title="إرسال إشعار جاهز لولي الأمر عبر الواتساب"
+                      >
+                        <MessageCircle className="h-3.5 w-3.5" />
+                        <span>واتساب</span>
+                      </a>
                     )}
 
                     {/* إعادة الفتح والحذف */}

@@ -1967,6 +1967,182 @@ export async function downloadParentCredentialsPdfDirect(
   }
 }
 
+export interface ClassComparisonPdfRow {
+  classCode: string;
+  levelCode: string;
+  levelNameFr: string;
+  childrenCount: number;
+  completedForms: number;
+  sentForms: number;
+  completionPercent: number;
+  acquiredPercent: number;
+  inProgressPercent: number;
+  notAcquiredPercent: number;
+  evaluatedSkills: number;
+}
+
+/**
+ * تنزيل تقرير مقارنة الأقسام والمستويات بصيغة PDF A4 مباشرة مع الخاتم الرسمي.
+ */
+export async function downloadClassesComparisonPdfDirect(
+  inst: InstitutionSettingsDto,
+  schoolYearLabel: string,
+  periodLabel: string,
+  rows: ClassComparisonPdfRow[],
+  filename = 'Sanabel_Comparaison_Classes.pdf'
+): Promise<boolean> {
+  if (rows.length === 0) return false;
+  const [{ jsPDF }, { default: html2canvas }] = await Promise.all([
+    import('jspdf'),
+    import('html2canvas'),
+  ]);
+  const logoSrc = resolveOfficialLogoSrc(inst);
+  const monoLogo = await toMonochromeLogoDataUrl(logoSrc);
+  const todayStr = new Date().toLocaleDateString('fr-MA');
+
+  const totalChildren = rows.reduce((s, r) => s + r.childrenCount, 0);
+  const totalCompleted = rows.reduce((s, r) => s + r.completedForms, 0);
+  const totalSent = rows.reduce((s, r) => s + r.sentForms, 0);
+  const avgCompletion =
+    rows.length > 0
+      ? Math.round(rows.reduce((s, r) => s + r.completionPercent, 0) / rows.length)
+      : 0;
+  const evaluatedRows = rows.filter((r) => r.evaluatedSkills > 0);
+  const avgMastery =
+    evaluatedRows.length > 0
+      ? Math.round(
+          evaluatedRows.reduce((s, r) => s + r.acquiredPercent, 0) / evaluatedRows.length
+        )
+      : 0;
+
+  const tableRowsHtml = rows
+    .map(
+      (r, idx) => `<tr style="background:${idx % 2 === 0 ? '#ffffff' : '#FAF7F8'};">
+        <td style="padding:8px 10px;border:1px solid #e2e8f0;font-weight:800;color:#5C1224;" dir="ltr">${esc(r.classCode)}</td>
+        <td style="padding:8px 10px;border:1px solid #e2e8f0;color:#334155;" dir="ltr">${esc(r.levelNameFr || r.levelCode)}</td>
+        <td style="padding:8px 10px;border:1px solid #e2e8f0;text-align:center;font-weight:700;">${r.childrenCount}</td>
+        <td style="padding:8px 10px;border:1px solid #e2e8f0;text-align:center;">${r.completedForms} / ${r.childrenCount}</td>
+        <td style="padding:8px 10px;border:1px solid #e2e8f0;text-align:center;">${r.sentForms}</td>
+        <td style="padding:8px 10px;border:1px solid #e2e8f0;text-align:center;font-weight:800;color:${r.completionPercent >= 80 ? '#15803d' : r.completionPercent >= 40 ? '#b45309' : '#64748b'};">${r.completionPercent}%</td>
+        <td style="padding:8px 10px;border:1px solid #e2e8f0;text-align:center;font-weight:800;color:${r.evaluatedSkills === 0 ? '#94a3b8' : r.acquiredPercent >= 70 ? '#15803d' : r.acquiredPercent >= 45 ? '#b45309' : '#b91c1c'};">${r.evaluatedSkills > 0 ? `${r.acquiredPercent}%` : '—'}</td>
+        <td style="padding:8px 10px;border:1px solid #e2e8f0;text-align:center;color:#c2410c;">${r.evaluatedSkills > 0 ? `${r.inProgressPercent}%` : '—'}</td>
+        <td style="padding:8px 10px;border:1px solid #e2e8f0;text-align:center;color:#b91c1c;">${r.evaluatedSkills > 0 ? `${r.notAcquiredPercent}%` : '—'}</td>
+      </tr>`
+    )
+    .join('');
+
+  const host = document.createElement('div');
+  host.setAttribute('dir', 'rtl');
+  host.style.position = 'fixed';
+  host.style.left = '-10000px';
+  host.style.top = '0';
+  host.style.width = '794px';
+  host.style.background = '#ffffff';
+  host.style.padding = '26px 28px';
+  host.style.fontFamily = '"Noto Sans Arabic", Tahoma, Arial, sans-serif';
+  host.style.color = '#0f172a';
+  host.style.boxSizing = 'border-box';
+  document.body.appendChild(host);
+
+  try {
+    host.innerHTML = `
+      <div style="display:flex;align-items:center;justify-content:space-between;border-bottom:2.5px solid #7A1C32;padding-bottom:12px;margin-bottom:16px;">
+        <div style="display:flex;align-items:center;gap:12px;">
+          ${renderLogoHtml(inst, 54)}
+          <div>
+            <div style="font-size:16px;font-weight:800;color:#5C1224;">${esc(inst.nameAr)}</div>
+            <div dir="ltr" style="font-size:11px;font-weight:700;color:#0369A1;text-align:right;">${esc(inst.nameFr)}</div>
+            <div style="font-size:10px;color:#64748b;">${esc(inst.address || '')}</div>
+          </div>
+        </div>
+        <div style="text-align:left;font-size:11px;color:#475569;">
+          <div><strong>السنة الدراسية:</strong> <span dir="ltr">${esc(schoolYearLabel)}</span></div>
+          <div><strong>الدورة:</strong> ${esc(periodLabel)}</div>
+          <div><strong>تاريخ الإصدار:</strong> <span dir="ltr">${esc(todayStr)}</span></div>
+        </div>
+      </div>
+
+      <div style="background:#FDF2F5;border:1.5px solid #F5B8C6;border-radius:12px;padding:12px 16px;margin-bottom:16px;text-align:center;">
+        <div style="font-size:16px;font-weight:800;color:#5C1224;">تقرير مقارنة إنجاز وإتقان الأقسام والمستويات</div>
+        <div dir="ltr" style="font-size:11px;font-weight:600;color:#7A1C32;margin-top:2px;">Rapport comparatif d'avancement et de maîtrise par classe</div>
+      </div>
+
+      <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin-bottom:16px;">
+        <div style="border:1px solid #e2e8f0;border-radius:10px;padding:10px;text-align:center;background:#f8fafc;">
+          <div style="font-size:10px;color:#64748b;">مجموع الأطفال</div>
+          <div style="font-size:18px;font-weight:800;color:#5C1224;">${totalChildren}</div>
+        </div>
+        <div style="border:1px solid #e2e8f0;border-radius:10px;padding:10px;text-align:center;background:#f0fdf4;">
+          <div style="font-size:10px;color:#15803d;">الاستمارات المكتملة</div>
+          <div style="font-size:18px;font-weight:800;color:#15803d;">${totalCompleted}</div>
+        </div>
+        <div style="border:1px solid #e2e8f0;border-radius:10px;padding:10px;text-align:center;background:#f0f9ff;">
+          <div style="font-size:10px;color:#0369A1;">متوسط الإنجاز</div>
+          <div style="font-size:18px;font-weight:800;color:#0369A1;">${avgCompletion}%</div>
+        </div>
+        <div style="border:1px solid #e2e8f0;border-radius:10px;padding:10px;text-align:center;background:#fffbeb;">
+          <div style="font-size:10px;color:#b45309;">متوسط الإتقان (مكتسب)</div>
+          <div style="font-size:18px;font-weight:800;color:#b45309;">${evaluatedRows.length > 0 ? `${avgMastery}%` : '—'}</div>
+        </div>
+      </div>
+
+      <table style="width:100%;border-collapse:collapse;font-size:11px;">
+        <thead>
+          <tr style="background:#5C1224;color:#ffffff;">
+            <th style="padding:8px 10px;border:1px solid #5C1224;text-align:right;">القسم</th>
+            <th style="padding:8px 10px;border:1px solid #5C1224;text-align:right;">المستوى</th>
+            <th style="padding:8px 10px;border:1px solid #5C1224;text-align:center;">الأطفال</th>
+            <th style="padding:8px 10px;border:1px solid #5C1224;text-align:center;">المكتملة</th>
+            <th style="padding:8px 10px;border:1px solid #5C1224;text-align:center;">المرسلة</th>
+            <th style="padding:8px 10px;border:1px solid #5C1224;text-align:center;">نسبة الإنجاز</th>
+            <th style="padding:8px 10px;border:1px solid #5C1224;text-align:center;">مكتسب</th>
+            <th style="padding:8px 10px;border:1px solid #5C1224;text-align:center;">في طور</th>
+            <th style="padding:8px 10px;border:1px solid #5C1224;text-align:center;">غير مكتسب</th>
+          </tr>
+        </thead>
+        <tbody>
+          ${tableRowsHtml}
+        </tbody>
+      </table>
+
+      <div style="margin-top:22px;display:flex;justify-content:space-between;align-items:flex-end;border-top:1px solid #e2e8f0;padding-top:12px;">
+        <div style="font-size:10px;color:#64748b;line-height:1.6;">
+          <div><strong>إجمالي الاستمارات المرسلة لأولياء الأمور:</strong> ${totalSent}</div>
+          <div>وثيقة إدارية رسمية صادرة عن نظام التقييم التربوي — ${esc(inst.nameAr)}</div>
+        </div>
+        <div style="text-align:center;">
+          ${renderOfficialStampHtml(inst, { size: 108, logoSrcOverride: monoLogo })}
+        </div>
+      </div>
+    `;
+
+    const canvas = await html2canvas(host, {
+      scale: 2,
+      useCORS: true,
+      backgroundColor: '#ffffff',
+      logging: false,
+    });
+    const pdf = new jsPDF({ orientation: 'p', unit: 'mm', format: 'a4' });
+    const pageWidth = pdf.internal.pageSize.getWidth();
+    const pageHeight = pdf.internal.pageSize.getHeight();
+    const imgH = (canvas.height * pageWidth) / canvas.width;
+    pdf.addImage(
+      canvas.toDataURL('image/png'),
+      'PNG',
+      0,
+      0,
+      pageWidth,
+      Math.min(pageHeight, imgH),
+      undefined,
+      'FAST'
+    );
+    pdf.save(filename);
+    return true;
+  } finally {
+    document.body.removeChild(host);
+  }
+}
+
 /**
  * تنزيل ملف نصي مرتب (UTF-8) لبيانات دخول فردية دون الحاجة لنوافذ منبثقة.
  */

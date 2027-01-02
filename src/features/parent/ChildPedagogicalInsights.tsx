@@ -5,13 +5,16 @@ import { renderEightDomainRadarSvgHtml } from '../reports/pedagogicalRadarSvg';
 interface ChildPedagogicalInsightsProps {
   insights: ChildPedagogicalInsightsDto | null | undefined;
   childName: string;
+  uiLang?: 'ar' | 'fr';
 }
 
 export function ChildPedagogicalInsights({
   insights,
   childName,
+  uiLang = 'ar',
 }: ChildPedagogicalInsightsProps) {
   if (!insights) return null;
+  const isFr = uiLang === 'fr';
 
   const hasEvaluatedRadar = insights.radarAxes.some((a) => a.percent !== null);
   if (!hasEvaluatedRadar && insights.supportPlan.length === 0 && !insights.gsReadiness) {
@@ -34,10 +37,14 @@ export function ChildPedagogicalInsights({
               </span>
               <div>
                 <h2 className="text-sm font-extrabold text-emerald-deep">
-                  مؤشر التوازن التربوي — رادار المجالات الثمانية
+                  {isFr
+                    ? 'Profil pédagogique — Radar des 8 domaines'
+                    : 'مؤشر التوازن التربوي — رادار المجالات الثمانية'}
                 </h2>
                 <p className="text-[11px] text-slate-500">
-                  نظرة بصرية شاملة على نقاط قوة {childName} والمجالات التي تحتاج مواكبة
+                  {isFr
+                    ? `Vue globale des points forts de ${childName} et des domaines à consolider`
+                    : `نظرة بصرية شاملة على نقاط قوة ${childName} والمجالات التي تحتاج مواكبة`}
                 </p>
               </div>
             </div>
@@ -69,10 +76,10 @@ export function ChildPedagogicalInsights({
                   >
                     <div className="flex items-center justify-between gap-2">
                       <span className="font-bold text-emerald-deep">
-                        {ax.domainIndex}. {ax.shortLabelAr}
+                        {ax.domainIndex}. {isFr ? ax.shortLabelFr : ax.shortLabelAr}
                       </span>
                       <span className="font-extrabold tabular-nums text-slate-700">
-                        {pct !== null ? `${pct}%` : 'لم يُقوَّم بعد'}
+                        {pct !== null ? `${pct}%` : isFr ? 'Non évalué' : 'لم يُقوَّم بعد'}
                       </span>
                     </div>
                     <div className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-sage-100">
@@ -118,10 +125,10 @@ export function ChildPedagogicalInsights({
 
           <div className="mt-3 rounded-xl border border-sage-200 bg-white/90 px-4 py-3 text-xs">
             <div className="font-extrabold text-[#5C1224]">
-              {insights.gsReadiness.levelLabelAr}
+              {isFr ? insights.gsReadiness.levelLabelFr : insights.gsReadiness.levelLabelAr}
             </div>
             <p className="mt-1 leading-relaxed text-slate-700">
-              {insights.gsReadiness.summaryAr}
+              {isFr ? insights.gsReadiness.summaryFr : insights.gsReadiness.summaryAr}
             </p>
           </div>
 
@@ -175,10 +182,14 @@ export function ChildPedagogicalInsights({
               </span>
               <div>
                 <h2 className="text-sm font-extrabold text-emerald-deep sm:text-base">
-                  خطة الدعم الفردية المنزلية (لمدة أسبوعين)
+                  {isFr
+                    ? "Plan d'accompagnement personnalisé à la maison (2 semaines)"
+                    : 'خطة الدعم الفردية المنزلية (لمدة أسبوعين)'}
                 </h2>
                 <p className="text-[11px] text-slate-600">
-                  أنشطة لعبية بسيطة وموجهة خصيصاً للمهارات التي ما زالت في طور الاكتساب
+                  {isFr
+                    ? 'Activités ludiques simples adaptées aux compétences en cours d’acquisition'
+                    : 'أنشطة لعبية بسيطة وموجهة خصيصاً للمهارات التي ما زالت في طور الاكتساب'}
                 </p>
               </div>
             </div>
@@ -196,10 +207,10 @@ export function ChildPedagogicalInsights({
                 <div className="flex items-start justify-between gap-2">
                   <div>
                     <div className="text-[10.5px] font-bold text-amber-700">
-                      {item.domainTitleAr}
+                      {isFr ? item.domainTitleFr : item.domainTitleAr}
                     </div>
                     <h3 className="mt-0.5 text-sm font-extrabold text-emerald-deep">
-                      {item.activityTitleAr}
+                      {isFr ? item.activityTitleFr : item.activityTitleAr}
                     </h3>
                   </div>
                   <span className="shrink-0 rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-900">
@@ -207,7 +218,7 @@ export function ChildPedagogicalInsights({
                   </span>
                 </div>
                 <p className="mt-2 leading-relaxed text-slate-700">
-                  {item.homeTipAr}
+                  {isFr ? item.homeTipFr : item.homeTipAr}
                 </p>
                 {item.relatedSkills.length > 0 && (
                   <div className="mt-2 rounded-lg bg-sage-50 px-2.5 py-1.5 text-[10.5px] text-slate-600">

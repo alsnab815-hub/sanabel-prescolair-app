@@ -67,6 +67,8 @@ export function OfficialParentPortalPage() {
   const [childId, setChildId] = useState('');
   const [schoolYearId, setSchoolYearId] = useState('');
   const [periodId, setPeriodId] = useState('');
+  const [uiLang, setUiLang] = useState<'ar' | 'fr'>('ar');
+  const isFr = uiLang === 'fr';
 
   // رسالة ترحيبية شخصية تظهر عند الدخول ويمكن إغلاقها دون تكرار مزعج
   const welcomeStorageKey = `sanabel_welcome_dismissed_${user?.id || 'parent'}`;
@@ -232,7 +234,11 @@ export function OfficialParentPortalPage() {
     .join('');
 
   return (
-    <main className="mx-auto max-w-4xl px-3 py-6 sm:px-6">
+    <main
+      dir={isFr ? 'ltr' : 'rtl'}
+      lang={isFr ? 'fr' : 'ar'}
+      className="mx-auto max-w-4xl px-3 py-6 sm:px-6"
+    >
       <AnnouncementsBanner />
       {/* رسالة ترحيبية شخصية أنيقة قابلة للإغلاق */}
       {showWelcome && (
@@ -335,6 +341,26 @@ export function OfficialParentPortalPage() {
           </div>
 
           <div className="no-print flex flex-wrap items-center gap-2">
+            <div className="inline-flex rounded-xl border border-sage-200 bg-sage-50 p-0.5 text-[11px] font-bold">
+              <button
+                type="button"
+                onClick={() => setUiLang('ar')}
+                className={`cursor-pointer rounded-lg px-2.5 py-1 transition ${
+                  !isFr ? 'bg-[#7A1C32] text-white' : 'text-slate-600 hover:text-emerald-deep'
+                }`}
+              >
+                العربية
+              </button>
+              <button
+                type="button"
+                onClick={() => setUiLang('fr')}
+                className={`cursor-pointer rounded-lg px-2.5 py-1 transition ${
+                  isFr ? 'bg-[#0284C7] text-white' : 'text-slate-600 hover:text-emerald-deep'
+                }`}
+              >
+                Français
+              </button>
+            </div>
             <Button
               variant="primary"
               size="sm"
@@ -342,11 +368,19 @@ export function OfficialParentPortalPage() {
               disabled={downloadingPdf}
             >
               <Download className="h-3.5 w-3.5" />
-              <span>{downloadingPdf ? 'جارٍ إعداد PDF...' : 'تحميل الاستمارة PDF'}</span>
+              <span>
+                {downloadingPdf
+                  ? isFr
+                    ? 'Préparation PDF...'
+                    : 'جارٍ إعداد PDF...'
+                  : isFr
+                    ? 'Télécharger PDF'
+                    : 'تحميل الاستمارة PDF'}
+              </span>
             </Button>
             <Button variant="outline" size="sm" onClick={handlePrintPdf}>
               <Printer className="h-3.5 w-3.5" />
-              <span>طباعة</span>
+              <span>{isFr ? 'Imprimer' : 'طباعة'}</span>
             </Button>
           </div>
         </div>
@@ -401,7 +435,7 @@ export function OfficialParentPortalPage() {
               className="inline-flex items-center gap-1.5 rounded-xl border border-sage-200 bg-white px-3 py-1.5 text-emerald-deep transition hover:border-emerald-brand hover:bg-emerald-soft/40"
             >
               <Sparkles className="h-3.5 w-3.5 text-emerald-brand" />
-              <span>ملخص المكتسبات</span>
+              <span>{isFr ? 'Synthèse des acquis' : 'ملخص المكتسبات'}</span>
             </a>
             <a
               href="#parent-certificates"
@@ -409,7 +443,7 @@ export function OfficialParentPortalPage() {
             >
               <Award className="h-3.5 w-3.5" />
               <span>
-                الشهادات التقديرية
+                {isFr ? 'Certificats' : 'الشهادات التقديرية'}
                 {data.certificates && data.certificates.length > 0
                   ? ` (${data.certificates.length})`
                   : ''}
@@ -420,14 +454,14 @@ export function OfficialParentPortalPage() {
               className="inline-flex items-center gap-1.5 rounded-xl border border-sage-200 bg-white px-3 py-1.5 text-emerald-deep transition hover:border-emerald-brand hover:bg-emerald-soft/40"
             >
               <BookOpen className="h-3.5 w-3.5 text-[#0284C7]" />
-              <span>استمارة التقييم والمجالات</span>
+              <span>{isFr ? "Fiche d'évaluation" : 'استمارة التقييم والمجالات'}</span>
             </a>
             <a
               href="#parent-duas-feedback"
               className="inline-flex items-center gap-1.5 rounded-xl border border-sage-200 bg-white px-3 py-1.5 text-emerald-deep transition hover:border-emerald-brand hover:bg-emerald-soft/40"
             >
               <Heart className="h-3.5 w-3.5 text-[#7A1C32]" />
-              <span>أدعية الأطفال والانطباع</span>
+              <span>{isFr ? 'Invocations & Avis' : 'أدعية الأطفال والانطباع'}</span>
             </a>
           </div>
         </div>
@@ -556,6 +590,7 @@ export function OfficialParentPortalPage() {
       <ChildPedagogicalInsights
         insights={data.pedagogicalInsights}
         childName={child.fullName}
+        uiLang={uiLang}
       />
 
       {/* مقارنة تطور الطفل عبر الفترات الثلاث عند توفر أكثر من فترة مقوّمة */}

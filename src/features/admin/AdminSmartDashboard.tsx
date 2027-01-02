@@ -31,7 +31,11 @@ import {
   type AlertSettingsDto,
   type ChildPeriodComparisonDto,
 } from '../../domain/officialTypes';
-import { printFollowUpListPdf } from '../reports/officialPdfBuilder';
+import {
+  downloadClassesComparisonPdfDirect,
+  printFollowUpListPdf,
+  type ClassComparisonPdfRow,
+} from '../reports/officialPdfBuilder';
 import { Button, Card, CardHeader } from '../../components/ui/Primitives';
 
 const PRIORITY_BADGE = {
@@ -60,6 +64,7 @@ export function AdminSmartDashboard({
   const [showThresholds, setShowThresholds] = useState(false);
   const [cfg, setCfg] = useState<AlertSettingsDto | null>(null);
   const [savingCfg, setSavingCfg] = useState(false);
+  const [exportingComparisonPdf, setExportingComparisonPdf] = useState(false);
 
   // مقارنة تطور طفل محدد عبر الفترات P1 / P2 / P3
   const [compareChildId, setCompareChildId] = useState(data.children[0]?.id || '');
@@ -69,6 +74,87 @@ export function AdminSmartDashboard({
     () => data.schoolYears.find((y) => y.isActive) ?? data.schoolYears[0],
     [data.schoolYears]
   );
+
+  const classComparisonRows = useMemo<ClassComparisonPdfRow[]>(() => {
+    const levelMap = new Map(data.levels.map((l) => [l.id, l]));
+    const analyticsByClass = new Map(
+      (analytics?.byClass ?? []).map((c) => [c.classId, c])
+    );
+
+    return data.classes
+      .filter((cl) => levelId === 'all' || cl.levelId === levelId)
+      .filter((cl) => classId === 'all' || cl.id === classId)
+      .map((cl) => {
+        const lvl = levelMap.get(cl.levelId);
+        const classChildren = data.children.filter((ch) => ch.classId === cl.id);
+        const childIdSet = new Set(classChildren.map((ch) => ch.id));
+        const reports = (data.collaborativeReports ?? []).filter(
+          (r) =>
+            childIdSet.has(r.childId) &&
+            (periodId === 'all' || r.periodId === periodId)
+        );
+        const completedForms = reports.filter(
+          (r) => Boolean(r.isFormComplete) || (r.completionPercent ?? 0) >= 100
+        ).length;
+        const sentChildIds = new Set(
+          (data.assessments ?? [])
+            .filter(
+              (a) =>
+                a.classId === cl.id &&
+                Boolean(a.sentToParentAt) &&
+                (periodId === 'all' || a.periodId === periodId)
+            )
+            .map((a) => a.childId)
+        );
+        const sentForms = sentChildIds.size;
+        const completionPercent =
+          classChildren.length > 0
+            ? Math.min(100, Math.round((completedForms / classChildren.length) * 100))
+            : 0;
+        const stat = analyticsByClass.get(cl.id);
+
+        return {
+          classCode: cl.code,
+          levelCode: lvl?.code ?? cl.levelCode ?? '',
+          levelNameFr: lvl?.nameFr ?? cl.levelNameFr ?? '',
+          childrenCount: classChildren.length,
+          completedForms,
+          sentForms,
+          completionPercent,
+          acquiredPercent: stat?.acquiredPercent ?? 0,
+          inProgressPercent: stat?.inProgressPercent ?? 0,
+          notAcquiredPercent: stat?.notAcquiredPercent ?? 0,
+          evaluatedSkills: stat?.evaluated ?? 0,
+        };
+      })
+      .sort((a, b) => a.classCode.localeCompare(b.classCode, 'fr'));
+  }, [data.classes, data.levels, data.children, data.collaborativeReports, analytics?.byClass, levelId, classId, periodId]);
+
+  const handleDownloadComparisonPdf = async () => {
+    if (classComparisonRows.length === 0) {
+      notify('لا توجد أقسام لعرضها في التقرير.', 'error');
+      return;
+    }
+    try {
+      setExportingComparisonPdf(true);
+      const periodObj = data.periods.find((p) => p.id === periodId);
+      const periodLabel = periodObj
+        ? `${periodObj.nameAr} (${periodObj.nameFr})`
+        : 'جميع الدورات';
+      await downloadClassesComparisonPdfDirect(
+        data.institution,
+        activeYear?.label ?? '2025-2026',
+        periodLabel,
+        classComparisonRows,
+        `Sanabel_Comparaison_Classes_${new Date().toISOString().slice(0, 10)}.pdf`
+      );
+      notify('تم تنزيل تقرير مقارنة الأقسام PDF بنجاح.');
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'تعذّر إنشاء ملف PDF.', 'error');
+    } finally {
+      setExportingComparisonPdf(false);
+    }
+  };
 
   const loadAnalytics = useCallback(async () => {
     try {
@@ -751,6 +837,103 @@ export function AdminSmartDashboard({
               )}
             </Card>
           )}
+
+          {/* بطاقة مقارنة الأقسام والمستويات مع تصدير PDF مباشر */}
+          <Card>
+            <CardHeader
+              title="مقارنة إنجاز وإتقان الأقسام والمستويات"
+              subtitle="نظرة شاملة تقارن نسبة إكمال الاستمارات ومستوى الإتقان بين جميع الأقسام (PS / MS / GS) مع تقرير PDF رسمي."
+              action={
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  onClick={() => void handleDownloadComparisonPdf()}
+                  disabled={exportingComparisonPdf || classComparisonRows.length === 0}
+                >
+                  <Download className="h-4 w-4" />
+                  {exportingComparisonPdf
+                    ? 'جارٍ إعداد التقرير...'
+                    : 'تقرير مقارنة الأقسام PDF'}
+                </Button>
+              }
+            />
+
+            {classComparisonRows.length === 0 ? (
+              <p className="py-4 text-center text-xs text-slate-500">
+                لا توجد أقسام مطابقة للتصفية الحالية.
+              </p>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full min-w-[640px] border-collapse text-right text-xs">
+                  <thead>
+                    <tr className="border-b border-sage-200 bg-sage-50 text-emerald-deep">
+                      <th className="px-3 py-2.5 font-extrabold">القسم</th>
+                      <th className="px-3 py-2.5 font-extrabold">المستوى</th>
+                      <th className="px-3 py-2.5 text-center font-extrabold">الأطفال</th>
+                      <th className="px-3 py-2.5 text-center font-extrabold">المكتملة / المرسلة</th>
+                      <th className="px-3 py-2.5 font-extrabold">نسبة إنجاز الاستمارات</th>
+                      <th className="px-3 py-2.5 font-extrabold">نسبة الإتقان (مكتسب)</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {classComparisonRows.map((row) => (
+                      <tr
+                        key={row.classCode}
+                        className="border-b border-sage-100 hover:bg-sage-50/40"
+                      >
+                        <td className="px-3 py-2.5 font-extrabold text-emerald-deep" dir="ltr">
+                          {row.classCode}
+                        </td>
+                        <td className="px-3 py-2.5 text-slate-600" dir="ltr">
+                          {row.levelNameFr || row.levelCode}
+                        </td>
+                        <td className="px-3 py-2.5 text-center font-bold text-slate-700">
+                          {row.childrenCount}
+                        </td>
+                        <td className="px-3 py-2.5 text-center">
+                          <span className="font-bold text-emerald-700">
+                            {row.completedForms}
+                          </span>
+                          <span className="mx-1 text-slate-300">/</span>
+                          <span className="font-bold text-sky-700">{row.sentForms}</span>
+                        </td>
+                        <td className="px-3 py-2.5">
+                          <div className="flex items-center gap-2">
+                            <div className="h-2 flex-1 overflow-hidden rounded-full bg-slate-100">
+                              <div
+                                className="h-full rounded-full bg-sky-500 transition-all"
+                                style={{ width: `${row.completionPercent}%` }}
+                              />
+                            </div>
+                            <span className="w-10 text-left font-extrabold text-sky-700">
+                              {row.completionPercent}%
+                            </span>
+                          </div>
+                        </td>
+                        <td className="px-3 py-2.5">
+                          {row.evaluatedSkills > 0 ? (
+                            <div className="flex items-center gap-2">
+                              <div className="h-2 flex-1 overflow-hidden rounded-full bg-slate-100">
+                                <div
+                                  className="h-full rounded-full bg-emerald-500 transition-all"
+                                  style={{ width: `${row.acquiredPercent}%` }}
+                                />
+                              </div>
+                              <span className="w-10 text-left font-extrabold text-emerald-700">
+                                {row.acquiredPercent}%
+                              </span>
+                            </div>
+                          ) : (
+                            <span className="text-[11px] text-slate-400">لم يبدأ التقييم بعد</span>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </Card>
         </>
       ) : null}
     </div>
