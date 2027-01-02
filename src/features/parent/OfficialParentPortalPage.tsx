@@ -135,6 +135,10 @@ export function OfficialParentPortalPage() {
 
   const handleDownloadPdf = async () => {
     if (!data || downloadingPdf) return;
+    if (!data.generalSummary?.hasAnyEvaluation) {
+      notify('لم ترسل الإدارة أي استمارة تقييم لهذه الفترة بعد للتحميل.', 'warning');
+      return;
+    }
     try {
       setDownloadingPdf(true);
       const ok = await downloadOfficialChildReportPdfDirect(data);
@@ -152,6 +156,10 @@ export function OfficialParentPortalPage() {
 
   const handlePrintPdf = () => {
     if (!data) return;
+    if (!data.generalSummary?.hasAnyEvaluation) {
+      notify('لم ترسل الإدارة أي استمارة تقييم لهذه الفترة بعد للطباعة.', 'warning');
+      return;
+    }
     const opened = printOfficialChildReport(data);
     if (!opened) {
       notify('يرجى السماح بالنوافذ المنبثقة لطباعة الاستمارة.', 'warning');
@@ -692,72 +700,74 @@ export function OfficialParentPortalPage() {
                                 </p>
                               )}
                             </div>
-                            <table
-                              dir={loc.dir}
-                              className={`w-full text-xs ${
-                                loc.dir === 'ltr' ? 'text-left' : 'text-right'
-                              }`}
-                            >
-                              <thead>
-                                <tr className="border-b border-sage-200 text-sage-700">
-                                  <th className="py-1.5 font-semibold">
-                                    {loc.skillColHeader}
-                                  </th>
-                                  <th className="w-40 py-1.5 font-semibold">
-                                    {loc.resultColHeader}
-                                  </th>
-                                </tr>
-                              </thead>
-                              <tbody className="divide-y divide-sage-100">
-                                {sub.skills.map((sk) => {
-                                  const meta = getLocalizedStatusMeta(
-                                    sp.code,
-                                    dom.scaleType,
-                                    sk.status
-                                  );
-                                  const skTitle = pickSkillTitle(
-                                    sp.code,
-                                    sk.titleAr,
-                                    sk.titleFr
-                                  );
-                                  return (
-                                    <tr key={sk.id}>
-                                      <td className="py-2 px-1">
-                                        <div className="font-semibold text-slate-900">
-                                          {skTitle}
-                                        </div>
-                                        {!isPureEnglish && sk.descriptionAr && (
-                                          <div className="text-[11px] text-slate-500">
-                                            {sk.descriptionAr}
+                            <div className="overflow-x-auto">
+                              <table
+                                dir={loc.dir}
+                                className={`w-full text-xs ${
+                                  loc.dir === 'ltr' ? 'text-left' : 'text-right'
+                                }`}
+                              >
+                                <thead>
+                                  <tr className="border-b border-sage-200 text-sage-700">
+                                    <th className="py-1.5 font-semibold">
+                                      {loc.skillColHeader}
+                                    </th>
+                                    <th className="w-36 py-1.5 font-semibold sm:w-40">
+                                      {loc.resultColHeader}
+                                    </th>
+                                  </tr>
+                                </thead>
+                                <tbody className="divide-y divide-sage-100">
+                                  {sub.skills.map((sk) => {
+                                    const meta = getLocalizedStatusMeta(
+                                      sp.code,
+                                      dom.scaleType,
+                                      sk.status
+                                    );
+                                    const skTitle = pickSkillTitle(
+                                      sp.code,
+                                      sk.titleAr,
+                                      sk.titleFr
+                                    );
+                                    return (
+                                      <tr key={sk.id}>
+                                        <td className="py-2 px-1">
+                                          <div className="font-semibold text-slate-900">
+                                            {skTitle}
                                           </div>
-                                        )}
-                                        {!isPureEnglish &&
-                                          sk.status !== 'acquired' &&
-                                          sk.supportTipAr && (
-                                            <div className="mt-0.5 text-[11px] text-emerald-deep">
-                                              <Lightbulb className="mx-1 inline h-3 w-3 text-sage-600" />
-                                              {sk.supportTipAr}
+                                          {!isPureEnglish && sk.descriptionAr && (
+                                            <div className="text-[11px] text-slate-500">
+                                              {sk.descriptionAr}
                                             </div>
                                           )}
-                                      </td>
-                                      <td className="py-2 align-top">
-                                        <span
-                                          className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 font-bold ${meta.badgeClass}`}
-                                        >
+                                          {!isPureEnglish &&
+                                            sk.status !== 'acquired' &&
+                                            sk.supportTipAr && (
+                                              <div className="mt-0.5 text-[11px] text-emerald-deep">
+                                                <Lightbulb className="mx-1 inline h-3 w-3 text-sage-600" />
+                                                {sk.supportTipAr}
+                                              </div>
+                                            )}
+                                        </td>
+                                        <td className="py-2 align-top">
                                           <span
-                                            className="h-2 w-2 rounded-full"
-                                            style={{
-                                              backgroundColor: meta.dotColor,
-                                            }}
-                                          />
-                                          {meta.label}
-                                        </span>
-                                      </td>
-                                    </tr>
-                                  );
-                                })}
-                              </tbody>
-                            </table>
+                                            className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border px-2.5 py-0.5 font-bold ${meta.badgeClass}`}
+                                          >
+                                            <span
+                                              className="h-2 w-2 shrink-0 rounded-full"
+                                              style={{
+                                                backgroundColor: meta.dotColor,
+                                              }}
+                                            />
+                                            {meta.label}
+                                          </span>
+                                        </td>
+                                      </tr>
+                                    );
+                                  })}
+                                </tbody>
+                              </table>
+                            </div>
                           </div>
                         );
                       })}

@@ -42,12 +42,15 @@ export async function apiRequest<T>(
     });
   } catch {
     throw new Error(
-      'تعذّر الاتصال بخادم التطبيق. تأكد من تشغيل الخادم (npm run dev:api).'
+      'تعذّر الاتصال بخادم التطبيق حالياً. يرجى التحقق من اتصالك بالإنترنت والمحاولة مجدداً.'
     );
   }
 
   const data = (await res.json().catch(() => ({}))) as { error?: string } & T;
   if (!res.ok) {
+    if (res.status === 401 && path !== '/api/auth/login') {
+      setStoredToken(null);
+    }
     throw new Error(data?.error || `خطأ في الطلب (${res.status})`);
   }
   return data;

@@ -5126,6 +5126,19 @@ export function createSanabelRequestHandler(dbOrRaw, options = {}) {
           sendJson(res, 400, { error: 'لا يمكن إتمام العملية لارتباط السجل ببيانات أخرى.' });
           return;
         }
+        const rawMsg = String(err.message || '');
+        if (
+          ['ETIMEDOUT', 'ECONNREFUSED', 'ENOTFOUND', 'ECONNRESET', '57P01'].includes(
+            String(err.code || '')
+          ) ||
+          /timeout exceeded when trying to connect|Connection terminated unexpectedly/i.test(rawMsg)
+        ) {
+          console.error('[SANABEL API DB TRANSIENT ERROR]', sanitizeErrorForLog(err));
+          sendJson(res, 503, {
+            error: 'تعذّر الاتصال مؤقتاً بخادم قاعدة البيانات. يرجى المحاولة مجدداً بعد لحظات.',
+          });
+          return;
+        }
       }
       console.error('[SANABEL API ERROR]', sanitizeErrorForLog(err));
       sendJson(res, 500, {
