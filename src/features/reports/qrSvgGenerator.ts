@@ -222,14 +222,16 @@ function buildQrMatrix(text: string): boolean[][] | null {
   return modules;
 }
 
+export const OFFICIAL_PORTAL_URL = 'https://sanabel-prescolair-app.vercel.app';
+
 /**
- * توليد عنصر SVG جاهز للطباعة داخل بطاقات دخول أولياء الأمور PDF.
+ * توليد عنصر SVG عالي التباين (أسود نقي على أبيض مع هامش أمان قياسي 4 وحدات ISO/IEC 18004).
  */
-export function renderQrCodeSvg(text: string, sizePx = 56, fgColor = '#5C1224'): string {
+export function renderQrCodeSvg(text: string, sizePx = 68, fgColor = '#000000'): string {
   const matrix = buildQrMatrix(text.trim());
   if (!matrix) return '';
   const n = matrix.length;
-  const quiet = 2;
+  const quiet = 4;
   const viewSize = n + quiet * 2;
   const paths: string[] = [];
   for (let r = 0; r < n; r++) {
@@ -239,5 +241,38 @@ export function renderQrCodeSvg(text: string, sizePx = 56, fgColor = '#5C1224'):
       }
     }
   }
-  return `<svg xmlns="http://www.w3.org/2000/svg" width="${sizePx}" height="${sizePx}" viewBox="0 0 ${viewSize} ${viewSize}" shape-rendering="crispEdges" style="display:block;background:#ffffff;border:1px solid #e2e8f0;border-radius:6px;"><rect width="${viewSize}" height="${viewSize}" fill="#ffffff"/><path d="${paths.join('')}" fill="${fgColor}"/></svg>`;
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${sizePx}" height="${sizePx}" viewBox="0 0 ${viewSize} ${viewSize}" shape-rendering="crispEdges" style="display:block;background:#ffffff;border:1px solid #cbd5e1;border-radius:6px;"><rect width="${viewSize}" height="${viewSize}" fill="#ffffff"/><path d="${paths.join('')}" fill="${fgColor}"/></svg>`;
+}
+
+/**
+ * توليد صورة PNG حادة بالبكسل الصحيح (Data URL) لضمان مسح فوري 100% بكاميرا الهاتف داخل ملفات PDF (html2canvas).
+ */
+export function renderQrCodeImgHtml(text: string, sizePx = 68): string {
+  const matrix = buildQrMatrix(text.trim());
+  if (!matrix) return '';
+  if (typeof document === 'undefined') {
+    return renderQrCodeSvg(text, sizePx, '#000000');
+  }
+  const n = matrix.length;
+  const quiet = 4;
+  const total = n + quiet * 2;
+  const scale = 6;
+  const canvas = document.createElement('canvas');
+  canvas.width = total * scale;
+  canvas.height = total * scale;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return renderQrCodeSvg(text, sizePx, '#000000');
+
+  ctx.fillStyle = '#FFFFFF';
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  ctx.fillStyle = '#000000';
+  for (let r = 0; r < n; r++) {
+    for (let c = 0; c < n; c++) {
+      if (matrix[r][c]) {
+        ctx.fillRect((c + quiet) * scale, (r + quiet) * scale, scale, scale);
+      }
+    }
+  }
+  const dataUrl = canvas.toDataURL('image/png');
+  return `<img src="${dataUrl}" alt="QR ${OFFICIAL_PORTAL_URL}" width="${sizePx}" height="${sizePx}" style="width:${sizePx}px;height:${sizePx}px;display:block;image-rendering:pixelated;background:#ffffff;border:1px solid #cbd5e1;border-radius:6px;" />`;
 }

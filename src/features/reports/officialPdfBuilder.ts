@@ -19,7 +19,53 @@ import {
   toMonochromeLogoDataUrl,
 } from './officialStamp';
 import { renderEightDomainRadarSvgHtml } from './pedagogicalRadarSvg';
-import { renderQrCodeSvg } from './qrSvgGenerator';
+import { OFFICIAL_PORTAL_URL, renderQrCodeImgHtml } from './qrSvgGenerator';
+
+/**
+ * إعدادات html2canvas آمنة تزيل أوراق أنماط Tailwind v4 (oklch/color-mix) من نسخة الالتقاط فقط
+ * لضمان نجاح توليد وتنزيل جميع ملفات PDF بسلاسة على جميع المتصفحات والهواتف.
+ */
+function safeCanvasOpts(backgroundColor = '#ffffff') {
+  return {
+    scale: 2,
+    useCORS: true,
+    backgroundColor,
+    logging: false,
+    onclone: (clonedDoc: Document) => {
+      clonedDoc
+        .querySelectorAll('style, link[rel="stylesheet"]')
+        .forEach((node) => node.remove());
+    },
+  };
+}
+
+/**
+ * تنزيل ملف PDF بشكل موثوق وسريع على الحاسوب والهاتف (Chrome / Safari / Edge / Firefox)
+ * مع تأخير تحرير رابط Blob حتى يكتمل التنزيل تماماً.
+ */
+function savePdfReliable(
+  pdf: { output: (type: 'blob') => Blob; save: (name: string) => void },
+  filename: string
+): void {
+  const safeName = filename.replace(/[<>:"/\\|?*]+/g, '_');
+  try {
+    const blob = pdf.output('blob');
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = safeName;
+    a.rel = 'noopener';
+    a.style.display = 'none';
+    document.body.appendChild(a);
+    a.click();
+    window.setTimeout(() => {
+      a.remove();
+      URL.revokeObjectURL(url);
+    }, 15_000);
+  } catch {
+    pdf.save(safeName);
+  }
+}
 
 function esc(str: string | null | undefined): string {
   return String(str ?? '')
@@ -637,12 +683,7 @@ export async function downloadOfficialChildReportPdfDirect(
 
     for (const blockHtml of built.blocks) {
       host.innerHTML = `<div style="padding:2px 4px 6px 4px;background:#ffffff;">${blockHtml}</div>`;
-      const canvas = await html2canvas(host, {
-        scale: 2,
-        useCORS: true,
-        backgroundColor: '#ffffff',
-        logging: false,
-      });
+      const canvas = await html2canvas(host, safeCanvasOpts('#ffffff'));
 
       const blockHeightMm = (canvas.height * contentWidthMm) / canvas.width;
 
@@ -724,7 +765,7 @@ export async function downloadOfficialChildReportPdfDirect(
       );
     }
 
-    pdf.save(`${built.safeFileName}.pdf`);
+    savePdfReliable(pdf, `${built.safeFileName}.pdf`);
     return true;
   } finally {
     document.body.removeChild(host);
@@ -812,11 +853,7 @@ export function printCredentialsBatch(
   credentials: GeneratedCredentialDto[]
 ): boolean {
   const footerText = `${inst.nameAr} — بيانات الدخول السرية لأولياء الأمور`.replace(/"/g, "'");
-  const portalUrl =
-    typeof window !== 'undefined' && window.location?.origin
-      ? window.location.origin
-      : 'https://sanabel-prescolair-app.vercel.app';
-  const qrSvg = renderQrCodeSvg(portalUrl, 52, '#5C1224');
+  const qrSvg = renderQrCodeImgHtml(OFFICIAL_PORTAL_URL, 68);
 
   const cardsHtml = credentials
     .map(
@@ -1516,12 +1553,7 @@ export async function downloadTeachersCredentialsPdfDirect(
     if (document.fonts && document.fonts.ready) {
       await document.fonts.ready;
     }
-    const canvas = await html2canvas(container, {
-      scale: 2,
-      useCORS: true,
-      backgroundColor: '#ffffff',
-      logging: false,
-    });
+    const canvas = await html2canvas(container, safeCanvasOpts('#ffffff'));
     const imgData = canvas.toDataURL('image/png');
     const pdf = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
     const pageWidth = pdf.internal.pageSize.getWidth();
@@ -1541,7 +1573,7 @@ export async function downloadTeachersCredentialsPdfDirect(
       heightLeft -= pageHeight;
     }
 
-    pdf.save(filename);
+    savePdfReliable(pdf, filename);
     return true;
   } finally {
     document.body.removeChild(container);
@@ -1789,12 +1821,7 @@ export async function downloadChildCertificatePdfDirect(params: {
       await document.fonts.ready;
     }
     const target = host.firstElementChild as HTMLElement;
-    const canvas = await html2canvas(target, {
-      scale: 2,
-      useCORS: true,
-      backgroundColor: '#FFFDF9',
-      logging: false,
-    });
+    const canvas = await html2canvas(target, safeCanvasOpts('#FFFDF9'));
     const pdf = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
     const pageW = pdf.internal.pageSize.getWidth();
     const pageH = pdf.internal.pageSize.getHeight();
@@ -1803,7 +1830,7 @@ export async function downloadChildCertificatePdfDirect(params: {
       .trim()
       .replace(/[^\p{L}\p{N}_-]+/gu, '_')
       .replace(/^_+|_+$/g, '') || 'Enfant';
-    pdf.save(`Certificat_${params.certificate.code}_${slug}_${params.lang.toUpperCase()}.pdf`);
+    savePdfReliable(pdf, `Certificat_${params.certificate.code}_${slug}_${params.lang.toUpperCase()}.pdf`);
     return true;
   } finally {
     document.body.removeChild(host);
@@ -1873,11 +1900,7 @@ export async function downloadParentCredentialsPdfDirect(
   const pageHeight = pdf.internal.pageSize.getHeight();
   const cardsPerPage = 8; // شبكتان × 4 صفوف على ورق A4
   const totalPages = Math.ceil(credentials.length / cardsPerPage);
-  const portalUrl =
-    typeof window !== 'undefined' && window.location?.origin
-      ? window.location.origin
-      : 'https://sanabel-prescolair-app.vercel.app';
-  const qrSvg = renderQrCodeSvg(portalUrl, 50, '#5C1224');
+  const qrSvg = renderQrCodeImgHtml(OFFICIAL_PORTAL_URL, 68);
 
   const host = document.createElement('div');
   host.setAttribute('dir', 'rtl');
@@ -1957,12 +1980,7 @@ export async function downloadParentCredentialsPdfDirect(
         </div>
       `;
 
-      const canvas = await html2canvas(host, {
-        scale: 2,
-        useCORS: true,
-        backgroundColor: '#ffffff',
-        logging: false,
-      });
+      const canvas = await html2canvas(host, safeCanvasOpts('#ffffff'));
       if (pageIdx > 0) pdf.addPage();
       const imgH = (canvas.height * pageWidth) / canvas.width;
       pdf.addImage(
@@ -1977,7 +1995,7 @@ export async function downloadParentCredentialsPdfDirect(
       );
     }
 
-    pdf.save(filename);
+    savePdfReliable(pdf, filename);
     return true;
   } finally {
     document.body.removeChild(host);
@@ -2133,12 +2151,7 @@ export async function downloadClassesComparisonPdfDirect(
       </div>
     `;
 
-    const canvas = await html2canvas(host, {
-      scale: 2,
-      useCORS: true,
-      backgroundColor: '#ffffff',
-      logging: false,
-    });
+    const canvas = await html2canvas(host, safeCanvasOpts('#ffffff'));
     const pdf = new jsPDF({ orientation: 'p', unit: 'mm', format: 'a4' });
     const pageWidth = pdf.internal.pageSize.getWidth();
     const pageHeight = pdf.internal.pageSize.getHeight();
@@ -2153,7 +2166,7 @@ export async function downloadClassesComparisonPdfDirect(
       undefined,
       'FAST'
     );
-    pdf.save(filename);
+    savePdfReliable(pdf, filename);
     return true;
   } finally {
     document.body.removeChild(host);
@@ -2306,12 +2319,7 @@ export async function downloadChildSkillsPassportPdfDirect(
       </div>
     `;
 
-    const canvas = await html2canvas(host, {
-      scale: 2,
-      useCORS: true,
-      backgroundColor: '#FAF7F0',
-      logging: false,
-    });
+    const canvas = await html2canvas(host, safeCanvasOpts('#FAF7F0'));
     const pdf = new jsPDF({ orientation: 'p', unit: 'mm', format: 'a4' });
     const pageWidth = pdf.internal.pageSize.getWidth();
     const pageHeight = pdf.internal.pageSize.getHeight();
@@ -2327,7 +2335,7 @@ export async function downloadChildSkillsPassportPdfDirect(
       'FAST'
     );
     const safeName = child.fullName.replace(/[^a-zA-Z0-9\u0600-\u06FF_-]+/g, '_');
-    pdf.save(`Passeport_Competences_${safeName}.pdf`);
+    savePdfReliable(pdf, `Passeport_Competences_${safeName}.pdf`);
     return true;
   } finally {
     document.body.removeChild(host);
@@ -2431,12 +2439,7 @@ export async function downloadClassHonorBoardPdfDirect(
       </div>
     `;
 
-    const canvas = await html2canvas(host, {
-      scale: 2,
-      useCORS: true,
-      backgroundColor: '#FAF7F0',
-      logging: false,
-    });
+    const canvas = await html2canvas(host, safeCanvasOpts('#FAF7F0'));
     const pdf = new jsPDF({ orientation: 'p', unit: 'mm', format: 'a4' });
     const pageWidth = pdf.internal.pageSize.getWidth();
     const pageHeight = pdf.internal.pageSize.getHeight();
@@ -2451,7 +2454,7 @@ export async function downloadClassHonorBoardPdfDirect(
       undefined,
       'FAST'
     );
-    pdf.save(`Tableau_Honneur_${classCode}.pdf`);
+    savePdfReliable(pdf, `Tableau_Honneur_${classCode}.pdf`);
     return true;
   } finally {
     document.body.removeChild(host);
@@ -2470,8 +2473,10 @@ export function downloadCredentialsTextFile(filename: string, lines: string[]): 
   a.download = filename;
   document.body.appendChild(a);
   a.click();
-  a.remove();
-  URL.revokeObjectURL(url);
+  window.setTimeout(() => {
+    a.remove();
+    URL.revokeObjectURL(url);
+  }, 10_000);
 }
 
 /**
@@ -2495,6 +2500,8 @@ export function downloadCredentialsCsvFile(
   a.download = filename;
   document.body.appendChild(a);
   a.click();
-  a.remove();
-  URL.revokeObjectURL(url);
+  window.setTimeout(() => {
+    a.remove();
+    URL.revokeObjectURL(url);
+  }, 10_000);
 }
