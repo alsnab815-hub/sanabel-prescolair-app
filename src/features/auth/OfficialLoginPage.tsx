@@ -101,32 +101,48 @@ function MoroccanMedallionBg({ className = '' }: { className?: string }) {
 
 export function OfficialLoginPage() {
   const { login, institution } = useAuth();
+  const [lang, setLang] = useState<'ar' | 'fr'>('ar');
   const [identifier, setIdentifier] = useState('');
   const [password, setPassword] = useState('');
   const [rememberMe, setRememberMe] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const isFr = lang === 'fr';
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
     if (!identifier.trim() || !password) {
-      setError('يرجى إدخال اسم المستخدم أو البريد الإلكتروني وكلمة المرور.');
+      setError(
+        isFr
+          ? 'Veuillez saisir votre identifiant et votre mot de passe.'
+          : 'يرجى إدخال اسم المستخدم أو البريد الإلكتروني وكلمة المرور.'
+      );
       return;
     }
     try {
       setBusy(true);
       await login(identifier.trim(), password, rememberMe);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'تعذّر تسجيل الدخول.');
+      setError(
+        err instanceof Error
+          ? err.message
+          : isFr
+            ? 'Échec de la connexion.'
+            : 'تعذّر تسجيل الدخول.'
+      );
     } finally {
       setBusy(false);
     }
   };
 
   return (
-    <div className="relative flex min-h-screen w-full flex-col items-center justify-center overflow-x-hidden overflow-y-auto bg-gradient-to-br from-[#FFFDF9] via-[#FBF6EF] to-[#F6E9EC] px-2 py-5 sm:px-6 sm:py-10 lg:py-12">
+    <div
+      dir={isFr ? 'ltr' : 'rtl'}
+      lang={isFr ? 'fr' : 'ar'}
+      className="relative flex min-h-screen w-full flex-col items-center justify-center overflow-x-hidden overflow-y-auto bg-gradient-to-br from-[#FFFDF9] via-[#FBF6EF] to-[#F6E9EC] px-2 py-5 sm:px-6 sm:py-10 lg:py-12"
+    >
       {/* خلفية زليج مغربي هندسي هادئة وخفيفة جداً */}
       <svg
         aria-hidden="true"
@@ -222,6 +238,38 @@ export function OfficialLoginPage() {
               </svg>
 
               <div className="relative z-10">
+                {/* زر تبديل اللغة الأنيق (العربية / Français) */}
+                <div className="mb-4 flex justify-center">
+                  <div
+                    role="group"
+                    aria-label="تبديل اللغة / Changer de langue"
+                    className="inline-flex items-center rounded-full border border-[#E5C878]/45 bg-black/20 p-1 backdrop-blur-xs"
+                  >
+                    <button
+                      type="button"
+                      onClick={() => setLang('ar')}
+                      className={`cursor-pointer rounded-full px-4 py-1 text-xs font-extrabold transition ${
+                        !isFr
+                          ? 'bg-[#E5C878] text-[#4A0E1D] shadow-xs'
+                          : 'text-[#FDF6E7] hover:bg-white/10'
+                      }`}
+                    >
+                      العربية
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setLang('fr')}
+                      className={`cursor-pointer rounded-full px-4 py-1 text-xs font-extrabold transition ${
+                        isFr
+                          ? 'bg-[#E5C878] text-[#4A0E1D] shadow-xs'
+                          : 'text-[#FDF6E7] hover:bg-white/10'
+                      }`}
+                    >
+                      Français
+                    </button>
+                  </div>
+                </div>
+
                 {/* حاوية مربعة بسيطة بإطار عنابي سميك، والشعار الأصلي داخلها كاملاً بـ object-fit: contain */}
                 <div className="mx-auto flex h-[132px] w-[132px] items-center justify-center rounded-none border-[5px] border-[#4A0E1D] bg-white p-1.5 sm:h-[136px] sm:w-[136px]">
                   <SanabelLogo size={114} square />
@@ -257,11 +305,7 @@ export function OfficialLoginPage() {
               {/* عنوان أنيق مع فاصل زخرفي مغربي */}
               <div className="mb-6 text-center">
                 <h2 className="text-xl font-extrabold text-[#5C1224] sm:text-2xl">
-                  تسجيل الدخول{' '}
-                  <span className="font-semibold text-[#A87E28]">—</span>{' '}
-                  <span dir="ltr" className="text-[#7A1C32]">
-                    Connexion
-                  </span>
+                  {isFr ? 'Connexion' : 'تسجيل الدخول'}
                 </h2>
                 <div
                   aria-hidden="true"
@@ -274,7 +318,9 @@ export function OfficialLoginPage() {
                   <span className="h-[1px] w-12 bg-gradient-to-r from-[#C89B3C]/80 to-transparent" />
                 </div>
                 <p className="mt-2 text-xs font-medium text-slate-600 sm:text-[12px]">
-                  منصة تقويم مكتسبات الطفل • الإدارة • المربية / الأستاذ • ولي الأمر
+                  {isFr
+                    ? "Portail d'évaluation de l'enfant • Direction • Éducatrices • Parents"
+                    : 'منصة تقويم مكتسبات الطفل • الإدارة • المربية / الأستاذ • ولي الأمر'}
                 </p>
               </div>
 
@@ -290,26 +336,45 @@ export function OfficialLoginPage() {
                     htmlFor="login-identifier"
                     className="mb-2 block text-sm font-extrabold text-[#5C1224] sm:text-[15px]"
                   >
-                    اسم المستخدم أو البريد الإلكتروني{' '}
-                    <span className="font-semibold text-slate-500" dir="ltr">
-                      (Identifiant / Email)
-                    </span>
+                    {isFr
+                      ? "Nom d'utilisateur ou Email"
+                      : 'اسم المستخدم أو البريد الإلكتروني'}
                   </label>
                   <div className="group relative">
-                    <Mail className="pointer-events-none absolute top-1/2 right-4 h-5 w-5 -translate-y-1/2 text-[#9E6B77] transition group-focus-within:text-[#7A1C32]" />
+                    <Mail
+                      className={`pointer-events-none absolute top-1/2 h-5 w-5 -translate-y-1/2 text-[#9E6B77] transition group-focus-within:text-[#7A1C32] ${
+                        isFr ? 'left-4' : 'right-4'
+                      }`}
+                    />
                     <input
                       id="login-identifier"
                       type="text"
                       autoComplete="username"
                       value={identifier}
                       onChange={(e) => setIdentifier(e.target.value)}
-                      placeholder="اكتب اسم المستخدم الموجود في بطاقة الدخول (مثلاً: YANIS)"
-                      className="h-14 w-full rounded-2xl border-2 border-[#DFD2C3] bg-[#FBF8F3]/90 pr-12 pl-4 text-right text-base font-semibold text-slate-900 shadow-inner transition placeholder:text-xs placeholder:font-normal placeholder:text-slate-400 focus:border-[#7A1C32] focus:bg-white focus:ring-4 focus:ring-[#7A1C32]/12 focus:outline-none sm:text-[16px] sm:placeholder:text-sm"
+                      placeholder={
+                        isFr
+                          ? "Saisissez l'identifiant de la carte (ex: YANIS)"
+                          : 'اكتب اسم المستخدم الموجود في بطاقة الدخول (مثلاً: YANIS)'
+                      }
+                      className={`h-14 w-full rounded-2xl border-2 border-[#DFD2C3] bg-[#FBF8F3]/90 text-base font-semibold text-slate-900 shadow-inner transition placeholder:text-xs placeholder:font-normal placeholder:text-slate-400 focus:border-[#7A1C32] focus:bg-white focus:ring-4 focus:ring-[#7A1C32]/12 focus:outline-none sm:text-[16px] sm:placeholder:text-sm ${
+                        isFr ? 'pr-4 pl-12 text-left' : 'pr-12 pl-4 text-right'
+                      }`}
                       required
                     />
                   </div>
                   <p className="mt-1.5 rounded-xl border border-[#EDE0CF] bg-[#FAF6EE]/80 px-3 py-1.5 text-[11.5px] leading-relaxed font-medium text-[#5C1224]/90 sm:text-xs">
-                    <strong>لولي الأمر:</strong> اكتب اسم المستخدم المكوّن من <strong>كلمة واحدة</strong> كما هو مكتوب في بطاقة الدخول المسلّمة من المؤسسة (بدون مسافات).
+                    {isFr ? (
+                      <>
+                        <strong>Pour les parents :</strong> saisissez le nom d&apos;utilisateur en{' '}
+                        <strong>un seul mot</strong> indiqué sur la carte remise par l&apos;école (sans espaces).
+                      </>
+                    ) : (
+                      <>
+                        <strong>لولي الأمر:</strong> اكتب اسم المستخدم المكوّن من{' '}
+                        <strong>كلمة واحدة</strong> كما هو مكتوب في بطاقة الدخول المسلّمة من المؤسسة (بدون مسافات).
+                      </>
+                    )}
                   </p>
                 </div>
 
@@ -318,29 +383,54 @@ export function OfficialLoginPage() {
                     htmlFor="login-password"
                     className="mb-2 block text-sm font-extrabold text-[#5C1224] sm:text-[15px]"
                   >
-                    كلمة المرور{' '}
-                    <span className="font-semibold text-slate-500" dir="ltr">
-                      (Mot de passe)
-                    </span>
+                    {isFr ? 'Mot de passe' : 'كلمة المرور'}
                   </label>
                   <div className="group relative">
-                    <Lock className="pointer-events-none absolute top-1/2 right-4 h-5 w-5 -translate-y-1/2 text-[#9E6B77] transition group-focus-within:text-[#7A1C32]" />
+                    <Lock
+                      className={`pointer-events-none absolute top-1/2 h-5 w-5 -translate-y-1/2 text-[#9E6B77] transition group-focus-within:text-[#7A1C32] ${
+                        isFr ? 'left-4' : 'right-4'
+                      }`}
+                    />
                     <input
                       id="login-password"
                       type={showPassword ? 'text' : 'password'}
                       autoComplete="current-password"
                       value={password}
                       onChange={(e) => setPassword(e.target.value)}
-                      placeholder="أدخل كلمة المرور السرية (4 أرقام لولي الأمر)"
-                      className="h-14 w-full rounded-2xl border-2 border-[#DFD2C3] bg-[#FBF8F3]/90 pr-12 pl-14 text-right text-base font-semibold text-slate-900 shadow-inner transition placeholder:text-xs placeholder:font-normal placeholder:text-slate-400 focus:border-[#7A1C32] focus:bg-white focus:ring-4 focus:ring-[#7A1C32]/12 focus:outline-none sm:text-[16px] sm:placeholder:text-sm"
+                      placeholder={
+                        isFr
+                          ? 'Saisissez le code secret (4 chiffres pour les parents)'
+                          : 'أدخل كلمة المرور السرية (4 أرقام لولي الأمر)'
+                      }
+                      className={`h-14 w-full rounded-2xl border-2 border-[#DFD2C3] bg-[#FBF8F3]/90 text-base font-semibold text-slate-900 shadow-inner transition placeholder:text-xs placeholder:font-normal placeholder:text-slate-400 focus:border-[#7A1C32] focus:bg-white focus:ring-4 focus:ring-[#7A1C32]/12 focus:outline-none sm:text-[16px] sm:placeholder:text-sm ${
+                        isFr ? 'pr-14 pl-12 text-left' : 'pr-12 pl-14 text-right'
+                      }`}
                       required
                     />
                     <button
                       type="button"
                       onClick={() => setShowPassword((v) => !v)}
-                      aria-label={showPassword ? 'إخفاء كلمة المرور' : 'إظهار كلمة المرور'}
-                      title={showPassword ? 'إخفاء كلمة المرور' : 'إظهار كلمة المرور'}
-                      className="absolute top-1/2 left-2.5 flex h-11 w-11 -translate-y-1/2 cursor-pointer items-center justify-center rounded-xl text-[#7A1C32]/75 transition hover:bg-[#FDF2F4] hover:text-[#7A1C32]"
+                      aria-label={
+                        showPassword
+                          ? isFr
+                            ? 'Masquer le mot de passe'
+                            : 'إخفاء كلمة المرور'
+                          : isFr
+                            ? 'Afficher le mot de passe'
+                            : 'إظهار كلمة المرور'
+                      }
+                      title={
+                        showPassword
+                          ? isFr
+                            ? 'Masquer le mot de passe'
+                            : 'إخفاء كلمة المرور'
+                          : isFr
+                            ? 'Afficher le mot de passe'
+                            : 'إظهار كلمة المرور'
+                      }
+                      className={`absolute top-1/2 flex h-11 w-11 -translate-y-1/2 cursor-pointer items-center justify-center rounded-xl text-[#7A1C32]/75 transition hover:bg-[#FDF2F4] hover:text-[#7A1C32] ${
+                        isFr ? 'right-2.5' : 'left-2.5'
+                      }`}
                     >
                       {showPassword ? (
                         <EyeOff className="h-5 w-5" />
@@ -350,7 +440,17 @@ export function OfficialLoginPage() {
                     </button>
                   </div>
                   <p className="mt-1.5 rounded-xl border border-[#EDE0CF] bg-[#FAF6EE]/80 px-3 py-1.5 text-[11.5px] leading-relaxed font-medium text-[#5C1224]/90 sm:text-xs">
-                    <strong>لولي الأمر:</strong> أدخل الرمز السري المكوّن من <strong>4 أرقام</strong> الموجود في بطاقة الدخول، ويمكنك الضغط على أيقونة العين لإظهاره والتأكد منه.
+                    {isFr ? (
+                      <>
+                        <strong>Pour les parents :</strong> saisissez le code PIN de{' '}
+                        <strong>4 chiffres</strong> inscrit sur la carte, puis cliquez sur l&apos;icône œil pour le vérifier.
+                      </>
+                    ) : (
+                      <>
+                        <strong>لولي الأمر:</strong> أدخل الرمز السري المكوّن من{' '}
+                        <strong>4 أرقام</strong> الموجود في بطاقة الدخول، ويمكنك الضغط على أيقونة العين لإظهاره والتأكد منه.
+                      </>
+                    )}
                   </p>
                 </div>
 
@@ -367,11 +467,19 @@ export function OfficialLoginPage() {
                       onChange={(e) => setRememberMe(e.target.checked)}
                       className="h-4.5 w-4.5 cursor-pointer rounded border-[#C89B3C] accent-[#7A1C32] sm:h-4 sm:w-4"
                     />
-                    <span>تذكر بيانات تسجيل الدخول</span>
+                    <span>
+                      {isFr ? 'Rester connecté sur cet appareil' : 'تذكر بيانات تسجيل الدخول'}
+                    </span>
                   </label>
                   {rememberMe && (
-                    <p className="pr-6 text-xs leading-relaxed text-[#5C1224]/85 sm:text-[11px]">
-                      سيُحفظ تسجيل دخولك بأمان عبر جلسة مشفّرة محمية (HttpOnly) لمدة 30 يوماً دون تخزين كلمة المرور، ويمكنك تسجيل الخروج في أي وقت.
+                    <p
+                      className={`text-xs leading-relaxed text-[#5C1224]/85 sm:text-[11px] ${
+                        isFr ? 'pl-6' : 'pr-6'
+                      }`}
+                    >
+                      {isFr
+                        ? 'Votre session sécurisée (HttpOnly) restera active pendant 30 jours sans enregistrer votre mot de passe.'
+                        : 'سيُحفظ تسجيل دخولك بأمان عبر جلسة مشفّرة محمية (HttpOnly) لمدة 30 يوماً دون تخزين كلمة المرور، ويمكنك تسجيل الخروج في أي وقت.'}
                     </p>
                   )}
                 </div>
@@ -383,7 +491,15 @@ export function OfficialLoginPage() {
                   className="mt-2 flex h-14 w-full cursor-pointer items-center justify-center gap-2.5 rounded-2xl border border-[#C89B3C]/45 bg-gradient-to-l from-[#7A1C32] via-[#68162A] to-[#521020] px-6 text-lg font-extrabold text-white shadow-[0_10px_24px_-6px_rgba(122,28,50,0.55)] transition duration-200 hover:brightness-110 active:scale-[0.985] disabled:cursor-not-allowed disabled:opacity-65"
                 >
                   <LogIn className="h-5 w-5 text-[#F3DC9B]" />
-                  <span>{busy ? 'جاري التحقق...' : 'دخول — Se connecter'}</span>
+                  <span>
+                    {busy
+                      ? isFr
+                        ? 'Vérification...'
+                        : 'جاري التحقق...'
+                      : isFr
+                        ? 'Se connecter'
+                        : 'دخول'}
+                  </span>
                 </button>
               </form>
 
@@ -393,7 +509,9 @@ export function OfficialLoginPage() {
 
                 <div className="rounded-xl border border-[#E5D3B3] bg-[#FBF8F3] px-4 py-3 text-center sm:px-3.5 sm:py-2.5">
                   <p className="text-xs font-medium text-slate-600 sm:text-[11.5px]">
-                    في حالة تعذّر تسجيل الدخول، يرجى التواصل عبر الواتساب:
+                    {isFr
+                      ? 'En cas de difficulté de connexion, contactez-nous sur WhatsApp :'
+                      : 'في حالة تعذّر تسجيل الدخول، يرجى التواصل عبر الواتساب:'}
                   </p>
                   <a
                     href="https://wa.me/212630480344"
