@@ -80,7 +80,7 @@ export function EducatorFormPage() {
   const [selectedClassFilter, setSelectedClassFilter] = useState<string>('all');
   const [childSearchQuery, setChildSearchQuery] = useState<string>('');
   const [childStatusFilter, setChildStatusFilter] = useState<
-    'all' | 'not_evaluated' | 'draft' | 'evaluated'
+    'all' | 'remaining' | 'not_evaluated' | 'draft' | 'evaluated'
   >('all');
   const [selectedChildId, setSelectedChildId] = useState<string>('');
   const [selectedPeriodId, setSelectedPeriodId] = useState<string>('');
@@ -307,7 +307,11 @@ export function EducatorFormPage() {
       if (selectedClassFilter !== 'all' && ch.classId !== selectedClassFilter) return false;
       if (childStatusFilter !== 'all') {
         const st = childEvalStatusMap.get(ch.id)?.state || 'not_evaluated';
-        if (st !== childStatusFilter) return false;
+        if (childStatusFilter === 'remaining') {
+          if (st === 'evaluated') return false;
+        } else if (st !== childStatusFilter) {
+          return false;
+        }
       }
       if (q) {
         const hay = `${ch.fullName} ${ch.classCode} ${ch.levelCode}`.toLowerCase();
@@ -1271,9 +1275,82 @@ export function EducatorFormPage() {
             </div>
           </div>
 
-          {/* ملخص سريع لإنجاز المربي الحالي */}
+          {/* ملخص سريع لإنجاز المربي الحالي + شريط تقدم وتصفية فورية للمتبقي */}
           {workspace.children.length > 0 && (
-            <div className="mt-4 grid grid-cols-3 gap-2.5">
+            <div className="mt-4 space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-sage-200 bg-sage-50/60 px-3.5 py-2 text-xs">
+                <div className="flex flex-wrap items-center gap-2 font-bold text-emerald-deep">
+                  <span>
+                    تقدم الإنجاز:{' '}
+                    <span className="tabular-nums text-[#15803d]">
+                      {workspaceKpis.evaluated} / {workspaceKpis.total}
+                    </span>
+                  </span>
+                  <span className="text-slate-300">•</span>
+                  <span className="text-slate-600">
+                    المتبقي:{' '}
+                    <strong className="tabular-nums text-[#7A1C32]">
+                      {workspaceKpis.draft + workspaceKpis.notEvaluated}
+                    </strong>
+                  </span>
+                </div>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setChildStatusFilter('all')}
+                    className={`cursor-pointer rounded-lg px-2.5 py-1 text-[11px] font-bold transition ${
+                      childStatusFilter === 'all'
+                        ? 'bg-emerald-deep text-white'
+                        : 'bg-white text-slate-600 hover:bg-sage-100'
+                    }`}
+                  >
+                    الكل ({workspaceKpis.total})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setChildStatusFilter((prev) =>
+                        prev === 'remaining' ? 'all' : 'remaining'
+                      )
+                    }
+                    className={`cursor-pointer rounded-lg px-2.5 py-1 text-[11px] font-bold transition ${
+                      childStatusFilter === 'remaining'
+                        ? 'bg-[#7A1C32] text-white'
+                        : 'bg-white text-[#7A1C32] hover:bg-[#FDF2F4]'
+                    }`}
+                  >
+                    المتبقي فقط ({workspaceKpis.draft + workspaceKpis.notEvaluated})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setChildStatusFilter((prev) =>
+                        prev === 'evaluated' ? 'all' : 'evaluated'
+                      )
+                    }
+                    className={`cursor-pointer rounded-lg px-2.5 py-1 text-[11px] font-bold transition ${
+                      childStatusFilter === 'evaluated'
+                        ? 'bg-[#15803d] text-white'
+                        : 'bg-white text-[#15803d] hover:bg-[#f0fdf4]'
+                    }`}
+                  >
+                    المكتمل فقط ({workspaceKpis.evaluated})
+                  </button>
+                </div>
+              </div>
+              <div className="h-2 w-full overflow-hidden rounded-full bg-slate-100">
+                <div
+                  className="h-full rounded-full bg-gradient-to-l from-[#15803d] to-[#22c55e] transition-all duration-300"
+                  style={{
+                    width: `${
+                      workspaceKpis.total > 0
+                        ? Math.round((workspaceKpis.evaluated / workspaceKpis.total) * 100)
+                        : 0
+                    }%`,
+                  }}
+                />
+              </div>
+              <div className="grid grid-cols-3 gap-2.5">
               <button
                 type="button"
                 onClick={() =>
@@ -1335,6 +1412,7 @@ export function EducatorFormPage() {
                 </div>
                 <Users className="h-5 w-5 text-slate-400" />
               </button>
+            </div>
             </div>
           )}
 

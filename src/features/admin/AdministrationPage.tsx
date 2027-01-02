@@ -1036,6 +1036,13 @@ export function AdministrationPage() {
     },
   ];
 
+  const urgentReviewCount = data.assessments.filter(
+    (a) => a.validationStatus === 'submitted' || a.validationStatus === 'under_review'
+  ).length;
+  const readyToSendCount = data.assessments.filter(
+    (a) => a.validationStatus === 'validated'
+  ).length;
+
   const activeTabMeta = tabs.find((t) => t.id === tab);
 
   return (
@@ -1098,6 +1105,22 @@ export function AdministrationPage() {
                 >
                   <Icon className="h-3.5 w-3.5" />
                   <span>{t.labelAr}</span>
+                  {t.id === 'results' && urgentReviewCount > 0 && (
+                    <span
+                      title={`${urgentReviewCount} استمارة تنتظر مراجعة أو مصادقة الإدارة`}
+                      className="tabular-nums rounded-full bg-rose-600 px-1.5 py-0.5 text-[10px] font-extrabold text-white"
+                    >
+                      {urgentReviewCount} مراجعة
+                    </span>
+                  )}
+                  {t.id === 'results' && readyToSendCount > 0 && (
+                    <span
+                      title={`${readyToSendCount} استمارة مصادق عليها وجاهزة للإرسال لأولياء الأمور`}
+                      className="tabular-nums rounded-full bg-sky-600 px-1.5 py-0.5 text-[10px] font-extrabold text-white"
+                    >
+                      {readyToSendCount} للإرسال
+                    </span>
+                  )}
                   {t.count !== undefined && (
                     <span
                       className={`tabular-nums rounded-full px-1.5 py-0.5 text-[10px] font-bold ${

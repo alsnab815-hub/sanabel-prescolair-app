@@ -41,6 +41,7 @@ export type AssessmentStatusFilterKey =
   | 'under_review'
   | 'validated'
   | 'sent_to_parent'
+  | 'sent_unread'
   | 'draft'
   | 'complete'
   | 'incomplete';
@@ -167,6 +168,7 @@ export function AdminAssessmentsManager({
     let underReview = 0;
     let validated = 0;
     let sent = 0;
+    let sentUnread = 0;
     let draft = 0;
     let complete = 0;
     let incomplete = 0;
@@ -183,6 +185,9 @@ export function AdminAssessmentsManager({
         validated++;
       } else if (st === 'sent_to_parent' || st === 'viewed_by_parent') {
         sent++;
+        if (st === 'sent_to_parent' && !a.viewedByParentAt) {
+          sentUnread++;
+        }
       } else {
         draft++;
       }
@@ -197,6 +202,7 @@ export function AdminAssessmentsManager({
       underReview,
       validated,
       sent,
+      sentUnread,
       draft,
       complete,
       incomplete,
@@ -226,6 +232,12 @@ export function AdminAssessmentsManager({
         statusFilter === 'sent_to_parent' &&
         st !== 'sent_to_parent' &&
         st !== 'viewed_by_parent'
+      ) {
+        return false;
+      }
+      if (
+        statusFilter === 'sent_unread' &&
+        !(st === 'sent_to_parent' && !a.viewedByParentAt)
       ) {
         return false;
       }
@@ -593,19 +605,25 @@ export function AdminAssessmentsManager({
                       </Button>
                     )}
 
-                    {/* إشعار ولي الأمر عبر الواتساب بعد الإرسال */}
+                    {/* إشعار أو تذكير ولي الأمر عبر الواتساب بعد الإرسال */}
                     {isSent && (
                       <a
                         href={`https://wa.me/?text=${encodeURIComponent(
-                          `السلام عليكم ورحمة الله،\nتُخبركم إدارة مؤسسة السنابل للتربية والتعليم الأولي بأن استمارة تقييم مكتسبات طفلكم (${a.childName} — ${a.classCode}) للفترة (${a.periodNameAr || a.periodNameFr}) والشهادة التقديرية الخاصة به أصبحتا متاحتين الآن في فضاء ولي الأمر.\n\nBonjour, la fiche d'évaluation et le certificat de votre enfant (${a.childName} - ${a.classCode}) sont désormais disponibles sur votre espace parent :\n${typeof window !== 'undefined' ? window.location.origin : ''}`
+                          !a.viewedByParentAt
+                            ? `السلام عليكم ورحمة الله،\nتذكير لطيف من إدارة مؤسسة السنابل للتربية والتعليم الأولي: استمارة تقييم مكتسبات طفلكم (${a.childName} — ${a.classCode}) للفترة (${a.periodNameAr || a.periodNameFr}) والشهادة التقديرية متاحتان الآن في فضاء ولي الأمر بانتظار اطلاعكم.\n\nPetit rappel : la fiche d'évaluation et le certificat de votre enfant (${a.childName} - ${a.classCode}) vous attendent sur votre espace parent :\n${typeof window !== 'undefined' ? window.location.origin : ''}`
+                            : `السلام عليكم ورحمة الله،\nتُخبركم إدارة مؤسسة السنابل للتربية والتعليم الأولي بأن استمارة تقييم مكتسبات طفلكم (${a.childName} — ${a.classCode}) للفترة (${a.periodNameAr || a.periodNameFr}) والشهادة التقديرية الخاصة به أصبحتا متاحتين الآن في فضاء ولي الأمر.\n\nBonjour, la fiche d'évaluation et le certificat de votre enfant (${a.childName} - ${a.classCode}) sont désormais disponibles sur votre espace parent :\n${typeof window !== 'undefined' ? window.location.origin : ''}`
                         )}`}
                         target="_blank"
                         rel="noopener noreferrer"
                         className="inline-flex h-8 items-center gap-1 rounded-lg border border-[#86efac] bg-[#f0fdf4] px-2.5 text-xs font-bold text-[#15803d] transition hover:bg-[#dcfce7]"
-                        title="إرسال إشعار جاهز لولي الأمر عبر الواتساب"
+                        title={
+                          !a.viewedByParentAt
+                            ? 'إرسال تذكير لطيف لولي الأمر عبر الواتساب (لم يطّلع عليها بعد)'
+                            : 'إرسال إشعار جاهز لولي الأمر عبر الواتساب'
+                        }
                       >
                         <MessageCircle className="h-3.5 w-3.5" />
-                        <span>واتساب</span>
+                        <span>{!a.viewedByParentAt ? 'تذكير واتساب' : 'واتساب'}</span>
                       </a>
                     )}
 
@@ -695,6 +713,25 @@ export function AdminAssessmentsManager({
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
+              {counts.sentUnread > 0 && (
+                <Button
+                  size="sm"
+                  variant={statusFilter === 'sent_unread' ? 'primary' : 'outline'}
+                  onClick={() =>
+                    setStatusFilter((prev) =>
+                      prev === 'sent_unread' ? 'all' : 'sent_unread'
+                    )
+                  }
+                  className={
+                    statusFilter === 'sent_unread'
+                      ? ''
+                      : 'border-amber-300 bg-amber-50/70 text-amber-900 hover:bg-amber-100'
+                  }
+                >
+                  <MessageCircle className="h-3.5 w-3.5" />
+                  <span>لم يطّلع عليها ولي الأمر ({counts.sentUnread})</span>
+                </Button>
+              )}
               <Button
                 size="sm"
                 variant="outline"
@@ -733,6 +770,7 @@ export function AdminAssessmentsManager({
               <option value="under_review">تمت مراجعتها ({counts.underReview})</option>
               <option value="validated">مصادق عليها وجاهزة للإرسال ({counts.validated})</option>
               <option value="sent_to_parent">مرسلة إلى أولياء الأمور ({counts.sent})</option>
+              <option value="sent_unread">لم يطّلع عليها ولي الأمر بعد ({counts.sentUnread})</option>
               <option value="draft">مسودة / قيد الإنجاز ({counts.draft})</option>
               <option value="complete">الاستمارات المكتملة 100% ({counts.complete})</option>
               <option value="incomplete">الاستمارات غير المكتملة ({counts.incomplete})</option>

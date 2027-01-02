@@ -75,6 +75,72 @@ export function AdminSmartDashboard({
     [data.schoolYears]
   );
 
+  // مصفوفة متابعة إنجاز المربيات والأساتذة: القسم × المادة (0 بايت تخزين إضافي)
+  const educatorProgressMatrix = useMemo(() => {
+    const specialties = SPECIALTIES.map((s) => s.code);
+    const rows = data.classes
+      .filter((cl) => levelId === 'all' || cl.levelId === levelId)
+      .filter((cl) => classId === 'all' || cl.id === classId)
+      .slice()
+      .sort((a, b) => a.code.localeCompare(b.code, 'fr'))
+      .map((cl) => {
+        const classChildren = data.children.filter((ch) => ch.classId === cl.id);
+        const total = classChildren.length;
+        const cells = specialties.map((sp) => {
+          const assignment = data.assignments.find(
+            (a) => a.classId === cl.id && a.specialty === sp
+          );
+          if (!assignment) {
+            return { specialty: sp, assigned: false as const };
+          }
+          const relevantAssessments = (data.assessments ?? []).filter(
+            (a) =>
+              a.classId === cl.id &&
+              a.specialty === sp &&
+              (periodId === 'all' || a.periodId === periodId)
+          );
+          const doneChildIds = new Set(
+            relevantAssessments
+              .filter(
+                (a) =>
+                  Boolean(a.ownPartComplete) ||
+                  (a.ownPartPercent ?? 0) >= 100 ||
+                  a.validationStatus === 'submitted' ||
+                  a.validationStatus === 'under_review' ||
+                  a.validationStatus === 'validated' ||
+                  a.validationStatus === 'sent_to_parent' ||
+                  a.validationStatus === 'viewed_by_parent'
+              )
+              .map((a) => a.childId)
+          );
+          const draftChildIds = new Set(
+            relevantAssessments
+              .filter((a) => !doneChildIds.has(a.childId) && (a.resultCount ?? 0) > 0)
+              .map((a) => a.childId)
+          );
+          const done = doneChildIds.size;
+          const pct = total > 0 ? Math.min(100, Math.round((done / total) * 100)) : 0;
+          return {
+            specialty: sp,
+            assigned: true as const,
+            teacherName: assignment.teacherName,
+            done,
+            drafts: draftChildIds.size,
+            total,
+            pct,
+          };
+        });
+        return {
+          classId: cl.id,
+          classCode: cl.code,
+          levelCode: cl.levelCode,
+          total,
+          cells,
+        };
+      });
+    return { specialties, rows };
+  }, [data.classes, data.children, data.assignments, data.assessments, levelId, classId, periodId]);
+
   const classComparisonRows = useMemo<ClassComparisonPdfRow[]>(() => {
     const levelMap = new Map(data.levels.map((l) => [l.id, l]));
     const analyticsByClass = new Map(
@@ -837,6 +903,88 @@ export function AdminSmartDashboard({
               )}
             </Card>
           )}
+
+          {/* مصفوفة متابعة إنجاز المربيات والأساتذة (القسم × المادة) */}
+          <Card>
+            <CardHeader
+              title="مصفوفة متابعة إنجاز المربيات والأساتذة (القسم × المادة)"
+              subtitle="نظرة فورية لمعرفة تقدم كل مربية أو أستاذ في كل قسم ومادة خلال ثوانٍ."
+            />
+            {educatorProgressMatrix.rows.length === 0 ? (
+              <p className="py-4 text-center text-xs text-slate-500">
+                لا توجد أقسام مطابقة للتصفية الحالية.
+              </p>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full min-w-[680px] border-collapse text-right text-xs">
+                  <thead>
+                    <tr className="border-b border-sage-200 bg-sage-50 text-emerald-deep">
+                      <th className="px-3 py-2.5 font-extrabold">القسم</th>
+                      {educatorProgressMatrix.specialties.map((sp) => (
+                        <th key={sp} className="px-3 py-2.5 text-center font-extrabold">
+                          {sp}
+                        </th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {educatorProgressMatrix.rows.map((row) => (
+                      <tr
+                        key={row.classId}
+                        className="border-b border-sage-100 hover:bg-sage-50/40"
+                      >
+                        <td className="px-3 py-2.5">
+                          <div className="font-extrabold text-emerald-deep" dir="ltr">
+                            {row.classCode}
+                          </div>
+                          <div className="text-[10px] text-slate-500">
+                            {row.total} طفل
+                          </div>
+                        </td>
+                        {row.cells.map((cell) => {
+                          if (!cell.assigned) {
+                            return (
+                              <td
+                                key={cell.specialty}
+                                className="px-2 py-2 text-center text-slate-300"
+                              >
+                                —
+                              </td>
+                            );
+                          }
+                          const pillClass =
+                            cell.pct >= 100 && cell.total > 0
+                              ? 'border-emerald-300 bg-emerald-50 text-emerald-800'
+                              : cell.done > 0 || cell.drafts > 0
+                                ? 'border-amber-300 bg-amber-50 text-amber-900'
+                                : 'border-slate-200 bg-slate-50 text-slate-600';
+                          return (
+                            <td key={cell.specialty} className="px-2 py-2 text-center">
+                              <div
+                                className={`mx-auto inline-flex min-w-[118px] flex-col items-center rounded-xl border px-2.5 py-1.5 ${pillClass}`}
+                              >
+                                <span className="max-w-[130px] truncate text-[10px] font-bold">
+                                  {cell.teacherName}
+                                </span>
+                                <span className="mt-0.5 text-[11px] font-black tabular-nums">
+                                  {cell.done} / {cell.total} ({cell.pct}%)
+                                </span>
+                                {cell.drafts > 0 && (
+                                  <span className="text-[9px] opacity-80">
+                                    + {cell.drafts} مسودة
+                                  </span>
+                                )}
+                              </div>
+                            </td>
+                          );
+                        })}
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </Card>
 
           {/* بطاقة مقارنة الأقسام والمستويات مع تصدير PDF مباشر */}
           <Card>
