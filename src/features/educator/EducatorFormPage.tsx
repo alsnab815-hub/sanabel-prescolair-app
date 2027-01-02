@@ -82,6 +82,9 @@ export function EducatorFormPage() {
   const [childStatusFilter, setChildStatusFilter] = useState<
     'all' | 'remaining' | 'not_evaluated' | 'draft' | 'evaluated'
   >('all');
+  const [childrenListCollapsed, setChildrenListCollapsed] = useState(false);
+  const [showUnassessedSkillsOnly, setShowUnassessedSkillsOnly] = useState(false);
+  const [showClassWeakSkills, setShowClassWeakSkills] = useState(false);
   const [selectedChildId, setSelectedChildId] = useState<string>('');
   const [selectedPeriodId, setSelectedPeriodId] = useState<string>('');
   const [selectedSpecialty, setSelectedSpecialty] = useState<Specialty | ''>('');
@@ -370,6 +373,105 @@ export function EducatorFormPage() {
       notEvaluated,
     };
   }, [workspace, selectedLevelFilter, selectedClassFilter, childEvalStatusMap]);
+
+  // شريط إنجاز مرئي لكل قسم مسند للمربية
+  const perClassProgress = useMemo(() => {
+    if (!workspace) return [];
+    return assignedClassesList.map((cls) => {
+      const kids = workspace.children.filter((c) => c.classId === cls.classId);
+      let done = 0;
+      for (const ch of kids) {
+        if (childEvalStatusMap.get(ch.id)?.state === 'evaluated') done++;
+      }
+      const pct = kids.length > 0 ? Math.round((done / kids.length) * 100) : 0;
+      return { ...cls, total: kids.length, done, pct };
+    });
+  }, [workspace, assignedClassesList, childEvalStatusMap]);
+
+  // أبرز 3 مهارات تحتاج دعماً جماعياً في القسم المختار (من النتائج الفعلية)
+  const topWeakSkillsForScope = useMemo(() => {
+    const raw = workspace?.weakSkillsSummary ?? [];
+    const filtered = raw.filter(
+      (w) =>
+        (!selectedPeriodId || w.periodId === selectedPeriodId) &&
+        (selectedClassFilter === 'all' || w.classId === selectedClassFilter)
+    );
+    const agg = new Map<
+      string,
+      { skillId: string; skillTitle: string; domainTitle: string; count: number }
+    >();
+    for (const item of filtered) {
+      const prev = agg.get(item.skillId);
+      if (prev) prev.count += item.notAcquiredCount;
+      else
+        agg.set(item.skillId, {
+          skillId: item.skillId,
+          skillTitle: item.skillTitle,
+          domainTitle: item.domainTitle,
+          count: item.notAcquiredCount,
+        });
+    }
+    return Array.from(agg.values())
+      .sort((a, b) => b.count - a.count)
+      .slice(0, 3);
+  }, [workspace?.weakSkillsSummary, selectedPeriodId, selectedClassFilter]);
+
+  const totalNotAcquiredInScope = useMemo(() => {
+    return (workspace?.weakSkillsSummary ?? [])
+      .filter(
+        (w) =>
+          (!selectedPeriodId || w.periodId === selectedPeriodId) &&
+          (selectedClassFilter === 'all' || w.classId === selectedClassFilter)
+      )
+      .reduce((acc, w) => acc + w.notAcquiredCount, 0);
+  }, [workspace?.weakSkillsSummary, selectedPeriodId, selectedClassFilter]);
+
+  // رسالة تقييمية ومحاسبية تلقائية لأداء المربية تستند إلى النقص الفعلي والمهارات غير المكتسبة
+  const educatorPerformanceBanner = useMemo(() => {
+    if (!workspace || workspaceKpis.total === 0) return null;
+    const pct = Math.round((workspaceKpis.evaluated / workspaceKpis.total) * 100);
+    const remaining = workspaceKpis.draft + workspaceKpis.notEvaluated;
+    const weakDomNames = Array.from(
+      new Set(topWeakSkillsForScope.map((w) => w.domainTitle).filter(Boolean))
+    ).slice(0, 2);
+
+    if (pct < 50) {
+      return {
+        tone: 'urgent' as const,
+        title: 'تنبيه تقييمي ومحاسبي للأداء التربوي',
+        message: `نسبة إنجازك الحالية هي ${pct}% فقط (${workspaceKpis.evaluated} من أصل ${workspaceKpis.total} طفلاً). لا يزال ${workspaceKpis.notEvaluated} طفلاً دون تقييم و${workspaceKpis.draft} مسودة غير مكتملة${
+          totalNotAcquiredInScope > 0
+            ? `، مع تسجيل ${totalNotAcquiredInScope} مهارة غير مكتسبة${weakDomNames.length > 0 ? ` أبرزها في (${weakDomNames.join('، ')})` : ''}`
+            : ''
+        }. يُرجى تحمل المسؤولية التربوية واستكمال جميع الاستمارات الناقصة في أقرب وقت.`,
+      };
+    }
+    if (remaining > 0) {
+      return {
+        tone: 'warning' as const,
+        title: 'متابعة ومحاسبة تقدّم العمل التربوي',
+        message: `أنجزتِ ${workspaceKpis.evaluated} من أصل ${workspaceKpis.total} طفلاً (${pct}%)، وما يزال متبقياً ${remaining} طفلاً (${workspaceKpis.draft} مسودة و${workspaceKpis.notEvaluated} لم يُقيَّموا بعد).${
+          totalNotAcquiredInScope > 0
+            ? ` كما توجد ${totalNotAcquiredInScope} مهارة غير مكتسبة${weakDomNames.length > 0 ? ` خصوصاً في (${weakDomNames.join('، ')})` : ''} تتطلب حصص دعم ومراجعة مع الأطفال.`
+            : ''
+        } يرجى استكمال النقص قبل إغلاق الفترة.`,
+      };
+    }
+    if (totalNotAcquiredInScope > 0) {
+      return {
+        tone: 'support' as const,
+        title: 'إنجاز كامل 100% — مع توصية بدعم المهارات المتعثرة',
+        message: `أحسنتِ في استكمال تقييم جميع أطفال أقسامك (${workspaceKpis.total}/${workspaceKpis.total}). ومع ذلك، سُجّلت ${totalNotAcquiredInScope} مهارة غير مكتسبة${
+          weakDomNames.length > 0 ? ` أبرزها في (${weakDomNames.join('، ')})` : ''
+        }؛ يُرجى تكثيف أنشطة الدعم الجماعي لتجاوز هذه الصعوبات لدى الأطفال.`,
+      };
+    }
+    return {
+      tone: 'excellent' as const,
+      title: 'تقدير للأداء التربوي المتميز',
+      message: `عمل متقن ومشرّف! تم استكمال جميع استمارات الأطفال بنسبة 100% بنتائج إيجابية متميزة. شكراً لالتزامك وانضباطك التربوي في مؤسسة السنابل.`,
+    };
+  }, [workspace, workspaceKpis, topWeakSkillsForScope, totalNotAcquiredInScope]);
 
   const alreadyEvaluatedChildIds = useMemo(() => {
     if (!workspace || !selectedPeriodId || !selectedSpecialty) return new Set<string>();
@@ -1468,6 +1570,92 @@ export function EducatorFormPage() {
             </div>
           </div>
 
+          {/* الرسالة التقييمية والمحاسبية التلقائية لأداء المربية */}
+          {educatorPerformanceBanner && (
+            <div
+              className={`mt-4 rounded-xl border px-4 py-3 text-xs leading-relaxed ${
+                educatorPerformanceBanner.tone === 'urgent'
+                  ? 'border-[#FDA4AF] bg-[#FFF1F2] text-[#881337]'
+                  : educatorPerformanceBanner.tone === 'warning'
+                    ? 'border-[#E8C97E] bg-[#FBF4E4] text-[#78350F]'
+                    : educatorPerformanceBanner.tone === 'support'
+                      ? 'border-[#6EE7B7] bg-[#ECFDF5] text-[#065F46]'
+                      : 'border-[#047857]/40 bg-gradient-to-l from-[#ECFDF5] to-[#FAF7F0] text-[#065F46]'
+              }`}
+            >
+              <div className="flex items-center gap-1.5 font-extrabold">
+                <AlertCircle className="h-4 w-4 shrink-0" />
+                <span>{educatorPerformanceBanner.title}</span>
+              </div>
+              <p className="mt-1 font-medium">{educatorPerformanceBanner.message}</p>
+            </div>
+          )}
+
+          {/* شريط إنجاز مرئي لكل قسم مسند للمربية */}
+          {perClassProgress.length > 1 && (
+            <div className="mt-3 flex flex-wrap items-center gap-2">
+              {perClassProgress.map((cl) => (
+                <button
+                  key={cl.classId}
+                  type="button"
+                  onClick={() =>
+                    setSelectedClassFilter((prev) =>
+                      prev === cl.classId ? 'all' : cl.classId
+                    )
+                  }
+                  className={`inline-flex cursor-pointer items-center gap-2 rounded-xl border px-3 py-1.5 text-[11px] font-extrabold transition ${
+                    selectedClassFilter === cl.classId
+                      ? 'border-[#7A1C32] bg-[#7A1C32] text-white'
+                      : cl.pct >= 100 && cl.total > 0
+                        ? 'border-[#6EE7B7] bg-[#ECFDF5] text-[#047857]'
+                        : 'border-[#E4D4B7] bg-[#FAF6EE] text-[#5C1224] hover:bg-[#FBF4E4]'
+                  }`}
+                >
+                  <span dir="ltr" className="font-mono">{cl.classCode}</span>
+                  <span className="tabular-nums">
+                    {cl.done}/{cl.total} ({cl.pct}%)
+                  </span>
+                </button>
+              ))}
+            </div>
+          )}
+
+          {/* بطاقة أبرز 3 مهارات تحتاج دعماً جماعياً في القسم */}
+          {topWeakSkillsForScope.length > 0 && (
+            <div className="mt-3 rounded-xl border border-[#E8C97E] bg-[#FAF6EE]/80 px-3.5 py-2.5 text-xs">
+              <button
+                type="button"
+                onClick={() => setShowClassWeakSkills((v) => !v)}
+                className="flex w-full cursor-pointer items-center justify-between font-extrabold text-[#8F641B]"
+              >
+                <span>
+                  أبرز {topWeakSkillsForScope.length} مهارات غير مكتسبة تحتاج دعماً جماعياً في القسم
+                </span>
+                <span className="text-[11px] underline">
+                  {showClassWeakSkills ? 'إخفاء' : 'عرض التفاصيل'}
+                </span>
+              </button>
+              {showClassWeakSkills && (
+                <ul className="mt-2 space-y-1.5 border-t border-[#E4D4B7] pt-2">
+                  {topWeakSkillsForScope.map((sk) => (
+                    <li
+                      key={sk.skillId}
+                      className="flex items-center justify-between gap-2 text-[11.5px] text-[#14161D]"
+                    >
+                      <span>
+                        <strong>{sk.skillTitle}</strong>{' '}
+                        <span className="text-slate-500">({sk.domainTitle})</span>
+                      </span>
+                      <span className="shrink-0 rounded-full bg-[#FFF1F2] px-2 py-0.5 font-extrabold text-[#BE123C] tabular-nums">
+                        {sk.count} طفل
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          )}
+
           {/* ملخص سريع لإنجاز المربي الحالي + شريط تقدم وتصفية فورية للمتبقي */}
           {workspace.children.length > 0 && (
             <div className="mt-4 space-y-2.5">
@@ -1712,8 +1900,20 @@ export function EducatorFormPage() {
                 </div>
               </div>
 
-              {/* 3. بطاقات الأطفال مع شارات حالة التقييم الحقيقية (تم التقييم / مسودة / لم يتم التقييم) */}
-              {filteredChildrenList.length === 0 ? (
+              {/* 3. بطاقات الأطفال مع شارات حالة التقييم الحقيقية + زر طيّ القائمة للهواتف */}
+              <div className="flex items-center justify-between">
+                <span className="text-[11px] font-bold text-slate-600">
+                  لائحة الأطفال ({filteredChildrenList.length})
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setChildrenListCollapsed((v) => !v)}
+                  className="cursor-pointer rounded-lg border border-[#E4D4B7] bg-[#FAF6EE] px-2.5 py-1 text-[11px] font-bold text-[#5C1224] transition hover:bg-[#FBF4E4]"
+                >
+                  {childrenListCollapsed ? 'إظهار لائحة الأطفال' : 'إخفاء لائحة الأطفال للتركيز'}
+                </button>
+              </div>
+              {childrenListCollapsed ? null : filteredChildrenList.length === 0 ? (
                 <div className="rounded-xl border border-dashed border-sage-300 bg-ivory/60 p-4 text-center text-xs text-slate-600">
                   لا يوجد أطفال مطابقون للبحث أو التصفية الحالية.
                 </div>
@@ -2055,7 +2255,47 @@ export function EducatorFormPage() {
                 )}
               </section>
 
+              {/* زر إظهار المهارات المتبقية فقط للوصول السريع إلى 100% */}
+              {!isLockedValidated && totalVisibleSkills > 0 && evaluatedCount < totalVisibleSkills && (
+                <div className="flex items-center justify-between rounded-xl border border-[#E4D4B7] bg-[#FAF6EE] px-3.5 py-2 text-xs">
+                  <span className="font-bold text-[#5C1224]">
+                    {isPureEnglish
+                      ? `Remaining skills: ${totalVisibleSkills - evaluatedCount}`
+                      : primaryTeacherSpecialty === 'Français'
+                        ? `Compétences restantes : ${totalVisibleSkills - evaluatedCount}`
+                        : `المهارات المتبقية للوصول إلى 100%: ${totalVisibleSkills - evaluatedCount}`}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setShowUnassessedSkillsOnly((v) => !v)}
+                    className={`cursor-pointer rounded-lg border px-3 py-1 text-[11px] font-extrabold transition ${
+                      showUnassessedSkillsOnly
+                        ? 'border-[#7A1C32] bg-[#7A1C32] text-white'
+                        : 'border-[#7A1C32]/30 bg-white text-[#7A1C32] hover:bg-[#FDF2F4]'
+                    }`}
+                  >
+                    {showUnassessedSkillsOnly
+                      ? isPureEnglish
+                        ? 'Show all skills'
+                        : primaryTeacherSpecialty === 'Français'
+                          ? 'Afficher tout'
+                          : 'إظهار جميع المهارات'
+                      : isPureEnglish
+                        ? 'Show remaining only'
+                        : primaryTeacherSpecialty === 'Français'
+                          ? 'Restantes uniquement'
+                          : 'إظهار المتبقية فقط'}
+                  </button>
+                </div>
+              )}
+
               {activeDomains.map((domain) => {
+                const displayedSkills = showUnassessedSkillsOnly
+                  ? domain.visibleSkills.filter((sk) => !results[sk.id])
+                  : domain.visibleSkills;
+                if (showUnassessedSkillsOnly && displayedSkills.length === 0) {
+                  return null;
+                }
                 const options = getLocalizedScaleOptions(
                   selectedSpecialty,
                   domain.scaleType
@@ -2105,17 +2345,17 @@ export function EducatorFormPage() {
                       )}
                     </div>
 
-                    {domain.visibleSkills.length === 0 ? (
+                    {displayedSkills.length === 0 ? (
                       <p className="mt-3 rounded-xl bg-ivory px-3.5 py-2.5 text-xs text-sage-600">
                         {loc.emptyDomainMsg}
                       </p>
                     ) : (
                       <div className="mt-3 divide-y divide-sage-100">
-                        {domain.visibleSkills.map((skill, idx) => {
+                        {displayedSkills.map((skill, idx) => {
                           const currentVal = results[skill.id];
                           const prevSub =
                             idx > 0
-                              ? domain.visibleSkills[idx - 1].subTitle
+                              ? displayedSkills[idx - 1].subTitle
                               : null;
                           const skTitle = pickSkillTitle(
                             selectedSpecialty,

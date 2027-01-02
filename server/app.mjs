@@ -4393,6 +4393,40 @@ export function createSanabelRequestHandler(dbOrRaw, options = {}) {
                 }))
             : [];
 
+        const weakSkillsSummary =
+          assignedClassIds.length > 0 && assignedSpecialties.length > 0
+            ? (
+                await db.all(
+                  `SELECT a.class_id, a.period_id, a.specialty, ar.skill_id,
+                          COALESCE(NULLIF(s.title_ar, ''), ar.skill_title_snapshot) AS skill_title,
+                          COALESCE(NULLIF(d.title_ar, ''), ar.domain_title_snapshot) AS domain_title,
+                          COUNT(*) AS cnt
+                   FROM assessment_results ar
+                   JOIN assessments a ON a.id = ar.assessment_id
+                   JOIN teacher_assignments ta
+                     ON ta.class_id = a.class_id AND ta.specialty = a.specialty AND ta.teacher_id = ?
+                   LEFT JOIN skills s ON s.id = ar.skill_id
+                   LEFT JOIN assessment_domains d ON d.id = s.domain_id
+                   WHERE a.school_year_id = ? AND ar.status = 'not_acquired'
+                   GROUP BY a.class_id, a.period_id, a.specialty, ar.skill_id,
+                            COALESCE(NULLIF(s.title_ar, ''), ar.skill_title_snapshot),
+                            COALESCE(NULLIF(d.title_ar, ''), ar.domain_title_snapshot)
+                   ORDER BY cnt DESC
+                   LIMIT 30`,
+                  user.id,
+                  activeYear.id
+                )
+              ).map((r) => ({
+                classId: r.class_id,
+                periodId: r.period_id,
+                specialty: r.specialty,
+                skillId: r.skill_id,
+                skillTitle: r.skill_title || '',
+                domainTitle: r.domain_title || '',
+                notAcquiredCount: Number(r.cnt || 0),
+              }))
+            : [];
+
         sendJson(res, 200, {
           teacher: sanitizeUser(user),
           activeSchoolYear: {
@@ -4404,6 +4438,7 @@ export function createSanabelRequestHandler(dbOrRaw, options = {}) {
           children,
           domains,
           savedAssessments,
+          weakSkillsSummary,
         });
         return;
       }

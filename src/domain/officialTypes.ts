@@ -863,6 +863,15 @@ export interface TeacherWorkspaceResponse {
     version?: number;
     evaluatedCount: number;
   }>;
+  weakSkillsSummary?: Array<{
+    classId: string;
+    periodId: string;
+    specialty: Specialty;
+    skillId: string;
+    skillTitle: string;
+    domainTitle: string;
+    notAcquiredCount: number;
+  }>;
 }
 
 export interface ParentEvaluatedSkillDto {
