@@ -126,7 +126,7 @@ export function OfficialLoginPage() {
   };
 
   return (
-    <div className="relative flex min-h-screen w-full flex-col items-center justify-center overflow-x-hidden overflow-y-auto bg-gradient-to-br from-[#FFFDF9] via-[#FBF6EF] to-[#F6E9EC] px-3 py-5 sm:px-6 sm:py-10 lg:py-12">
+    <div className="relative flex min-h-screen w-full flex-col items-center justify-center overflow-x-hidden overflow-y-auto bg-gradient-to-br from-[#FFFDF9] via-[#FBF6EF] to-[#F6E9EC] px-2 py-5 sm:px-6 sm:py-10 lg:py-12">
       {/* خلفية زليج مغربي هندسي هادئة وخفيفة جداً */}
       <svg
         aria-hidden="true"
@@ -180,7 +180,7 @@ export function OfficialLoginPage() {
       />
 
       {/* بطاقة تسجيل الدخول الوسطية العريضة والمريحة للعين على الهاتف والحاسوب */}
-      <div className="relative z-10 w-full max-w-[540px] sm:max-w-[600px] lg:max-w-[640px]">
+      <div className="relative z-10 w-full max-w-[560px] sm:max-w-[600px] lg:max-w-[640px]">
         {/* الإطار الخارجي الذهبي الرقيق */}
         <div className="rounded-[26px] bg-gradient-to-br from-[#C89B3C]/55 via-[#7A1C32]/30 to-[#C89B3C]/55 p-[1.5px] shadow-[0_22px_60px_-15px_rgba(92,18,36,0.22)] sm:rounded-[28px]">
           <div className="relative overflow-hidden rounded-[24.5px] bg-[#FFFDF9]/96 backdrop-blur-md sm:rounded-[26.5px]">
