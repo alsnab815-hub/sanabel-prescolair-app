@@ -27,14 +27,33 @@ import { OFFICIAL_PORTAL_URL, renderQrCodeImgHtml } from './qrSvgGenerator';
  */
 function safeCanvasOpts(backgroundColor = '#ffffff') {
   return {
-    scale: 2,
+    scale: 3,
     useCORS: true,
     backgroundColor,
     logging: false,
     onclone: (clonedDoc: Document) => {
-      clonedDoc
-        .querySelectorAll('style, link[rel="stylesheet"]')
-        .forEach((node) => node.remove());
+      // إزالة أوراق أنماط Tailwind v4 فقط (oklch/color-mix) مع الإبقاء على خطوط Google Fonts العربية
+      clonedDoc.querySelectorAll('style').forEach((node) => node.remove());
+      clonedDoc.querySelectorAll('link[rel="stylesheet"]').forEach((node) => {
+        const href = node.getAttribute('href') || '';
+        if (!href.includes('fonts.googleapis.com')) {
+          node.remove();
+        }
+      });
+      const crispStyle = clonedDoc.createElement('style');
+      crispStyle.textContent = `
+        * {
+          box-sizing: border-box;
+          -webkit-font-smoothing: antialiased;
+          text-rendering: geometricPrecision;
+        }
+        body {
+          margin: 0;
+          font-family: "Noto Sans Arabic", "Cairo", "Segoe UI", Tahoma, Arial, sans-serif;
+          color: #14161D;
+        }
+      `;
+      clonedDoc.head.appendChild(crispStyle);
     },
   };
 }
@@ -695,7 +714,7 @@ export async function downloadOfficialChildReportPdfDirect(
           cursorY = marginTop;
         }
         const imgData = canvas.toDataURL('image/png');
-        pdf.addImage(imgData, 'PNG', marginX, cursorY, contentWidthMm, blockHeightMm, undefined, 'FAST');
+        pdf.addImage(imgData, 'PNG', marginX, cursorY, contentWidthMm, blockHeightMm, undefined, 'NONE');
         cursorY += blockHeightMm + 2;
       } else {
         // للكتل الطويلة جداً (مجال يحتوي مهارات كثيرة): نقسّمها إلى شرائح نظيفة
@@ -1563,13 +1582,13 @@ export async function downloadTeachersCredentialsPdfDirect(
 
     let heightLeft = imgHeight;
     let position = 0;
-    pdf.addImage(imgData, 'PNG', 0, position, imgWidth, imgHeight, undefined, 'FAST');
+    pdf.addImage(imgData, 'PNG', 0, position, imgWidth, imgHeight, undefined, 'NONE');
     heightLeft -= pageHeight;
 
     while (heightLeft > 1) {
       position = heightLeft - imgHeight;
       pdf.addPage();
-      pdf.addImage(imgData, 'PNG', 0, position, imgWidth, imgHeight, undefined, 'FAST');
+      pdf.addImage(imgData, 'PNG', 0, position, imgWidth, imgHeight, undefined, 'NONE');
       heightLeft -= pageHeight;
     }
 
@@ -1825,7 +1844,7 @@ export async function downloadChildCertificatePdfDirect(params: {
     const pdf = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
     const pageW = pdf.internal.pageSize.getWidth();
     const pageH = pdf.internal.pageSize.getHeight();
-    pdf.addImage(canvas.toDataURL('image/png'), 'PNG', 0, 0, pageW, pageH, undefined, 'FAST');
+    pdf.addImage(canvas.toDataURL('image/png'), 'PNG', 0, 0, pageW, pageH, undefined, 'NONE');
     const slug = params.childName
       .trim()
       .replace(/[^\p{L}\p{N}_-]+/gu, '_')
@@ -1898,9 +1917,9 @@ export async function downloadParentCredentialsPdfDirect(
   const pdf = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
   const pageWidth = pdf.internal.pageSize.getWidth();
   const pageHeight = pdf.internal.pageSize.getHeight();
-  const cardsPerPage = 8; // شبكتان × 4 صفوف على ورق A4
+  const cardsPerPage = 6; // شبكتان × 3 صفوف واسعة وواضحة جداً على ورق A4
   const totalPages = Math.ceil(credentials.length / cardsPerPage);
-  const qrSvg = renderQrCodeImgHtml(OFFICIAL_PORTAL_URL, 68);
+  const qrSvg = renderQrCodeImgHtml(OFFICIAL_PORTAL_URL, 74);
 
   const host = document.createElement('div');
   host.setAttribute('dir', 'rtl');
@@ -1910,8 +1929,8 @@ export async function downloadParentCredentialsPdfDirect(
   host.style.width = '794px';
   host.style.minHeight = '1122px';
   host.style.background = '#ffffff';
-  host.style.color = '#0f172a';
-  host.style.padding = '28px 30px';
+  host.style.color = '#14161D';
+  host.style.padding = '26px 28px';
   host.style.boxSizing = 'border-box';
   host.style.fontFamily = "'Noto Sans Arabic','Cairo','Segoe UI',Tahoma,Arial,sans-serif";
   document.body.appendChild(host);
@@ -1929,40 +1948,41 @@ export async function downloadParentCredentialsPdfDirect(
 
       const cardsHtml = slice
         .map(
-          (c) => `<div style="border:1.5px dashed #7A1C32;border-radius:12px;padding:12px 14px;background:#ffffff;display:flex;flex-direction:column;justify-content:space-between;min-height:220px;box-sizing:border-box;">
-            <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;border-bottom:1.5px solid #F5B8C6;padding-bottom:7px;margin-bottom:8px;">
-              <div style="display:flex;align-items:center;gap:8px;">
-                ${renderLogoHtml(inst, 34)}
+          (c) => `<div style="border:1.8px dashed #7A1C32;border-radius:14px;padding:15px 17px;background:#ffffff;display:flex;flex-direction:column;justify-content:space-between;min-height:298px;box-sizing:border-box;">
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;border-bottom:2px solid #E4D4B7;padding-bottom:9px;margin-bottom:10px;">
+              <div style="display:flex;align-items:center;gap:9px;">
+                ${renderLogoHtml(inst, 40)}
                 <div>
-                  <div style="font-weight:800;font-size:11.5px;color:#5C1224;line-height:1.25;">${esc(inst.nameAr)}</div>
-                  <div dir="ltr" style="font-size:9px;color:#0369A1;font-weight:600;text-align:right;">${esc(inst.nameFr)}</div>
+                  <div style="font-weight:900;font-size:12.5px;color:#5C1224;line-height:1.3;">${esc(inst.nameAr)}</div>
+                  <div dir="ltr" style="font-size:9.5px;color:#8F641B;font-weight:700;text-align:right;">${esc(inst.nameFr)}</div>
                 </div>
               </div>
-              <span style="background:#E0F2FE;color:#075985;font-family:Consolas,monospace;font-weight:800;font-size:11px;padding:2px 8px;border-radius:6px;">${esc(c.classCode)}</span>
+              <span style="background:#FAF6EE;border:1px solid #E4D4B7;color:#5C1224;font-family:Consolas,monospace;font-weight:900;font-size:12px;padding:3px 9px;border-radius:7px;">${esc(c.classCode)}</span>
             </div>
 
-            <div style="font-size:12px;line-height:1.6;">
-              <div><strong>الطفل(ة):</strong> <span style="color:#5C1224;font-weight:800;">${esc(c.childName)}</span></div>
-              <div style="font-size:10.5px;color:#475569;"><strong>المستوى:</strong> <span dir="ltr">${esc(c.levelNameFr)}</span> — <strong>القسم:</strong> <span dir="ltr">${esc(c.classCode)}</span></div>
-              <div style="margin-top:8px;background:#F0F9FF;border:1px solid #BAE6FD;border-radius:8px;padding:8px 10px;">
-                <div style="display:flex;justify-content:space-between;align-items:center;">
-                  <span style="font-size:10.5px;color:#475569;">اسم المستخدم (Identifiant):</span>
-                  <strong dir="ltr" style="font-family:Consolas,monospace;font-size:13px;color:#0f172a;">${esc(c.username)}</strong>
+            <div style="font-size:13px;line-height:1.65;">
+              <div style="margin-bottom:2px;"><span style="color:#475569;font-size:11.5px;font-weight:700;">الطفل(ة):</span> <strong style="color:#14161D;font-size:14px;font-weight:900;">${esc(c.childName)}</strong></div>
+              <div style="font-size:11.5px;color:#334155;"><strong>المستوى:</strong> <span dir="ltr" style="font-weight:700;">${esc(c.levelNameFr)}</span> — <strong>القسم:</strong> <span dir="ltr" style="font-weight:700;">${esc(c.classCode)}</span></div>
+              <div style="margin-top:10px;background:#FAF6EE;border:1.5px solid #E4D4B7;border-radius:10px;padding:10px 12px;">
+                <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
+                  <span style="font-size:11.5px;font-weight:700;color:#334155;">اسم المستخدم (Identifiant):</span>
+                  <strong dir="ltr" style="font-family:Consolas,monospace;font-size:14.5px;font-weight:900;color:#14161D;">${esc(c.username)}</strong>
                 </div>
-                <div style="display:flex;justify-content:space-between;align-items:center;margin-top:5px;border-top:1px dashed #BAE6FD;padding-top:5px;">
-                  <span style="font-size:10.5px;color:#475569;">كلمة المرور (Mot de passe):</span>
+                <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-top:7px;border-top:1px dashed #D2B887;padding-top:7px;">
+                  <span style="font-size:11.5px;font-weight:700;color:#334155;">كلمة المرور (Mot de passe):</span>
                   ${
                     c.temporaryPassword
-                      ? `<strong dir="ltr" style="font-family:Consolas,monospace;font-size:15px;letter-spacing:2px;color:#7A1C32;">${esc(c.temporaryPassword)}</strong>`
-                      : `<span style="font-size:9.5px;color:#64748b;">مشفّرة</span>`
+                      ? `<strong dir="ltr" style="font-family:Consolas,monospace;font-size:18px;font-weight:900;letter-spacing:2px;color:#7A1C32;">${esc(c.temporaryPassword)}</strong>`
+                      : `<span style="font-size:10.5px;font-weight:700;color:#64748b;">محفوظة ومشفّرة</span>`
                   }
                 </div>
               </div>
             </div>
 
-            <div style="margin-top:6px;display:flex;align-items:center;justify-content:space-between;gap:8px;">
-              <div style="font-size:8.8px;color:#64748b;line-height:1.4;">
-                امسح رمز QR بكاميرا الهاتف لفتح بوابة مؤسسة السنابل مباشرة
+            <div style="margin-top:10px;display:flex;align-items:center;justify-content:space-between;gap:10px;border-top:1px solid #F1EAE0;padding-top:8px;">
+              <div style="font-size:9.8px;color:#334155;line-height:1.5;">
+                <div style="font-weight:800;color:#5C1224;">امسح رمز QR لفتح التطبيق مباشرة:</div>
+                <div dir="ltr" style="font-family:Consolas,monospace;font-size:9px;font-weight:700;color:#1E3A8A;margin-top:2px;">sanabel-prescolair-app.vercel.app</div>
               </div>
               ${qrSvg ? `<div style="flex-shrink:0;">${qrSvg}</div>` : ''}
             </div>
@@ -1971,11 +1991,14 @@ export async function downloadParentCredentialsPdfDirect(
         .join('');
 
       host.innerHTML = `
-        <div style="display:flex;justify-content:space-between;align-items:center;border-bottom:2px solid #7A1C32;padding-bottom:8px;margin-bottom:14px;">
-          <div style="font-weight:800;font-size:14px;color:#5C1224;">بطاقات دخول أولياء الأمور القابلة للقصّ (${credentials.length} بطاقة)</div>
-          <div dir="ltr" style="font-size:11px;font-weight:700;color:#475569;">Page ${pageIdx + 1} / ${totalPages}</div>
+        <div style="display:flex;justify-content:space-between;align-items:center;border-bottom:2.5px solid #7A1C32;padding-bottom:9px;margin-bottom:16px;">
+          <div>
+            <div style="font-weight:900;font-size:15px;color:#5C1224;">بطاقات دخول أولياء الأمور القابلة للقصّ (${credentials.length} بطاقة)</div>
+            <div style="font-size:10.5px;color:#8F641B;font-weight:700;">${esc(inst.nameAr)} — ${esc(inst.nameFr)}</div>
+          </div>
+          <div dir="ltr" style="font-size:12px;font-weight:800;color:#14161D;background:#FAF6EE;border:1px solid #E4D4B7;padding:3px 10px;border-radius:8px;">Page ${pageIdx + 1} / ${totalPages}</div>
         </div>
-        <div style="display:grid;grid-template-columns:1fr 1fr;gap:14px;">
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:16px;">
           ${cardsHtml}
         </div>
       `;
@@ -1991,7 +2014,7 @@ export async function downloadParentCredentialsPdfDirect(
         pageWidth,
         Math.min(pageHeight, imgH),
         undefined,
-        'FAST'
+        'NONE'
       );
     }
 
