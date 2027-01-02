@@ -29,6 +29,7 @@ export type HubSectionId =
   | 'credentials'
   | 'curriculum'
   | 'lesson_plans'
+  | 'absences'
   | 'results'
   | 'announcements'
   | 'duas'
@@ -284,6 +285,16 @@ export function AdminHubHome({
       borderHover: 'hover:border-[#B8862D]/50',
     },
     {
+      id: 'absences',
+      target: 'absences',
+      titleAr: 'تقرير الغيابات المركزي',
+      subtitle: 'متابعة غيابات الأطفال المستوردة من Excel وتسجيلات المربيات حسب القسم والأسبوع',
+      icon: Calendar,
+      iconBg: 'bg-[#FDF2F4]',
+      iconColor: 'text-[#7A1C32]',
+      borderHover: 'hover:border-[#7A1C32]/50',
+    },
+    {
       id: 'credentials',
       target: 'credentials',
       titleAr: 'التقارير وطباعة بيانات الدخول',
@@ -521,7 +532,7 @@ export function AdminHubHome({
               title: 'التقييم والمتابعة التربوية',
               subtitle: 'الإحصائيات، استمارات المكتسبات، المتابعة، والمناهج',
               accent: 'bg-[#7A1C32]',
-              ids: ['dashboard', 'results', 'lesson_plans', 'followup', 'curriculum'],
+              ids: ['dashboard', 'results', 'absences', 'lesson_plans', 'followup', 'curriculum'],
             },
             {
               title: 'الأطفال والأطر التربوية والأقسام',

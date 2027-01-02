@@ -40,6 +40,7 @@ import { ChildrenDuasSection } from '../duas/ChildrenDuasSection';
 import { ChildCertificatesSection } from '../certificates/ChildCertificatesSection';
 import { ChildPedagogicalInsights } from './ChildPedagogicalInsights';
 import { ChildTalentSpotlight } from './ChildTalentSpotlight';
+import { ChildAbsenceSummaryCard } from '../../components/ui/ChildAbsenceSummaryCard';
 import { AssessmentReleaseCountdown } from './AssessmentReleaseCountdown';
 import { AnnouncementsBanner } from '../announcements/AnnouncementsBanner';
 import { OfficialInstitutionStamp } from '../../components/ui/OfficialInstitutionStamp';
@@ -304,6 +305,11 @@ export function OfficialParentPortalPage() {
         quranEvaluatedCount={sum?.quranSummary?.evaluatedCount ?? 0}
         uiLang={uiLang}
       />
+      {data.absenceSummary && (
+        <div className="mb-5">
+          <ChildAbsenceSummaryCard summary={data.absenceSummary} lang={uiLang} />
+        </div>
+      )}
       {/* رسالة ترحيبية شخصية أنيقة بلمسة عاجية وذهبية ملكية قابلة للإغلاق */}
       {showWelcome && (
         <section className="no-print relative mb-5 overflow-hidden rounded-2xl border border-[#E4D4B7] bg-gradient-to-l from-[#FDF2F4] via-[#FAF7F0] to-[#FBF4E4] p-5 shadow-[0_4px_16px_-8px_rgba(92,18,36,0.14)]">

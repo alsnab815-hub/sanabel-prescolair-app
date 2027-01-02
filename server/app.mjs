@@ -1421,6 +1421,7 @@ async function buildChildReportData(
     generalSummary,
     selectedChild.level_code
   );
+  const absenceSummary = await buildChildAbsenceSummary(db, selectedChild.id);
 
   return {
     institution: await getInstitutionSettings(db),
@@ -1428,6 +1429,7 @@ async function buildChildReportData(
     contributors,
     certificates,
     pedagogicalInsights,
+    absenceSummary,
     completion: completion
       ? {
           status: completion.status,
@@ -1439,6 +1441,105 @@ async function buildChildReportData(
       : undefined,
     sections,
   };
+}
+
+function computeIsoWeekKeyServer(isoDate) {
+  const parts = String(isoDate || '').split('-').map(Number);
+  if (parts.length !== 3 || parts.some((n) => Number.isNaN(n))) return '';
+  const dt = new Date(Date.UTC(parts[0], parts[1] - 1, parts[2]));
+  const dayNum = dt.getUTCDay() || 7;
+  dt.setUTCDate(dt.getUTCDate() + 4 - dayNum);
+  const yearStart = new Date(Date.UTC(dt.getUTCFullYear(), 0, 1));
+  const weekNo = Math.ceil(((dt - yearStart) / 86400000 + 1) / 7);
+  return `${dt.getUTCFullYear()}-W${String(weekNo).padStart(2, '0')}`;
+}
+
+function summarizeAbsenceRows(rows) {
+  const byDate = new Map();
+  const byWeek = new Map();
+  const records = [];
+
+  for (const r of rows) {
+    const absenceDate = String(r.absence_date || '').slice(0, 10);
+    const sessionPeriod = String(r.session_period || 'full_day');
+    const weekKey = r.week_key || computeIsoWeekKeyServer(absenceDate);
+    records.push({
+      id: r.id,
+      childId: r.child_id,
+      childName: r.child_name || undefined,
+      arabicName: r.arabic_name || null,
+      classId: r.class_id || undefined,
+      classCode: r.class_code || undefined,
+      levelCode: r.level_code || undefined,
+      absenceDate,
+      sessionPeriod,
+      weekKey,
+      reason: r.reason || '',
+      source: r.source || 'teacher_app',
+      recordedByName: r.recorded_by_name || null,
+      createdAt: r.created_at || null,
+    });
+    if (!byDate.has(absenceDate)) byDate.set(absenceDate, new Set());
+    byDate.get(absenceDate).add(sessionPeriod);
+  }
+
+  let totalDays = 0;
+  for (const [date, periods] of byDate.entries()) {
+    const dayWeight =
+      periods.has('full_day') || (periods.has('morning') && periods.has('afternoon')) ? 1 : 0.5;
+    totalDays += dayWeight;
+    const wk = computeIsoWeekKeyServer(date);
+    if (!byWeek.has(wk)) {
+      byWeek.set(wk, { weekKey: wk, days: 0, sessions: 0, dates: [] });
+    }
+    const entry = byWeek.get(wk);
+    entry.days = Math.round((entry.days + dayWeight) * 10) / 10;
+    entry.sessions += periods.size;
+    entry.dates.push({
+      date,
+      periods: Array.from(periods),
+      dayWeight,
+    });
+  }
+
+  const weeklyBreakdown = Array.from(byWeek.values())
+    .sort((a, b) => b.weekKey.localeCompare(a.weekKey))
+    .map((w) => ({
+      ...w,
+      dates: w.dates.sort((a, b) => b.date.localeCompare(a.date)),
+    }));
+
+  return {
+    totalDays: Math.round(totalDays * 10) / 10,
+    totalSessions: records.length,
+    totalDates: byDate.size,
+    weeksCount: weeklyBreakdown.length,
+    weeklyBreakdown,
+    records,
+  };
+}
+
+async function buildChildAbsenceSummary(db, childId) {
+  if (!childId) {
+    return {
+      totalDays: 0,
+      totalSessions: 0,
+      totalDates: 0,
+      weeksCount: 0,
+      weeklyBreakdown: [],
+      records: [],
+    };
+  }
+  const rows = await db.all(
+    `SELECT ca.id, ca.child_id, ca.absence_date, ca.session_period, ca.week_key, ca.reason, ca.source, ca.created_at,
+            u.full_name AS recorded_by_name
+     FROM child_absences ca
+     LEFT JOIN users u ON u.id = ca.recorded_by
+     WHERE ca.child_id = ?
+     ORDER BY ca.absence_date DESC, ca.session_period ASC`,
+    childId
+  );
+  return summarizeAbsenceRows(rows);
 }
 
 function isTeacherAuthorizedForSpecialty(teacherRow, specialty, levelCode) {
@@ -4545,9 +4646,10 @@ export function createSanabelRequestHandler(dbOrRaw, options = {}) {
           periodId,
           specialty,
         });
+        const absenceSummary = await buildChildAbsenceSummary(db, childId);
 
         if (!assessment) {
-          sendJson(res, 200, { assessment: null, results: {}, formProgress });
+          sendJson(res, 200, { assessment: null, results: {}, formProgress, absenceSummary });
           return;
         }
 
@@ -4579,6 +4681,7 @@ export function createSanabelRequestHandler(dbOrRaw, options = {}) {
           },
           results,
           formProgress,
+          absenceSummary,
         });
         return;
       }
@@ -5475,6 +5578,306 @@ export function createSanabelRequestHandler(dbOrRaw, options = {}) {
           },
           selectedPeriodId: selectedPeriod?.id || null,
         });
+        return;
+      }
+
+      // =========================================================================
+      // نظام تدبير غياب الأطفال الموحد (المربية + الإدارة)
+      // =========================================================================
+      if (pathname === '/api/teacher/absences' && method === 'GET') {
+        const { row: user } = await requireRole(req, 'teacher');
+        const classId = (url.searchParams.get('classId') || '').trim();
+        const childId = (url.searchParams.get('childId') || '').trim();
+        const fromDate = (url.searchParams.get('from') || '').trim();
+        const toDate = (url.searchParams.get('to') || '').trim();
+
+        const assignedClassRows = await db.all(
+          'SELECT DISTINCT class_id FROM teacher_assignments WHERE teacher_id = ?',
+          user.id
+        );
+        const assignedClassIds = assignedClassRows.map((r) => r.class_id);
+        if (assignedClassIds.length === 0) {
+          sendJson(res, 200, { records: [], childrenSummaries: [] });
+          return;
+        }
+        if (classId && !assignedClassIds.includes(classId)) {
+          throw new HttpError(403, 'غير مصرح لك بالاطلاع على غياب قسم غير مسند إليك.');
+        }
+
+        const placeholders = assignedClassIds.map(() => '?').join(', ');
+        const params = [...assignedClassIds];
+        let whereSql = `ch.class_id IN (${placeholders})`;
+        if (classId) {
+          whereSql += ' AND ch.class_id = ?';
+          params.push(classId);
+        }
+        if (childId) {
+          whereSql += ' AND ca.child_id = ?';
+          params.push(childId);
+        }
+        if (fromDate) {
+          whereSql += ' AND ca.absence_date >= ?';
+          params.push(fromDate);
+        }
+        if (toDate) {
+          whereSql += ' AND ca.absence_date <= ?';
+          params.push(toDate);
+        }
+
+        const rows = await db.all(
+          `SELECT ca.id, ca.child_id, ca.absence_date, ca.session_period, ca.week_key, ca.reason, ca.source, ca.created_at,
+                  ch.full_name AS child_name, ch.arabic_name, ch.class_id, c.code AS class_code, l.code AS level_code,
+                  u.full_name AS recorded_by_name
+           FROM child_absences ca
+           JOIN children ch ON ch.id = ca.child_id
+           JOIN classes c ON c.id = ch.class_id
+           JOIN levels l ON l.id = c.level_id
+           LEFT JOIN users u ON u.id = ca.recorded_by
+           WHERE ${whereSql}
+           ORDER BY ca.absence_date DESC, ch.full_name ASC`,
+          ...params
+        );
+
+        const byChild = new Map();
+        for (const r of rows) {
+          if (!byChild.has(r.child_id)) byChild.set(r.child_id, []);
+          byChild.get(r.child_id).push(r);
+        }
+        const childrenSummaries = Array.from(byChild.entries()).map(([cid, list]) => {
+          const sum = summarizeAbsenceRows(list);
+          return {
+            childId: cid,
+            childName: list[0].child_name,
+            arabicName: list[0].arabic_name || null,
+            classId: list[0].class_id,
+            classCode: list[0].class_code,
+            levelCode: list[0].level_code,
+            ...sum,
+          };
+        });
+
+        sendJson(res, 200, {
+          records: summarizeAbsenceRows(rows).records,
+          childrenSummaries,
+        });
+        return;
+      }
+
+      if (pathname === '/api/teacher/absences' && method === 'POST') {
+        const { row: user } = await requireRole(req, 'teacher');
+        const b = await readJsonBody(req);
+        const childIds = Array.isArray(b.childIds)
+          ? b.childIds.map((x) => String(x || '').trim()).filter(Boolean)
+          : b.childId
+            ? [String(b.childId).trim()]
+            : [];
+        const absenceDate = String(b.absenceDate || '').trim().slice(0, 10);
+        const sessionPeriod = ['morning', 'afternoon', 'full_day'].includes(String(b.sessionPeriod || ''))
+          ? String(b.sessionPeriod)
+          : 'full_day';
+        const reason = String(b.reason || '').trim().slice(0, 500);
+
+        if (childIds.length === 0 || !/^\d{4}-\d{2}-\d{2}$/.test(absenceDate)) {
+          throw new HttpError(400, 'يرجى تحديد طفل واحد على الأقل وتاريخ غياب صحيح.');
+        }
+
+        const assignedClassRows = await db.all(
+          'SELECT DISTINCT class_id FROM teacher_assignments WHERE teacher_id = ?',
+          user.id
+        );
+        const assignedClassSet = new Set(assignedClassRows.map((r) => r.class_id));
+        const weekKey = computeIsoWeekKeyServer(absenceDate);
+        const now = new Date().toISOString();
+
+        const savedIds = [];
+        for (const cid of Array.from(new Set(childIds))) {
+          const child = await db.get('SELECT id, class_id FROM children WHERE id = ?', cid);
+          if (!child) throw new HttpError(404, 'أحد الأطفال المحددين غير موجود.');
+          if (!assignedClassSet.has(child.class_id)) {
+            throw new HttpError(403, 'غير مصرح لك بتسجيل غياب طفل من قسم غير مسند إليك.');
+          }
+          const id = uid('abs');
+          await db.run(
+            `INSERT INTO child_absences (id, child_id, absence_date, session_period, week_key, reason, source, recorded_by, created_at, updated_at)
+             VALUES (?, ?, ?, ?, ?, ?, 'teacher_app', ?, ?, ?)
+             ON CONFLICT (child_id, absence_date, session_period) DO UPDATE SET
+               reason = excluded.reason,
+               recorded_by = excluded.recorded_by,
+               updated_at = excluded.updated_at`,
+            id,
+            cid,
+            absenceDate,
+            sessionPeriod,
+            weekKey,
+            reason,
+            user.id,
+            now,
+            now
+          );
+          savedIds.push(cid);
+        }
+
+        sendJson(res, 200, { ok: true, count: savedIds.length, absenceDate, sessionPeriod, weekKey });
+        return;
+      }
+
+      const teacherAbsenceDeleteMatch = pathname.match(/^\/api\/teacher\/absences\/([^/]+)$/);
+      if (teacherAbsenceDeleteMatch && method === 'DELETE') {
+        const { row: user } = await requireRole(req, 'teacher');
+        const absId = teacherAbsenceDeleteMatch[1];
+        const existing = await db.get(
+          `SELECT ca.id, ch.class_id
+           FROM child_absences ca
+           JOIN children ch ON ch.id = ca.child_id
+           WHERE ca.id = ?`,
+          absId
+        );
+        if (!existing) throw new HttpError(404, 'سجل الغياب غير موجود.');
+        const allowed = await db.get(
+          'SELECT id FROM teacher_assignments WHERE teacher_id = ? AND class_id = ? LIMIT 1',
+          user.id,
+          existing.class_id
+        );
+        if (!allowed) {
+          throw new HttpError(403, 'غير مصرح لك بحذف سجل غياب من قسم غير مسند إليك.');
+        }
+        await db.run('DELETE FROM child_absences WHERE id = ?', absId);
+        sendJson(res, 200, { ok: true, deletedId: absId });
+        return;
+      }
+
+      if (pathname === '/api/admin/absences' && method === 'GET') {
+        await requireRole(req, 'admin');
+        const classId = (url.searchParams.get('classId') || '').trim();
+        const teacherId = (url.searchParams.get('teacherId') || '').trim();
+        const fromDate = (url.searchParams.get('from') || '').trim();
+        const toDate = (url.searchParams.get('to') || '').trim();
+        const search = (url.searchParams.get('search') || '').trim().toLowerCase();
+
+        const params = [];
+        const clauses = ['1=1'];
+        if (classId) {
+          clauses.push('ch.class_id = ?');
+          params.push(classId);
+        }
+        if (teacherId) {
+          clauses.push('ch.class_id IN (SELECT DISTINCT class_id FROM teacher_assignments WHERE teacher_id = ?)');
+          params.push(teacherId);
+        }
+        if (fromDate) {
+          clauses.push('ca.absence_date >= ?');
+          params.push(fromDate);
+        }
+        if (toDate) {
+          clauses.push('ca.absence_date <= ?');
+          params.push(toDate);
+        }
+
+        const rows = await db.all(
+          `SELECT ca.id, ca.child_id, ca.absence_date, ca.session_period, ca.week_key, ca.reason, ca.source, ca.created_at,
+                  ch.full_name AS child_name, ch.arabic_name, ch.class_id, c.code AS class_code, l.code AS level_code,
+                  u.full_name AS recorded_by_name
+           FROM child_absences ca
+           JOIN children ch ON ch.id = ca.child_id
+           JOIN classes c ON c.id = ch.class_id
+           JOIN levels l ON l.id = c.level_id
+           LEFT JOIN users u ON u.id = ca.recorded_by
+           WHERE ${clauses.join(' AND ')}
+           ORDER BY ca.absence_date DESC, ch.full_name ASC`,
+          ...params
+        );
+
+        const filteredRows = search
+          ? rows.filter(
+              (r) =>
+                String(r.child_name || '').toLowerCase().includes(search) ||
+                String(r.arabic_name || '').toLowerCase().includes(search) ||
+                String(r.class_code || '').toLowerCase().includes(search)
+            )
+          : rows;
+
+        const byChild = new Map();
+        for (const r of filteredRows) {
+          if (!byChild.has(r.child_id)) byChild.set(r.child_id, []);
+          byChild.get(r.child_id).push(r);
+        }
+        const childrenSummaries = Array.from(byChild.entries())
+          .map(([cid, list]) => {
+            const sum = summarizeAbsenceRows(list);
+            return {
+              childId: cid,
+              childName: list[0].child_name,
+              arabicName: list[0].arabic_name || null,
+              classId: list[0].class_id,
+              classCode: list[0].class_code,
+              levelCode: list[0].level_code,
+              ...sum,
+            };
+          })
+          .sort((a, b) => b.totalDays - a.totalDays || a.childName.localeCompare(b.childName));
+
+        const totalDaysAll = Math.round(
+          childrenSummaries.reduce((acc, c) => acc + c.totalDays, 0) * 10
+        ) / 10;
+
+        sendJson(res, 200, {
+          stats: {
+            totalRecords: filteredRows.length,
+            totalDays: totalDaysAll,
+            childrenAffected: childrenSummaries.length,
+            excelImportedCount: filteredRows.filter((r) => r.source === 'excel_import').length,
+            appRecordedCount: filteredRows.filter((r) => r.source !== 'excel_import').length,
+          },
+          childrenSummaries,
+          records: summarizeAbsenceRows(filteredRows).records,
+        });
+        return;
+      }
+
+      if (pathname === '/api/admin/absences' && method === 'POST') {
+        const { row: adminUser } = await requireRole(req, 'admin');
+        const b = await readJsonBody(req);
+        const childId = String(b.childId || '').trim();
+        const absenceDate = String(b.absenceDate || '').trim().slice(0, 10);
+        const sessionPeriod = ['morning', 'afternoon', 'full_day'].includes(String(b.sessionPeriod || ''))
+          ? String(b.sessionPeriod)
+          : 'full_day';
+        const reason = String(b.reason || '').trim().slice(0, 500);
+
+        if (!childId || !/^\d{4}-\d{2}-\d{2}$/.test(absenceDate)) {
+          throw new HttpError(400, 'يرجى تحديد الطفل وتاريخ الغياب.');
+        }
+        const child = await db.get('SELECT id FROM children WHERE id = ?', childId);
+        if (!child) throw new HttpError(404, 'الطفل غير موجود.');
+
+        const weekKey = computeIsoWeekKeyServer(absenceDate);
+        const now = new Date().toISOString();
+        await db.run(
+          `INSERT INTO child_absences (id, child_id, absence_date, session_period, week_key, reason, source, recorded_by, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, 'admin_app', ?, ?, ?)
+           ON CONFLICT (child_id, absence_date, session_period) DO UPDATE SET
+             reason = excluded.reason,
+             recorded_by = excluded.recorded_by,
+             updated_at = excluded.updated_at`,
+          uid('abs'),
+          childId,
+          absenceDate,
+          sessionPeriod,
+          weekKey,
+          reason,
+          adminUser.id,
+          now,
+          now
+        );
+        sendJson(res, 200, { ok: true, childId, absenceDate, sessionPeriod, weekKey });
+        return;
+      }
+
+      const adminAbsenceDeleteMatch = pathname.match(/^\/api\/admin\/absences\/([^/]+)$/);
+      if (adminAbsenceDeleteMatch && method === 'DELETE') {
+        await requireRole(req, 'admin');
+        await db.run('DELETE FROM child_absences WHERE id = ?', adminAbsenceDeleteMatch[1]);
+        sendJson(res, 200, { ok: true, deletedId: adminAbsenceDeleteMatch[1] });
         return;
       }
 

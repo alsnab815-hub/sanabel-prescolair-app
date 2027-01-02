@@ -373,6 +373,39 @@ function buildOfficialChildReportBlocks(
     `);
   }
 
+  // الكتلة 2أ: سجل غياب الطفل المرتبط تلقائياً
+  const abs = report.absenceSummary;
+  if (abs) {
+    const weeksChips =
+      abs.weeklyBreakdown.length > 0
+        ? abs.weeklyBreakdown
+            .slice(0, 10)
+            .map(
+              (w) =>
+                `<span style="display:inline-block;margin:2px 3px;padding:3px 7px;border:1px solid #E4D4B7;border-radius:6px;background:#FAF6EE;font-size:7.6pt;color:#5C1224;"><strong>${esc(w.weekKey)}</strong>: ${w.days} يوم (${w.dates.map((d) => esc(d.date)).join('، ')})</span>`
+            )
+            .join('')
+        : '<div style="font-size:8pt;color:#065F46;font-weight:700;">لم يُسجّل أي غياب لهذا الطفل — مواظبة ممتازة (Aucune absence enregistrée).</div>';
+
+    blocks.push(`
+      <section dir="rtl" class="avoid-break" style="margin-top:10px;border:1px solid #E4D4B7;border-radius:10px;padding:9px 12px;background:#FFFDF9;">
+        <div style="display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid #E4D4B7;padding-bottom:5px;margin-bottom:6px;">
+          <div>
+            <div style="font-weight:800;font-size:9.2pt;color:#5C1224;">سجل غياب الطفل — Suivi des absences</div>
+          </div>
+          <div style="display:flex;gap:8px;font-size:8pt;font-weight:800;color:#7A1C32;">
+            <span>المجموع: ${abs.totalDays} يوم</span>
+            <span>•</span>
+            <span>${abs.weeksCount} أسابيع</span>
+            <span>•</span>
+            <span>${abs.totalSessions} حصة</span>
+          </div>
+        </div>
+        <div>${weeksChips}</div>
+      </section>
+    `);
+  }
+
   // الكتلة 2ب: رادار المجالات الثمانية + مؤشر جاهزية GS للابتدائي + خطة الدعم المنزلية (عند توفرها)
   const insights = report.pedagogicalInsights;
   if (insights) {

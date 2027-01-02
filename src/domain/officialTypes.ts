@@ -250,6 +250,45 @@ export interface LessonPlanDto {
   updatedAt: string;
 }
 
+export type AbsenceSessionPeriod = 'morning' | 'afternoon' | 'full_day';
+
+export interface ChildAbsenceRecordDto {
+  id: string;
+  childId: string;
+  childName?: string;
+  arabicName?: string | null;
+  classId?: string;
+  classCode?: string;
+  levelCode?: string;
+  absenceDate: string;
+  sessionPeriod: AbsenceSessionPeriod;
+  weekKey: string;
+  reason: string;
+  source: 'excel_import' | 'teacher_app' | 'admin_app';
+  recordedByName: string | null;
+  createdAt: string | null;
+}
+
+export interface ChildAbsenceWeekDto {
+  weekKey: string;
+  days: number;
+  sessions: number;
+  dates: Array<{
+    date: string;
+    periods: AbsenceSessionPeriod[];
+    dayWeight: number;
+  }>;
+}
+
+export interface ChildAbsenceSummaryDto {
+  totalDays: number;
+  totalSessions: number;
+  totalDates: number;
+  weeksCount: number;
+  weeklyBreakdown: ChildAbsenceWeekDto[];
+  records: ChildAbsenceRecordDto[];
+}
+
 export interface AdminNotificationDto {
   id: string;
   eventType: 'lesson_plan_submitted' | 'assessment_saved' | 'assessment_submitted';
@@ -1050,6 +1089,7 @@ export interface ParentPortalResponse {
   certificates?: ChildCertificateDto[];
   certificateHistory?: ChildPeriodCertificateArchiveDto[];
   pedagogicalInsights?: ChildPedagogicalInsightsDto | null;
+  absenceSummary?: ChildAbsenceSummaryDto | null;
   completion?: {
     status: CompletionStatusCode;
     labelFr: string;

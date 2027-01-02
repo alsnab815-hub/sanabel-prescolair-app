@@ -58,6 +58,7 @@ import { ChildPedagogicalInsights } from '../parent/ChildPedagogicalInsights';
 import { OfficialInstitutionStamp } from '../../components/ui/OfficialInstitutionStamp';
 import { AdminAnnouncementsPanel } from '../announcements/AdminAnnouncementsPanel';
 import { AdminLessonPlansPanel } from './AdminLessonPlansPanel';
+import { AdminAbsencesPanel } from './AdminAbsencesPanel';
 import {
   downloadCredentialsTextFile,
   downloadOfficialChildReportPdfDirect,
@@ -89,6 +90,7 @@ type AdminTab =
   | 'credentials'
   | 'curriculum'
   | 'lesson_plans'
+  | 'absences'
   | 'results'
   | 'announcements'
   | 'duas'
@@ -1035,6 +1037,12 @@ export function AdministrationPage() {
       icon: ClipboardList,
     },
     {
+      id: 'absences',
+      labelAr: 'تقرير الغيابات',
+      labelFr: 'Absences',
+      icon: Calendar,
+    },
+    {
       id: 'results',
       labelAr: 'استمارات التقييم والاكتمال',
       labelFr: 'Fiches & Statut',
@@ -1185,6 +1193,24 @@ export function AdministrationPage() {
       )}
       {tab === 'lesson_plans' && (
         <AdminLessonPlansPanel institution={data.institution} />
+      )}
+      {tab === 'absences' && (
+        <AdminAbsencesPanel
+          classes={data.classes.map((c) => ({
+            id: c.id,
+            code: c.code,
+            levelCode: c.levelCode,
+          }))}
+          teachers={data.teachers.map((t) => ({
+            id: t.id,
+            fullName: t.fullName,
+          }))}
+          childrenList={data.children.map((ch) => ({
+            id: ch.id,
+            fullName: ch.fullName,
+            classCode: ch.classCode,
+          }))}
+        />
       )}
 
       {/* =================================================================== */}

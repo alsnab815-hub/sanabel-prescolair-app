@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   BookOpenCheck,
+  CalendarDays,
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
@@ -27,6 +28,7 @@ import { useSyncStatus } from '../../application/useSyncStatus';
 import {
   getValidationStatusMeta,
   SPECIALTIES,
+  type ChildAbsenceSummaryDto,
   type EvaluationStatus,
   type Specialty,
   type TeacherFormProgressSummaryDto,
@@ -43,6 +45,8 @@ import {
 import { Button } from '../../components/ui/Primitives';
 import { SignaturePadCard } from './SignaturePadCard';
 import { EducatorLessonPlansPanel } from './EducatorLessonPlansPanel';
+import { EducatorAbsencesPanel } from './EducatorAbsencesPanel';
+import { ChildAbsenceSummaryCard } from '../../components/ui/ChildAbsenceSummaryCard';
 import { AnnouncementsBanner } from '../announcements/AnnouncementsBanner';
 
 interface LoadedAssessmentResponse {
@@ -67,11 +71,12 @@ interface LoadedAssessmentResponse {
   } | null;
   results: Record<string, EvaluationStatus>;
   formProgress?: TeacherFormProgressSummaryDto;
+  absenceSummary?: ChildAbsenceSummaryDto | null;
 }
 
 export function EducatorFormPage() {
   const { notify, institution } = useAuth();
-  const [educatorMode, setEducatorMode] = useState<'assessments' | 'lesson_plans'>('assessments');
+  const [educatorMode, setEducatorMode] = useState<'assessments' | 'absences' | 'lesson_plans'>('assessments');
   const [workspace, setWorkspace] = useState<TeacherWorkspaceResponse | null>(
     null
   );
@@ -103,6 +108,7 @@ export function EducatorFormPage() {
   const [validationStatus, setValidationStatus] = useState<ValidationStatus>('draft');
   const [assessmentVersion, setAssessmentVersion] = useState<number | null>(null);
   const [formProgress, setFormProgress] = useState<TeacherFormProgressSummaryDto | null>(null);
+  const [absenceSummary, setAbsenceSummary] = useState<ChildAbsenceSummaryDto | null>(null);
   const [teacherSignatureDataUrl, setTeacherSignatureDataUrl] = useState<string | null>(null);
   const [teacherSignedAt, setTeacherSignedAt] = useState<string | null>(null);
   const [savingSignature, setSavingSignature] = useState(false);
@@ -574,6 +580,7 @@ export function EducatorFormPage() {
         if (!active) return;
 
         setFormProgress(data.formProgress || null);
+        setAbsenceSummary(data.absenceSummary || null);
         if (data.assessment) {
           setAssessmentId(data.assessment.id);
           setValidationStatus(data.assessment.validationStatus || 'draft');
@@ -1545,6 +1552,18 @@ export function EducatorFormPage() {
         </button>
         <button
           type="button"
+          onClick={() => setEducatorMode('absences')}
+          className={`inline-flex cursor-pointer items-center gap-2 rounded-xl border px-4 py-2 text-xs font-extrabold transition ${
+            educatorMode === 'absences'
+              ? 'border-[#B8862D] bg-[#B8862D] text-white shadow-xs'
+              : 'border-[#E4D4B7] bg-white text-[#7A581C] hover:bg-[#FBF4E4]/70'
+          }`}
+        >
+          <CalendarDays className="h-4 w-4" />
+          <span>تدبير الغياب</span>
+        </button>
+        <button
+          type="button"
           onClick={() => setEducatorMode('lesson_plans')}
           className={`inline-flex cursor-pointer items-center gap-2 rounded-xl border px-4 py-2 text-xs font-extrabold transition ${
             educatorMode === 'lesson_plans'
@@ -1557,7 +1576,23 @@ export function EducatorFormPage() {
         </button>
       </div>
 
-      {educatorMode === 'lesson_plans' ? (
+      {educatorMode === 'absences' ? (
+        <EducatorAbsencesPanel
+          classes={assignedClassesList.map((c) => ({
+            id: c.classId,
+            code: c.classCode,
+            name: c.classCode,
+            levelCode: c.levelCode,
+          }))}
+          childrenList={workspace.children.map((ch) => ({
+            id: ch.id,
+            fullName: ch.fullName,
+            classId: ch.classId,
+            classCode: ch.classCode,
+            levelCode: ch.levelCode,
+          }))}
+        />
+      ) : educatorMode === 'lesson_plans' ? (
         <EducatorLessonPlansPanel
           assignedClasses={assignedClassesList}
           teacherSpecialties={
@@ -2319,6 +2354,13 @@ export function EducatorFormPage() {
                   </div>
                 )}
               </section>
+
+              {/* خانة غياب الطفل المرتبطة تلقائياً باستمارة التقييم */}
+              <ChildAbsenceSummaryCard
+                summary={absenceSummary}
+                lang={primaryTeacherSpecialty === 'Français' ? 'fr' : 'ar'}
+                compact
+              />
 
               {/* زر إظهار المهارات المتبقية فقط للوصول السريع إلى 100% */}
               {!isLockedValidated && totalVisibleSkills > 0 && evaluatedCount < totalVisibleSkills && (

@@ -310,6 +310,22 @@ function initSchema(db) {
       is_read INTEGER NOT NULL DEFAULT 0,
       created_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
+
+    -- 22. السجل المركزي الموحّد لغيابات الأطفال (Excel + المربيات + الإدارة)
+    CREATE TABLE IF NOT EXISTS child_absences (
+      id TEXT PRIMARY KEY,
+      child_id TEXT NOT NULL REFERENCES children(id) ON DELETE CASCADE,
+      absence_date TEXT NOT NULL,
+      session_period TEXT NOT NULL DEFAULT 'full_day' CHECK (session_period IN ('morning', 'afternoon', 'full_day')),
+      week_key TEXT NOT NULL DEFAULT '',
+      reason TEXT NOT NULL DEFAULT '',
+      source TEXT NOT NULL DEFAULT 'educator' CHECK (source IN ('excel_import', 'educator', 'admin')),
+      recorded_by TEXT REFERENCES users(id) ON DELETE SET NULL,
+      recorded_by_name TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+      UNIQUE (child_id, absence_date, session_period)
+    );
   `);
 }
 
@@ -317,6 +333,9 @@ function initSchema(db) {
  * ترقية الجداول القائمة بأمان دون فقدان أي بيانات مسجلة سابقاً.
  */
 function ensureColumnUpgrades(db) {
+  if (!hasColumn(db, 'children', 'arabic_name')) {
+    db.exec("ALTER TABLE children ADD COLUMN arabic_name TEXT NOT NULL DEFAULT '';");
+  }
   if (!hasColumn(db, 'assessment_domains', 'description_ar')) {
     db.exec("ALTER TABLE assessment_domains ADD COLUMN description_ar TEXT NOT NULL DEFAULT '';");
   }
