@@ -47,11 +47,13 @@ function safeCanvasOpts(backgroundColor = '#ffffff') {
           box-sizing: border-box;
           -webkit-font-smoothing: antialiased;
           text-rendering: geometricPrecision;
+          letter-spacing: 0 !important;
+          font-variant-ligatures: normal;
         }
         body {
           margin: 0;
-          font-family: "Noto Sans Arabic", "Cairo", "Segoe UI", Tahoma, Arial, sans-serif;
-          color: #14161D;
+          font-family: "Cairo", "Noto Sans Arabic", "Segoe UI", Tahoma, Arial, sans-serif;
+          color: #111827;
         }
       `;
       clonedDoc.head.appendChild(crispStyle);
@@ -2680,20 +2682,28 @@ export async function downloadLessonPlanPdfDirect(
   ]);
   const logoSrc = resolveOfficialLogoSrc(inst);
   const monoLogo = await toMonochromeLogoDataUrl(logoSrc);
-  const isFr = plan.specialty === 'Français';
+  const combinedText = `${plan.activityTitle || ''} ${plan.phaseObservation || ''} ${plan.phasePractice || ''} ${plan.objectives || ''}`;
+  const arabicChars = (combinedText.match(/[\u0600-\u06FF]/g) || []).length;
+  const latinChars = (combinedText.match(/[A-Za-z]/g) || []).length;
+  const isFr = plan.specialty === 'Français' && latinChars > arabicChars;
+  const dirAttr = isFr ? 'ltr' : 'rtl';
+  const alignStart = isFr ? 'left' : 'right';
   const todayStr = new Date(plan.updatedAt || Date.now()).toLocaleDateString('fr-MA');
 
   const host = document.createElement('div');
-  host.setAttribute('dir', isFr ? 'ltr' : 'rtl');
+  host.setAttribute('dir', dirAttr);
+  host.style.direction = dirAttr;
+  host.style.textAlign = alignStart;
   host.style.position = 'fixed';
   host.style.left = '-10000px';
   host.style.top = '0';
   host.style.width = '794px';
   host.style.minHeight = '1122px';
   host.style.background = '#ffffff';
-  host.style.padding = '26px 28px';
-  host.style.fontFamily = '"Noto Sans Arabic", Tahoma, Arial, sans-serif';
-  host.style.color = '#14161D';
+  host.style.padding = '24px 26px';
+  host.style.fontFamily = '"Cairo", "Noto Sans Arabic", "Segoe UI", Tahoma, Arial, sans-serif';
+  host.style.letterSpacing = '0';
+  host.style.color = '#111827';
   host.style.boxSizing = 'border-box';
   document.body.appendChild(host);
 
@@ -2701,144 +2711,166 @@ export async function downloadLessonPlanPdfDirect(
 
   try {
     host.innerHTML = `
-      <div style="border:2px solid #7A1C32;border-radius:14px;padding:18px 20px;background:#ffffff;">
-        <!-- شريط علوي ملكي -->
-        <div style="height:4px;background:linear-gradient(90deg,#7A1C32,#B8862D,#5B21B6,#047857);border-radius:999px;margin-bottom:14px;"></div>
+      <div dir="${dirAttr}" style="direction:${dirAttr};text-align:${alignStart};border:2px solid #7A1C32;border-radius:14px;padding:18px 20px;background:#ffffff;letter-spacing:0;">
+        <!-- شريط علوي ملكي نظيف -->
+        <table style="width:100%;border-collapse:collapse;margin-bottom:14px;height:5px;">
+          <tr>
+            <td style="background:#7A1C32;width:40%;height:5px;padding:0;"></td>
+            <td style="background:#B8862D;width:25%;height:5px;padding:0;"></td>
+            <td style="background:#5B21B6;width:20%;height:5px;padding:0;"></td>
+            <td style="background:#047857;width:15%;height:5px;padding:0;"></td>
+          </tr>
+        </table>
 
         <!-- الترويسة الرسمية -->
-        <div style="display:flex;align-items:center;justify-content:space-between;border-bottom:2px solid #E4D4B7;padding-bottom:12px;margin-bottom:14px;">
-          <div style="display:flex;align-items:center;gap:12px;">
-            ${renderLogoHtml(inst, 56)}
-            <div>
-              <div style="font-size:15.5px;font-weight:900;color:#5C1224;">${esc(inst.nameAr)}</div>
-              <div dir="ltr" style="font-size:10.5px;font-weight:700;color:#8F641B;margin-top:1px;">${esc(inst.nameFr)}</div>
-              <div style="font-size:9.5px;color:#64748b;margin-top:2px;">${isFr ? 'Cadre Curriculaire National du Préscolaire — Maroc' : 'الإطار المنهاجي للتعليم الأولي بالمغرب'}</div>
-            </div>
-          </div>
-          <div style="font-size:10.5px;color:#334155;background:#FAF6EE;border:1px solid #E4D4B7;border-radius:10px;padding:8px 12px;line-height:1.65;text-align:${isFr ? 'left' : 'right'};">
-            <div>${isFr ? 'Éducatrice / Enseignant(e) :' : 'المربية / الأستاذ(ة):'} <strong style="color:#5C1224;">${esc(plan.teacherName)}</strong></div>
-            <div>${isFr ? 'Matière :' : 'المادة / التخصص:'} <strong>${esc(plan.specialty)}</strong></div>
-            <div>${isFr ? 'Date :' : 'التاريخ:'} <span dir="ltr" style="font-weight:700;">${esc(todayStr)}</span></div>
-          </div>
-        </div>
+        <table dir="${dirAttr}" style="width:100%;border-collapse:collapse;border-bottom:2px solid #7A1C32;margin-bottom:14px;">
+          <tr>
+            <td style="padding:0 0 12px 0;vertical-align:middle;width:62%;">
+              <table dir="${dirAttr}" style="border-collapse:collapse;">
+                <tr>
+                  <td style="vertical-align:middle;padding-${isFr ? 'right' : 'left'}:12px;">
+                    ${renderLogoHtml(inst, 58)}
+                  </td>
+                  <td style="vertical-align:middle;text-align:${alignStart};">
+                    <div style="font-size:16px;font-weight:800;color:#5C1224;line-height:1.4;">${esc(inst.nameAr)}</div>
+                    <div dir="ltr" style="direction:ltr;unicode-bidi:isolate;font-size:11px;font-weight:700;color:#8F641B;margin-top:2px;text-align:${alignStart};">${esc(inst.nameFr)}</div>
+                    <div style="font-size:10.5px;font-weight:600;color:#475569;margin-top:2px;">${isFr ? 'Cadre Curriculaire National du Préscolaire — Maroc' : 'الإطار المنهاجي للتعليم الأولي بالمغرب'}</div>
+                  </td>
+                </tr>
+              </table>
+            </td>
+            <td style="padding:0 0 12px 0;vertical-align:middle;width:38%;">
+              <div style="font-size:11.5px;color:#1F2937;background:#FAF6EE;border:1.5px solid #D9C39E;border-radius:10px;padding:9px 12px;line-height:1.75;text-align:${alignStart};">
+                <div>${isFr ? 'Éducatrice / Enseignant(e) :' : 'المربية / الأستاذ(ة):'} <strong style="color:#5C1224;">${esc(plan.teacherName)}</strong></div>
+                <div>${isFr ? 'Matière :' : 'المادة / التخصص:'} <strong style="color:#111827;">${esc(plan.specialty)}</strong></div>
+                <div>${isFr ? 'Date :' : 'التاريخ:'} <span dir="ltr" style="direction:ltr;unicode-bidi:isolate;font-weight:700;color:#5C1224;">${esc(todayStr)}</span></div>
+              </div>
+            </td>
+          </tr>
+        </table>
 
         <!-- عنوان الجذاذة -->
-        <div style="background:linear-gradient(135deg,#FDF2F4,#FAF6EE);border:1.5px solid #E4D4B7;border-radius:12px;padding:12px 16px;margin-bottom:14px;text-align:center;">
-          <div style="font-size:11px;font-weight:800;color:#8F641B;letter-spacing:0.3px;">${isFr ? 'FICHE PÉDAGOGIQUE — ÉDUCATION PRÉSCOLAIRE' : 'جذاذة تربوية منظّمة — التعليم الأولي'}</div>
-          <div style="font-size:16.5px;font-weight:900;color:#5C1224;margin-top:4px;">${esc(plan.activityTitle)}</div>
+        <div style="background:#5C1224;border-radius:11px;padding:12px 18px;margin-bottom:14px;text-align:center;">
+          <div style="font-size:11.5px;font-weight:700;color:#F3D89B;">${isFr ? 'FICHE PÉDAGOGIQUE — ÉDUCATION PRÉSCOLAIRE' : 'جذاذة تربوية منظّمة — التعليم الأولي'}</div>
+          <div style="font-size:17px;font-weight:800;color:#FFFFFF;margin-top:4px;line-height:1.45;">${esc(plan.activityTitle)}</div>
         </div>
 
         <!-- جدول البطاقة التقنية -->
-        <table style="width:100%;border-collapse:collapse;font-size:11.5px;margin-bottom:14px;">
+        <table dir="${dirAttr}" style="width:100%;border-collapse:collapse;font-size:12px;margin-bottom:14px;direction:${dirAttr};">
           <tbody>
             <tr>
-              <td style="padding:8px 10px;border:1px solid #E4D4B7;background:#FAF6EE;font-weight:800;color:#5C1224;width:23%;">${isFr ? 'Projet thématique' : 'المشروع الموضوعاتي'}</td>
-              <td style="padding:8px 10px;border:1px solid #E4D4B7;font-weight:700;width:41%;">${esc(plan.projectTheme)}${plan.subTheme ? ` — ${esc(plan.subTheme)}` : ''}</td>
-              <td style="padding:8px 10px;border:1px solid #E4D4B7;background:#FAF6EE;font-weight:800;color:#5C1224;width:18%;">${isFr ? 'Niveau / Classe' : 'المستوى / القسم'}</td>
-              <td style="padding:8px 10px;border:1px solid #E4D4B7;font-weight:900;color:#7A1C32;text-align:center;" dir="ltr">${esc(plan.levelCode)}${plan.classCode ? ` (${esc(plan.classCode)})` : ''}</td>
+              <td style="padding:9px 11px;border:1.5px solid #D9C39E;background:#FAF6EE;font-weight:800;color:#5C1224;width:23%;text-align:${alignStart};">${isFr ? 'Projet thématique' : 'المشروع الموضوعاتي'}</td>
+              <td style="padding:9px 11px;border:1.5px solid #D9C39E;font-weight:700;color:#111827;width:41%;text-align:${alignStart};line-height:1.6;">${esc(plan.projectTheme)}${plan.subTheme ? ` — ${esc(plan.subTheme)}` : ''}</td>
+              <td style="padding:9px 11px;border:1.5px solid #D9C39E;background:#FAF6EE;font-weight:800;color:#5C1224;width:18%;text-align:${alignStart};">${isFr ? 'Niveau / Classe' : 'المستوى / القسم'}</td>
+              <td style="padding:9px 11px;border:1.5px solid #D9C39E;font-weight:800;color:#7A1C32;text-align:center;"><span dir="ltr" style="direction:ltr;unicode-bidi:isolate;">${esc(plan.levelCode)}${plan.classCode ? ` (${esc(plan.classCode)})` : ''}</span></td>
             </tr>
             <tr>
-              <td style="padding:8px 10px;border:1px solid #E4D4B7;background:#FAF6EE;font-weight:800;color:#5C1224;">${isFr ? 'Domaine d’apprentissage' : 'المجال التعلمي'}</td>
-              <td style="padding:8px 10px;border:1px solid #E4D4B7;font-weight:700;color:#5B21B6;">${esc(plan.learningDomain)}</td>
-              <td style="padding:8px 10px;border:1px solid #E4D4B7;background:#FAF6EE;font-weight:800;color:#5C1224;">${isFr ? 'Durée / Semaine' : 'المدة / الأسبوع'}</td>
-              <td style="padding:8px 10px;border:1px solid #E4D4B7;font-weight:700;text-align:center;">${plan.durationMinutes} ${isFr ? 'min' : 'دقيقة'}${plan.weekLabel ? ` • ${esc(plan.weekLabel)}` : ''}</td>
+              <td style="padding:9px 11px;border:1.5px solid #D9C39E;background:#FAF6EE;font-weight:800;color:#5C1224;text-align:${alignStart};">${isFr ? 'Domaine d’apprentissage' : 'المجال التعلمي'}</td>
+              <td style="padding:9px 11px;border:1.5px solid #D9C39E;font-weight:700;color:#4C1D95;text-align:${alignStart};line-height:1.6;">${esc(plan.learningDomain)}</td>
+              <td style="padding:9px 11px;border:1.5px solid #D9C39E;background:#FAF6EE;font-weight:800;color:#5C1224;text-align:${alignStart};">${isFr ? 'Durée / Semaine' : 'المدة / الأسبوع'}</td>
+              <td style="padding:9px 11px;border:1.5px solid #D9C39E;font-weight:700;color:#111827;text-align:center;">${plan.durationMinutes} ${isFr ? 'min' : 'دقيقة'}${plan.weekLabel ? ` • ${esc(plan.weekLabel)}` : ''}</td>
             </tr>
           </tbody>
         </table>
 
-        <!-- الأهداف والوسائل الديداكتيكية -->
-        <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:14px;font-size:11.5px;">
-          <div style="border:1.5px solid #E4D4B7;border-radius:10px;padding:10px 13px;background:#FFFDF9;">
-            <div style="font-weight:900;color:#5C1224;border-bottom:1px dashed #E4D4B7;padding-bottom:4px;margin-bottom:6px;">${isFr ? 'Objectifs d’apprentissage' : 'الأهداف التعلمية'}</div>
-            <div style="line-height:1.7;">${nl2br(plan.objectives)}</div>
-          </div>
-          <div style="border:1.5px solid #E4D4B7;border-radius:10px;padding:10px 13px;background:#FFFDF9;">
-            <div style="font-weight:900;color:#8F641B;border-bottom:1px dashed #E4D4B7;padding-bottom:4px;margin-bottom:6px;">${isFr ? 'Moyens et supports didactiques' : 'الوسائل والمعينات الديداكتيكية'}</div>
-            <div style="line-height:1.7;">${nl2br(plan.didacticTools)}</div>
-          </div>
-        </div>
+        <!-- الأهداف والوسائل الديداكتيكية (جدول متوازن RTL/LTR) -->
+        <table dir="${dirAttr}" style="width:100%;border-collapse:separate;border-spacing:0;margin-bottom:14px;font-size:12px;direction:${dirAttr};">
+          <tr>
+            <td style="width:49%;vertical-align:top;border:1.5px solid #D9C39E;border-radius:10px;padding:11px 13px;background:#FFFDF9;text-align:${alignStart};">
+              <div style="font-weight:800;font-size:12.5px;color:#5C1224;border-bottom:1.5px solid #EADBC2;padding-bottom:5px;margin-bottom:7px;">${isFr ? 'Objectifs d’apprentissage' : 'الأهداف التعلمية'}</div>
+              <div style="line-height:1.85;color:#111827;">${nl2br(plan.objectives)}</div>
+            </td>
+            <td style="width:2%;"></td>
+            <td style="width:49%;vertical-align:top;border:1.5px solid #D9C39E;border-radius:10px;padding:11px 13px;background:#FFFDF9;text-align:${alignStart};">
+              <div style="font-weight:800;font-size:12.5px;color:#8F641B;border-bottom:1.5px solid #EADBC2;padding-bottom:5px;margin-bottom:7px;">${isFr ? 'Moyens et supports didactiques' : 'الوسائل والمعينات الديداكتيكية'}</div>
+              <div style="line-height:1.85;color:#111827;">${nl2br(plan.didacticTools)}</div>
+            </td>
+          </tr>
+        </table>
 
         <!-- جدول سيرورة النشاط (المراحل الثلاث) -->
-        <table style="width:100%;border-collapse:collapse;font-size:11.5px;margin-bottom:14px;">
+        <table dir="${dirAttr}" style="width:100%;border-collapse:collapse;font-size:12px;margin-bottom:14px;direction:${dirAttr};">
           <thead>
-            <tr style="background:#5C1224;color:#ffffff;">
-              <th style="padding:9px 10px;border:1px solid #5C1224;width:25%;">${isFr ? 'Étapes de la séance' : 'مراحل سيرورة النشاط'}</th>
-              <th style="padding:9px 10px;border:1px solid #5C1224;">${isFr ? 'Activités de l’éducatrice et des enfants' : 'أنشطة المربية وأنشطة الأطفال'}</th>
+            <tr style="background:#5C1224;color:#FFFFFF;">
+              <th style="padding:10px 12px;border:1.5px solid #5C1224;width:26%;text-align:${alignStart};font-weight:800;">${isFr ? 'Étapes de la séance' : 'مراحل سيرورة النشاط'}</th>
+              <th style="padding:10px 12px;border:1.5px solid #5C1224;text-align:${alignStart};font-weight:800;">${isFr ? 'Activités de l’éducatrice et des enfants' : 'أنشطة المربية وأنشطة الأطفال'}</th>
             </tr>
           </thead>
           <tbody>
             <tr>
-              <td style="padding:10px 11px;border:1px solid #E4D4B7;background:#FDF2F4;font-weight:900;color:#7A1C32;vertical-align:top;">
-                <div>1. ${isFr ? 'Observation et découverte' : 'ملاحظة واستكشاف'}</div>
-                <div style="font-size:9.5px;font-weight:600;color:#64748b;margin-top:3px;">${isFr ? 'Mise en situation' : 'التمهيد والانطلاق'}</div>
+              <td style="padding:11px 12px;border:1.5px solid #D9C39E;background:#FDF2F4;font-weight:800;color:#7A1C32;vertical-align:top;text-align:${alignStart};">
+                <div style="font-size:12.5px;">1. ${isFr ? 'Observation et découverte' : 'ملاحظة واستكشاف'}</div>
+                <div style="font-size:10.5px;font-weight:600;color:#6B7280;margin-top:4px;">${isFr ? 'Mise en situation' : 'التمهيد والانطلاق'}</div>
               </td>
-              <td style="padding:10px 12px;border:1px solid #E4D4B7;line-height:1.72;background:#ffffff;">${nl2br(plan.phaseObservation)}</td>
+              <td style="padding:11px 13px;border:1.5px solid #D9C39E;line-height:1.85;color:#111827;background:#FFFFFF;text-align:${alignStart};">${nl2br(plan.phaseObservation)}</td>
             </tr>
             <tr>
-              <td style="padding:10px 11px;border:1px solid #E4D4B7;background:#F3E8FF;font-weight:900;color:#5B21B6;vertical-align:top;">
-                <div>2. ${isFr ? 'Pratique et construction' : 'ممارسة وبناء'}</div>
-                <div style="font-size:9.5px;font-weight:600;color:#64748b;margin-top:3px;">${isFr ? 'Manipulation guidée' : 'البناء والممارسة الموجهة'}</div>
+              <td style="padding:11px 12px;border:1.5px solid #D9C39E;background:#F5F3FF;font-weight:800;color:#4C1D95;vertical-align:top;text-align:${alignStart};">
+                <div style="font-size:12.5px;">2. ${isFr ? 'Pratique et construction' : 'ممارسة وبناء'}</div>
+                <div style="font-size:10.5px;font-weight:600;color:#6B7280;margin-top:4px;">${isFr ? 'Manipulation guidée' : 'البناء والممارسة الموجهة'}</div>
               </td>
-              <td style="padding:10px 12px;border:1px solid #E4D4B7;line-height:1.72;background:#ffffff;">${nl2br(plan.phasePractice)}</td>
+              <td style="padding:11px 13px;border:1.5px solid #D9C39E;line-height:1.85;color:#111827;background:#FFFFFF;text-align:${alignStart};">${nl2br(plan.phasePractice)}</td>
             </tr>
             <tr>
-              <td style="padding:10px 11px;border:1px solid #E4D4B7;background:#ECFDF5;font-weight:900;color:#047857;vertical-align:top;">
-                <div>3. ${isFr ? 'Application et réinvestissement' : 'تطبيق وتوظيف'}</div>
-                <div style="font-size:9.5px;font-weight:600;color:#64748b;margin-top:3px;">${isFr ? 'Transfert & autonomie' : 'التطبيق والإنتاج الفردي'}</div>
+              <td style="padding:11px 12px;border:1.5px solid #D9C39E;background:#ECFDF5;font-weight:800;color:#065F46;vertical-align:top;text-align:${alignStart};">
+                <div style="font-size:12.5px;">3. ${isFr ? 'Application et réinvestissement' : 'تطبيق وتوظيف'}</div>
+                <div style="font-size:10.5px;font-weight:600;color:#6B7280;margin-top:4px;">${isFr ? 'Transfert & autonomie' : 'التطبيق والإنتاج الفردي'}</div>
               </td>
-              <td style="padding:10px 12px;border:1px solid #E4D4B7;line-height:1.72;background:#ffffff;">${nl2br(plan.phaseApplication)}</td>
+              <td style="padding:11px 13px;border:1.5px solid #D9C39E;line-height:1.85;color:#111827;background:#FFFFFF;text-align:${alignStart};">${nl2br(plan.phaseApplication)}</td>
             </tr>
           </tbody>
         </table>
 
         ${
           plan.evaluationNotes
-            ? `<div style="border:1.5px solid #E4D4B7;border-radius:10px;padding:10px 13px;background:#FAF6EE;font-size:11.5px;margin-bottom:12px;">
-                <strong style="color:#5C1224;">${isFr ? 'Évaluation, remédiation et observations :' : 'التقويم والدعم وملاحظات المربية:'}</strong>
-                <div style="margin-top:4px;line-height:1.68;">${nl2br(plan.evaluationNotes)}</div>
+            ? `<div style="border:1.5px solid #D9C39E;border-radius:10px;padding:11px 13px;background:#FAF6EE;font-size:12px;margin-bottom:12px;text-align:${alignStart};">
+                <strong style="color:#5C1224;font-size:12.5px;">${isFr ? 'Évaluation, remédiation et observations :' : 'التقويم والدعم وملاحظات المربية:'}</strong>
+                <div style="margin-top:5px;line-height:1.8;color:#111827;">${nl2br(plan.evaluationNotes)}</div>
               </div>`
             : ''
         }
 
         ${
           plan.adminFeedback
-            ? `<div style="border:1.5px solid #6EE7B7;border-radius:10px;padding:10px 13px;background:#ECFDF5;font-size:11.5px;margin-bottom:12px;">
-                <strong style="color:#047857;">${isFr ? 'Observation et visa de la direction :' : 'توجيه وملاحظة الإدارة:'}</strong>
-                <div style="margin-top:4px;line-height:1.68;">${nl2br(plan.adminFeedback)}</div>
+            ? `<div style="border:1.5px solid #6EE7B7;border-radius:10px;padding:11px 13px;background:#ECFDF5;font-size:12px;margin-bottom:12px;text-align:${alignStart};">
+                <strong style="color:#065F46;font-size:12.5px;">${isFr ? 'Observation et visa de la direction :' : 'توجيه وملاحظة الإدارة:'}</strong>
+                <div style="margin-top:5px;line-height:1.8;color:#064E3B;">${nl2br(plan.adminFeedback)}</div>
               </div>`
             : ''
         }
 
         <!-- التذييل والتوقيعات والختم الرسمي -->
-        <div style="margin-top:16px;display:flex;justify-content:space-between;align-items:flex-end;border-top:1.5px solid #E4D4B7;padding-top:12px;gap:14px;">
-          <div style="font-size:11px;color:#334155;line-height:1.7;">
-            <div><strong>${isFr ? 'Signature de l’éducatrice :' : 'توقيع المربية / الأستاذ(ة):'}</strong> ${esc(plan.teacherName)}</div>
-            <div><strong>${isFr ? 'Statut :' : 'حالة الجذاذة:'}</strong> ${
-              plan.status === 'approved'
-                ? isFr
-                  ? 'Approuvée par la direction ✓'
-                  : 'مصادق عليها من طرف الإدارة ✓'
-                : plan.status === 'reviewed'
+        <table dir="${dirAttr}" style="width:100%;border-collapse:collapse;margin-top:16px;border-top:2px solid #D9C39E;direction:${dirAttr};">
+          <tr>
+            <td style="padding-top:12px;vertical-align:bottom;font-size:11.5px;color:#1F2937;line-height:1.85;text-align:${alignStart};">
+              <div><strong>${isFr ? 'Signature de l’éducatrice :' : 'توقيع المربية / الأستاذ(ة):'}</strong> ${esc(plan.teacherName)}</div>
+              <div><strong>${isFr ? 'Statut :' : 'حالة الجذاذة:'}</strong> ${
+                plan.status === 'approved'
                   ? isFr
-                    ? 'Consultée par la direction'
-                    : 'تمت مراجعتها من طرف الإدارة'
-                  : plan.status === 'submitted'
+                    ? 'Approuvée par la direction ✓'
+                    : 'مصادق عليها من طرف الإدارة ✓'
+                  : plan.status === 'reviewed'
                     ? isFr
-                      ? 'Envoyée à la direction'
-                      : 'مرسلة إلى الإدارة'
-                    : isFr
-                      ? 'Brouillon'
-                      : 'مسودة'
-            }</div>
-          </div>
-          <div style="text-align:center;">
-            ${
-              plan.status === 'approved'
-                ? renderOfficialStampHtml(inst, { size: 96, logoSrcOverride: monoLogo })
-                : `<div style="font-size:10.5px;font-weight:800;color:#64748b;border:1px dashed #cbd5e1;border-radius:10px;padding:12px 18px;">${isFr ? 'Visa de la direction' : 'تأشيرة الإدارة'}</div>`
-            }
-          </div>
-        </div>
+                      ? 'Consultée par la direction'
+                      : 'تمت مراجعتها من طرف الإدارة'
+                    : plan.status === 'submitted'
+                      ? isFr
+                        ? 'Envoyée à la direction'
+                        : 'مرسلة إلى الإدارة'
+                      : isFr
+                        ? 'Brouillon'
+                        : 'مسودة'
+              }</div>
+            </td>
+            <td style="padding-top:12px;vertical-align:bottom;text-align:${isFr ? 'right' : 'left'};width:130px;">
+              ${
+                plan.status === 'approved'
+                  ? renderOfficialStampHtml(inst, { size: 96, logoSrcOverride: monoLogo })
+                  : `<div style="display:inline-block;font-size:11px;font-weight:800;color:#475569;border:1.5px dashed #94A3B8;border-radius:10px;padding:12px 18px;background:#F8FAFC;">${isFr ? 'Visa de la direction' : 'تأشيرة الإدارة'}</div>`
+              }
+            </td>
+          </tr>
+        </table>
       </div>
     `;
 
