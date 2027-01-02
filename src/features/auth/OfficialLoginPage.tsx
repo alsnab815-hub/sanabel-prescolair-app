@@ -125,7 +125,7 @@ export function OfficialLoginPage() {
   };
 
   return (
-    <div className="relative flex min-h-screen flex-col items-center justify-center overflow-hidden bg-gradient-to-br from-[#FFFDF9] via-[#FBF6EF] to-[#F6E9EC] px-4 py-8 sm:py-12">
+    <div className="relative flex min-h-screen w-full flex-col items-center justify-center overflow-x-hidden overflow-y-auto bg-gradient-to-br from-[#FFFDF9] via-[#FBF6EF] to-[#F6E9EC] px-3 py-5 sm:px-6 sm:py-10 lg:py-12">
       {/* خلفية زليج مغربي هندسي هادئة وخفيفة جداً */}
       <svg
         aria-hidden="true"
@@ -178,11 +178,11 @@ export function OfficialLoginPage() {
         className="pointer-events-none absolute bottom-1/4 -left-24 h-80 w-80 rounded-full bg-[#C89B3C]/12 blur-3xl"
       />
 
-      {/* بطاقة تسجيل الدخول الوسطية بإطار مغربي راقٍ */}
-      <div className="relative z-10 w-full max-w-[445px]">
+      {/* بطاقة تسجيل الدخول الوسطية المتجاوبة مع الهاتف والحاسوب */}
+      <div className="relative z-10 w-full max-w-[460px] sm:max-w-[480px] lg:max-w-[470px]">
         {/* الإطار الخارجي الذهبي الرقيق */}
-        <div className="rounded-[28px] bg-gradient-to-br from-[#C89B3C]/55 via-[#7A1C32]/30 to-[#C89B3C]/55 p-[1.5px] shadow-[0_22px_60px_-15px_rgba(92,18,36,0.22)]">
-          <div className="relative overflow-hidden rounded-[26.5px] bg-[#FFFDF9]/96 backdrop-blur-md">
+        <div className="rounded-[26px] bg-gradient-to-br from-[#C89B3C]/55 via-[#7A1C32]/30 to-[#C89B3C]/55 p-[1.5px] shadow-[0_22px_60px_-15px_rgba(92,18,36,0.22)] sm:rounded-[28px]">
+          <div className="relative overflow-hidden rounded-[24.5px] bg-[#FFFDF9]/96 backdrop-blur-md sm:rounded-[26.5px]">
             {/* زخارف الزوايا المغربية الرقيقة داخل البطاقة */}
             <MoroccanCornerOrnament className="absolute top-2.5 right-2.5 z-20 opacity-80" />
             <MoroccanCornerOrnament className="absolute top-2.5 left-2.5 z-20 -scale-x-100 opacity-80" />
@@ -190,7 +190,7 @@ export function OfficialLoginPage() {
             <MoroccanCornerOrnament className="absolute bottom-2.5 left-2.5 z-20 -scale-x-100 -scale-y-100 opacity-65" />
 
             {/* الشريط العلوي العنابي الفاخر بنقش الزليج الذهبي */}
-            <div className="relative overflow-hidden bg-gradient-to-b from-[#7A1C32] via-[#661428] to-[#4A0E1D] px-6 pt-8 pb-7 text-center text-white">
+            <div className="relative overflow-hidden bg-gradient-to-b from-[#7A1C32] via-[#661428] to-[#4A0E1D] px-5 pt-7 pb-6 text-center text-white sm:px-7 sm:pt-8 sm:pb-7">
               {/* نقش زليج ذهبي دقيق داخل الترويسة العنابية */}
               <svg
                 aria-hidden="true"
@@ -222,22 +222,22 @@ export function OfficialLoginPage() {
 
               <div className="relative z-10">
                 {/* حاوية مربعة بسيطة بإطار عنابي سميك، والشعار الأصلي داخلها كاملاً بـ object-fit: contain */}
-                <div className="mx-auto flex h-[116px] w-[116px] items-center justify-center rounded-none border-[5px] border-[#4A0E1D] bg-white p-1.5">
-                  <SanabelLogo size={96} square />
+                <div className="mx-auto flex h-[124px] w-[124px] items-center justify-center rounded-none border-[5px] border-[#4A0E1D] bg-white p-1.5 sm:h-[118px] sm:w-[118px]">
+                  <SanabelLogo size={102} square />
                 </div>
 
-                <h1 className="mt-4 text-lg font-extrabold tracking-tight text-white drop-shadow-xs sm:text-xl">
+                <h1 className="mt-4 text-xl leading-snug font-extrabold tracking-tight text-white drop-shadow-xs sm:text-[21px]">
                   {institution.nameAr}
                 </h1>
                 <p
-                  className="mt-1 text-xs font-semibold tracking-wide text-[#F3DC9B]"
+                  className="mt-1 text-[13px] font-semibold tracking-wide text-[#F3DC9B] sm:text-xs"
                   dir="ltr"
                 >
                   {institution.nameFr}
                 </p>
 
                 {institution.address && (
-                  <div className="mt-3 inline-flex max-w-full items-center gap-1.5 rounded-full border border-[#E5C878]/35 bg-black/15 px-3.5 py-1 text-[11px] font-medium text-[#FDF6E7] backdrop-blur-xs">
+                  <div className="mt-3 inline-flex max-w-full items-center gap-1.5 rounded-full border border-[#E5C878]/35 bg-black/15 px-3.5 py-1.5 text-xs font-medium text-[#FDF6E7] backdrop-blur-xs sm:py-1 sm:text-[11.5px]">
                     <MapPin className="h-3.5 w-3.5 shrink-0 text-[#E5C878]" />
                     <span className="leading-snug">{institution.address}</span>
                   </div>
@@ -252,10 +252,10 @@ export function OfficialLoginPage() {
             </div>
 
             {/* جسم نموذج تسجيل الدخول */}
-            <div className="relative z-10 px-6 pt-6 pb-7 sm:px-8">
+            <div className="relative z-10 px-5 pt-6 pb-7 sm:px-8 sm:pt-7 sm:pb-8">
               {/* عنوان أنيق مع فاصل زخرفي مغربي */}
-              <div className="mb-5 text-center">
-                <h2 className="text-base font-extrabold text-[#5C1224] sm:text-lg">
+              <div className="mb-6 text-center sm:mb-5">
+                <h2 className="text-lg font-extrabold text-[#5C1224] sm:text-[19px]">
                   تسجيل الدخول{' '}
                   <span className="font-semibold text-[#A87E28]">—</span>{' '}
                   <span dir="ltr" className="text-[#7A1C32]">
@@ -272,14 +272,14 @@ export function OfficialLoginPage() {
                   <span className="h-1.5 w-1.5 rotate-45 bg-[#C89B3C]" />
                   <span className="h-[1px] w-12 bg-gradient-to-r from-[#C89B3C]/80 to-transparent" />
                 </div>
-                <p className="mt-2 text-[11.5px] font-medium text-slate-500">
+                <p className="mt-2 text-xs font-medium text-slate-600 sm:text-[12px]">
                   منصة تقويم مكتسبات الطفل • الإدارة • المربية / الأستاذ • ولي الأمر
                 </p>
               </div>
 
-              <form onSubmit={handleSubmit} className="space-y-4">
+              <form onSubmit={handleSubmit} className="space-y-4.5 sm:space-y-4">
                 {error && (
-                  <div className="rounded-xl border border-red-200 bg-red-50/90 px-3.5 py-2.5 text-xs font-semibold text-red-800 shadow-2xs">
+                  <div className="rounded-xl border border-red-200 bg-red-50/90 px-4 py-3 text-[13px] font-semibold text-red-800 shadow-2xs sm:py-2.5 sm:text-xs">
                     {error}
                   </div>
                 )}
@@ -287,7 +287,7 @@ export function OfficialLoginPage() {
                 <div>
                   <label
                     htmlFor="login-identifier"
-                    className="mb-1.5 block text-xs font-bold text-[#5C1224]"
+                    className="mb-1.5 block text-[13.5px] font-bold text-[#5C1224] sm:text-xs"
                   >
                     اسم المستخدم أو البريد الإلكتروني{' '}
                     <span className="font-medium text-slate-500" dir="ltr">
@@ -295,7 +295,7 @@ export function OfficialLoginPage() {
                     </span>
                   </label>
                   <div className="group relative">
-                    <Mail className="pointer-events-none absolute top-1/2 right-3.5 h-4 w-4 -translate-y-1/2 text-[#9E6B77] transition group-focus-within:text-[#7A1C32]" />
+                    <Mail className="pointer-events-none absolute top-1/2 right-3.5 h-4.5 w-4.5 -translate-y-1/2 text-[#9E6B77] transition group-focus-within:text-[#7A1C32] sm:h-4 sm:w-4" />
                     <input
                       id="login-identifier"
                       type="text"
@@ -304,7 +304,7 @@ export function OfficialLoginPage() {
                       onChange={(e) => setIdentifier(e.target.value)}
                       placeholder="admin@alsanabel.ma"
                       dir="ltr"
-                      className="h-11.5 w-full rounded-xl border border-[#DFD2C3] bg-[#FBF8F3]/80 pr-10 pl-3.5 text-left text-sm font-medium text-slate-900 shadow-inner transition placeholder:text-slate-400 focus:border-[#7A1C32] focus:bg-white focus:ring-3 focus:ring-[#7A1C32]/12 focus:outline-none"
+                      className="h-12.5 w-full rounded-xl border border-[#DFD2C3] bg-[#FBF8F3]/80 pr-11 pl-3.5 text-left text-base font-medium text-slate-900 shadow-inner transition placeholder:text-slate-400 focus:border-[#7A1C32] focus:bg-white focus:ring-3 focus:ring-[#7A1C32]/12 focus:outline-none sm:h-11.5 sm:pr-10 sm:text-sm"
                       required
                     />
                   </div>
@@ -313,7 +313,7 @@ export function OfficialLoginPage() {
                 <div>
                   <label
                     htmlFor="login-password"
-                    className="mb-1.5 block text-xs font-bold text-[#5C1224]"
+                    className="mb-1.5 block text-[13.5px] font-bold text-[#5C1224] sm:text-xs"
                   >
                     كلمة المرور{' '}
                     <span className="font-medium text-slate-500" dir="ltr">
@@ -321,7 +321,7 @@ export function OfficialLoginPage() {
                     </span>
                   </label>
                   <div className="group relative">
-                    <Lock className="pointer-events-none absolute top-1/2 right-3.5 h-4 w-4 -translate-y-1/2 text-[#9E6B77] transition group-focus-within:text-[#7A1C32]" />
+                    <Lock className="pointer-events-none absolute top-1/2 right-3.5 h-4.5 w-4.5 -translate-y-1/2 text-[#9E6B77] transition group-focus-within:text-[#7A1C32] sm:h-4 sm:w-4" />
                     <input
                       id="login-password"
                       type={showPassword ? 'text' : 'password'}
@@ -330,7 +330,7 @@ export function OfficialLoginPage() {
                       onChange={(e) => setPassword(e.target.value)}
                       placeholder="••••••••"
                       dir="ltr"
-                      className="h-11.5 w-full rounded-xl border border-[#DFD2C3] bg-[#FBF8F3]/80 pr-10 pl-11 text-left text-sm font-medium text-slate-900 shadow-inner transition placeholder:text-slate-400 focus:border-[#7A1C32] focus:bg-white focus:ring-3 focus:ring-[#7A1C32]/12 focus:outline-none"
+                      className="h-12.5 w-full rounded-xl border border-[#DFD2C3] bg-[#FBF8F3]/80 pr-11 pl-12 text-left text-base font-medium text-slate-900 shadow-inner transition placeholder:text-slate-400 focus:border-[#7A1C32] focus:bg-white focus:ring-3 focus:ring-[#7A1C32]/12 focus:outline-none sm:h-11.5 sm:pr-10 sm:pl-11 sm:text-sm"
                       required
                     />
                     <button
@@ -338,12 +338,12 @@ export function OfficialLoginPage() {
                       onClick={() => setShowPassword((v) => !v)}
                       aria-label={showPassword ? 'إخفاء كلمة المرور' : 'إظهار كلمة المرور'}
                       title={showPassword ? 'إخفاء كلمة المرور' : 'إظهار كلمة المرور'}
-                      className="absolute top-1/2 left-2.5 flex h-8 w-8 -translate-y-1/2 cursor-pointer items-center justify-center rounded-lg text-[#7A1C32]/70 transition hover:bg-[#FDF2F4] hover:text-[#7A1C32]"
+                      className="absolute top-1/2 left-2 flex h-10 w-10 -translate-y-1/2 cursor-pointer items-center justify-center rounded-lg text-[#7A1C32]/75 transition hover:bg-[#FDF2F4] hover:text-[#7A1C32] sm:left-2.5 sm:h-8 sm:w-8"
                     >
                       {showPassword ? (
-                        <EyeOff className="h-4 w-4" />
+                        <EyeOff className="h-5 w-5 sm:h-4 sm:w-4" />
                       ) : (
-                        <Eye className="h-4 w-4" />
+                        <Eye className="h-5 w-5 sm:h-4 sm:w-4" />
                       )}
                     </button>
                   </div>
@@ -353,19 +353,19 @@ export function OfficialLoginPage() {
                 <div className="space-y-1.5 pt-0.5">
                   <label
                     htmlFor="login-remember-me"
-                    className="inline-flex cursor-pointer items-center gap-2 text-xs font-semibold text-slate-700 select-none"
+                    className="inline-flex cursor-pointer items-center gap-2.5 text-[13.5px] font-semibold text-slate-700 select-none sm:gap-2 sm:text-xs"
                   >
                     <input
                       id="login-remember-me"
                       type="checkbox"
                       checked={rememberMe}
                       onChange={(e) => setRememberMe(e.target.checked)}
-                      className="h-4 w-4 cursor-pointer rounded border-[#C89B3C] accent-[#7A1C32]"
+                      className="h-4.5 w-4.5 cursor-pointer rounded border-[#C89B3C] accent-[#7A1C32] sm:h-4 sm:w-4"
                     />
                     <span>تذكر بيانات تسجيل الدخول</span>
                   </label>
                   {rememberMe && (
-                    <p className="pr-6 text-[11px] leading-relaxed text-[#5C1224]/85">
+                    <p className="pr-6 text-xs leading-relaxed text-[#5C1224]/85 sm:text-[11px]">
                       سيُحفظ تسجيل دخولك بأمان عبر جلسة مشفّرة محمية (HttpOnly) لمدة 30 يوماً دون تخزين كلمة المرور، ويمكنك تسجيل الخروج في أي وقت.
                     </p>
                   )}
@@ -375,31 +375,31 @@ export function OfficialLoginPage() {
                 <button
                   type="submit"
                   disabled={busy}
-                  className="mt-2 flex h-12 w-full cursor-pointer items-center justify-center gap-2 rounded-xl border border-[#C89B3C]/45 bg-gradient-to-l from-[#7A1C32] via-[#68162A] to-[#521020] px-5 text-sm font-extrabold text-white shadow-[0_8px_20px_-6px_rgba(122,28,50,0.55)] transition duration-200 hover:brightness-110 active:scale-[0.985] disabled:cursor-not-allowed disabled:opacity-65"
+                  className="mt-2 flex h-13 w-full cursor-pointer items-center justify-center gap-2 rounded-xl border border-[#C89B3C]/45 bg-gradient-to-l from-[#7A1C32] via-[#68162A] to-[#521020] px-5 text-base font-extrabold text-white shadow-[0_8px_20px_-6px_rgba(122,28,50,0.55)] transition duration-200 hover:brightness-110 active:scale-[0.985] disabled:cursor-not-allowed disabled:opacity-65 sm:h-12 sm:text-sm"
                 >
-                  <LogIn className="h-4 w-4 text-[#F3DC9B]" />
+                  <LogIn className="h-4.5 w-4.5 text-[#F3DC9B] sm:h-4 sm:w-4" />
                   <span>{busy ? 'جاري التحقق...' : 'دخول — Se connecter'}</span>
                 </button>
               </form>
 
               {/* التواصل عبر الواتساب وتذييل الأمان */}
               <div className="mt-6 space-y-3 border-t border-[#EADFD1] pt-4">
-                <div className="rounded-xl border border-[#E5D3B3] bg-[#FBF8F3] px-3.5 py-2.5 text-center">
-                  <p className="text-[11px] font-medium text-slate-600">
+                <div className="rounded-xl border border-[#E5D3B3] bg-[#FBF8F3] px-4 py-3 text-center sm:px-3.5 sm:py-2.5">
+                  <p className="text-xs font-medium text-slate-600 sm:text-[11.5px]">
                     في حالة تعذّر تسجيل الدخول، يرجى التواصل عبر الواتساب:
                   </p>
                   <a
                     href="https://wa.me/212630480344"
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="mt-1.5 inline-flex items-center justify-center gap-1.5 rounded-lg bg-[#15803D] px-3.5 py-1.5 text-xs font-bold text-white shadow-xs transition hover:bg-[#166534] active:scale-[0.98]"
+                    className="mt-2 inline-flex items-center justify-center gap-1.5 rounded-lg bg-[#15803D] px-4 py-2 text-sm font-bold text-white shadow-xs transition hover:bg-[#166534] active:scale-[0.98] sm:mt-1.5 sm:px-3.5 sm:py-1.5 sm:text-xs"
                   >
-                    <MessageCircle className="h-3.5 w-3.5" />
+                    <MessageCircle className="h-4 w-4 sm:h-3.5 sm:w-3.5" />
                     <span dir="ltr">0630480344</span>
                   </a>
                 </div>
 
-                <div className="flex items-center justify-center gap-1.5 text-[11px] font-medium text-[#7A1C32]/70">
+                <div className="flex items-center justify-center gap-1.5 text-xs font-medium text-[#7A1C32]/70 sm:text-[11px]">
                   <ShieldCheck className="h-3.5 w-3.5 text-[#C89B3C]" />
                   <span>بوابة تربوية مؤمّنة — Institution Al-Sanabel</span>
                 </div>
