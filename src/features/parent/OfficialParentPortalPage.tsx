@@ -366,7 +366,7 @@ export function OfficialParentPortalPage() {
                 type="button"
                 onClick={() => setUiLang('fr')}
                 className={`cursor-pointer rounded-lg px-2.5 py-1 transition ${
-                  isFr ? 'bg-[#0284C7] text-white' : 'text-slate-600 hover:text-emerald-deep'
+                  isFr ? 'bg-[#1E3A8A] text-white' : 'text-slate-600 hover:text-emerald-deep'
                 }`}
               >
                 Français

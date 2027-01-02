@@ -107,21 +107,21 @@ export function AdminHubHome({
       label: 'العدد الإجمالي للأطفال',
       value: String(data.children.length),
       icon: Users,
-      accent: 'text-[#0284C7] bg-[#E0F2FE]',
+      accent: 'text-[#1E3A8A] bg-[#EFF6FF]',
       target: 'children' as HubSectionId,
     },
     {
       label: 'المربيات والأساتذة',
       value: String(data.teachers.length),
       icon: GraduationCap,
-      accent: 'text-[#4338CA] bg-[#E0E7FF]',
+      accent: 'text-[#5B21B6] bg-[#F3E8FF]',
       target: 'teachers' as HubSectionId,
     },
     {
       label: 'استمارات مكتملة / غير مكتملة',
       value: `${completedForms} / ${inProgressForms}`,
       icon: CheckCircle2,
-      accent: 'text-[#15803D] bg-[#DCFCE7]',
+      accent: 'text-[#047857] bg-[#ECFDF5]',
       target: 'results' as HubSectionId,
     },
     {
@@ -135,7 +135,7 @@ export function AdminHubHome({
       label: 'نسبة إنجاز التقييمات',
       value: `${completionRatePercent}%`,
       icon: Clock,
-      accent: 'text-[#C2410C] bg-[#FFEDD5]',
+      accent: 'text-[#8F641B] bg-[#FBF4E4]',
       target: 'results' as HubSectionId,
     },
     {
@@ -144,8 +144,8 @@ export function AdminHubHome({
       icon: AlertTriangle,
       accent:
         followUpCount > 0
-          ? 'text-[#B91C1C] bg-[#FEE2E2]'
-          : 'text-[#0369A1] bg-[#E0F2FE]',
+          ? 'text-[#BE123C] bg-[#FFF1F2]'
+          : 'text-[#14161D] bg-[#F2EBE0]',
       target: 'dashboard' as HubSectionId,
     },
   ];
@@ -159,7 +159,7 @@ export function AdminHubHome({
       icon: BarChart3,
       iconBg: 'bg-[#FDF2F4]',
       iconColor: 'text-[#7A1C32]',
-      borderHover: 'hover:border-[#7A1C32]/40',
+      borderHover: 'hover:border-[#7A1C32]/45',
     },
     {
       id: 'children',
@@ -168,9 +168,9 @@ export function AdminHubHome({
       subtitle: 'تسجيل الأطفال وتوزيعهم وتوليد حسابات أولياء الأمور',
       count: data.children.length,
       icon: Users,
-      iconBg: 'bg-[#E0F2FE]',
-      iconColor: 'text-[#0284C7]',
-      borderHover: 'hover:border-[#0284C7]/40',
+      iconBg: 'bg-[#EFF6FF]',
+      iconColor: 'text-[#1E3A8A]',
+      borderHover: 'hover:border-[#1E3A8A]/45',
     },
     {
       id: 'classes',
@@ -179,9 +179,9 @@ export function AdminHubHome({
       subtitle: 'إدارة PS وMS وGS والأقسام والفصول الدراسية',
       count: data.classes.length,
       icon: School,
-      iconBg: 'bg-[#CCFBF1]',
-      iconColor: 'text-[#0F766E]',
-      borderHover: 'hover:border-[#0F766E]/40',
+      iconBg: 'bg-[#ECFDF5]',
+      iconColor: 'text-[#047857]',
+      borderHover: 'hover:border-[#047857]/45',
     },
     {
       id: 'teachers',
@@ -190,9 +190,9 @@ export function AdminHubHome({
       subtitle: 'إنشاء حسابات الأطر التربوية وتحديد تخصصاتهم',
       count: data.teachers.length,
       icon: GraduationCap,
-      iconBg: 'bg-[#E0E7FF]',
-      iconColor: 'text-[#4338CA]',
-      borderHover: 'hover:border-[#4338CA]/40',
+      iconBg: 'bg-[#F3E8FF]',
+      iconColor: 'text-[#5B21B6]',
+      borderHover: 'hover:border-[#5B21B6]/45',
     },
     {
       id: 'specialties',
@@ -201,9 +201,9 @@ export function AdminHubHome({
       subtitle: 'ربط العربية والفرنسية والإنجليزية والقرآن بالأقسام',
       count: data.assignments.length,
       icon: Layers,
-      iconBg: 'bg-[#CFFAFE]',
-      iconColor: 'text-[#0E7490]',
-      borderHover: 'hover:border-[#0E7490]/40',
+      iconBg: 'bg-[#FBF4E4]',
+      iconColor: 'text-[#8F641B]',
+      borderHover: 'hover:border-[#B8862D]/50',
     },
     {
       id: 'results',
@@ -212,9 +212,9 @@ export function AdminHubHome({
       subtitle: 'متابعة حالة الاكتمال وتنزيل الاستمارة الرسمية PDF',
       count: data.assessments.length,
       icon: ClipboardList,
-      iconBg: 'bg-[#DCFCE7]',
-      iconColor: 'text-[#15803D]',
-      borderHover: 'hover:border-[#15803D]/40',
+      iconBg: 'bg-[#ECFDF5]',
+      iconColor: 'text-[#047857]',
+      borderHover: 'hover:border-[#047857]/45',
     },
     {
       id: 'followup',
@@ -223,9 +223,9 @@ export function AdminHubHome({
       subtitle: 'التنبيهات التربوية وقوائم الدعم القابلة للطباعة وExcel',
       count: followUpCount,
       icon: AlertTriangle,
-      iconBg: 'bg-[#FFEDD5]',
-      iconColor: 'text-[#C2410C]',
-      borderHover: 'hover:border-[#C2410C]/40',
+      iconBg: 'bg-[#FBF4E4]',
+      iconColor: 'text-[#8F641B]',
+      borderHover: 'hover:border-[#B8862D]/50',
     },
     {
       id: 'parents',
@@ -234,9 +234,9 @@ export function AdminHubHome({
       subtitle: 'إدارة حسابات الأسر المرتبطة بملفات الأطفال',
       count: data.parents.length,
       icon: UserCheck,
-      iconBg: 'bg-[#DBEAFE]',
-      iconColor: 'text-[#1D4ED8]',
-      borderHover: 'hover:border-[#1D4ED8]/40',
+      iconBg: 'bg-[#EFF6FF]',
+      iconColor: 'text-[#1E3A8A]',
+      borderHover: 'hover:border-[#1E3A8A]/45',
     },
     {
       id: 'announcements',
@@ -246,7 +246,7 @@ export function AdminHubHome({
       icon: Megaphone,
       iconBg: 'bg-[#FDF2F4]',
       iconColor: 'text-[#7A1C32]',
-      borderHover: 'hover:border-[#7A1C32]/40',
+      borderHover: 'hover:border-[#7A1C32]/45',
     },
     {
       id: 'curriculum',
@@ -255,9 +255,9 @@ export function AdminHubHome({
       subtitle: 'تنظيم المرجع التربوي للعربية والفرنسية والإنجليزية والقرآن',
       count: data.domains.length,
       icon: BookOpen,
-      iconBg: 'bg-[#EDE9FE]',
-      iconColor: 'text-[#6D28D9]',
-      borderHover: 'hover:border-[#6D28D9]/40',
+      iconBg: 'bg-[#F3E8FF]',
+      iconColor: 'text-[#5B21B6]',
+      borderHover: 'hover:border-[#5B21B6]/45',
     },
     {
       id: 'credentials',
@@ -265,9 +265,9 @@ export function AdminHubHome({
       titleAr: 'التقارير وطباعة بيانات الدخول',
       subtitle: 'طباعة بطاقات دخول أولياء الأمور والأساتذة بصيغة PDF',
       icon: Printer,
-      iconBg: 'bg-[#FFE4E6]',
-      iconColor: 'text-[#BE123C]',
-      borderHover: 'hover:border-[#BE123C]/40',
+      iconBg: 'bg-[#14161D]',
+      iconColor: 'text-[#E8C97E]',
+      borderHover: 'hover:border-[#14161D]/50',
     },
     {
       id: 'activity',
@@ -275,9 +275,9 @@ export function AdminHubHome({
       titleAr: 'نشاط المستخدمين والتفاعلات',
       subtitle: 'سجل الدخول واطلاع الأسر وانطباعات أولياء الأمور',
       icon: Activity,
-      iconBg: 'bg-[#F0F9FF]',
-      iconColor: 'text-[#0369A1]',
-      borderHover: 'hover:border-[#0369A1]/40',
+      iconBg: 'bg-[#EFF6FF]',
+      iconColor: 'text-[#1E3A8A]',
+      borderHover: 'hover:border-[#1E3A8A]/45',
     },
     {
       id: 'duas',
@@ -288,7 +288,7 @@ export function AdminHubHome({
       icon: BookHeart,
       iconBg: 'bg-[#FDF2F4]',
       iconColor: 'text-[#7A1C32]',
-      borderHover: 'hover:border-[#7A1C32]/40',
+      borderHover: 'hover:border-[#7A1C32]/45',
     },
     {
       id: 'settings',
@@ -296,36 +296,36 @@ export function AdminHubHome({
       titleAr: 'إعدادات المؤسسة',
       subtitle: 'تعديل اسم المؤسسة والشعار والعنوان الرسمي',
       icon: Settings,
-      iconBg: 'bg-[#F1F5F9]',
-      iconColor: 'text-[#334155]',
-      borderHover: 'hover:border-[#334155]/40',
+      iconBg: 'bg-[#14161D]',
+      iconColor: 'text-[#FAF7F0]',
+      borderHover: 'hover:border-[#14161D]/50',
     },
   ];
 
   return (
     <div className="space-y-6">
-      {/* شريط الترحيب والسنة الدراسية والفترتين المعتمدتين */}
-      <section className="overflow-hidden rounded-2xl border border-emerald-deep/15 bg-gradient-to-l from-emerald-brand via-emerald-deep to-[#470C1B] p-5 text-white shadow-sm sm:p-6">
+      {/* شريط الترحيب الملكي: عنابي فاخر ← بنفسجي ملكي ← أسود ملكي لامع مع لمسات ذهبية */}
+      <section className="overflow-hidden rounded-2xl border border-[#B8862D]/40 bg-gradient-to-l from-[#7A1C32] via-[#4C1D95] to-[#14161D] p-5 text-white shadow-[0_10px_28px_-10px_rgba(20,22,29,0.45)] sm:p-6">
         <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
           <div>
-            <p className="text-[11px] font-semibold tracking-wide text-sky-200">
+            <p className="text-[11px] font-bold tracking-wide text-[#E8C97E]">
               لوحة القيادة التربوية — Espace Administration
             </p>
-            <h1 className="mt-1 text-xl font-extrabold sm:text-2xl">
+            <h1 className="mt-1 text-xl font-extrabold text-[#FAF7F0] sm:text-2xl">
               {data.institution.nameAr}
             </h1>
-            <p className="mt-1 text-xs text-sky-100/90">
+            <p className="mt-1 text-xs text-[#F4ECDD]/90">
               إدارة شاملة ومبسطة لتقييم مكتسبات الأطفال، متابعة الأطر التربوية،
               وإصدار الاستمارات الرسمية.
             </p>
           </div>
 
           <div className="flex flex-wrap items-center gap-2 self-start sm:self-center">
-            <div className="inline-flex items-center gap-2 rounded-xl border border-white/20 bg-white/10 px-3.5 py-2 text-xs backdrop-blur-xs">
-              <Calendar className="h-4 w-4 text-sky-200" />
+            <div className="inline-flex items-center gap-2 rounded-xl border border-[#E8C97E]/40 bg-[#14161D]/45 px-3.5 py-2 text-xs backdrop-blur-xs">
+              <Calendar className="h-4 w-4 text-[#E8C97E]" />
               <div>
-                <div className="text-[10px] text-sky-200">السنة الدراسية</div>
-                <div className="font-mono font-bold" dir="ltr">
+                <div className="text-[10px] text-[#E8C97E]">السنة الدراسية</div>
+                <div className="font-mono font-bold text-[#FAF7F0]" dir="ltr">
                   {activeYear?.label}
                 </div>
               </div>
@@ -335,7 +335,7 @@ export function AdminHubHome({
                 <span
                   key={p.id}
                   dir="ltr"
-                  className="rounded-lg border border-sky-200/30 bg-sky-100/15 px-2.5 py-0.5 text-[11px] font-semibold text-sky-100"
+                  className="rounded-lg border border-[#E8C97E]/40 bg-[#B8862D]/20 px-2.5 py-0.5 text-[11px] font-semibold text-[#FBF4E4]"
                 >
                   {p.nameFr}
                 </span>

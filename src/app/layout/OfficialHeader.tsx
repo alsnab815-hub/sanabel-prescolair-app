@@ -44,11 +44,11 @@ export function OfficialHeader() {
 
   return (
     <>
-      <header className="no-print relative sticky top-0 z-30 overflow-hidden border-b border-emerald-deep/25 bg-gradient-to-l from-[#7A1C32] via-[#68162A] to-[#4F1020] text-white shadow-sm">
+      <header className="no-print relative sticky top-0 z-30 overflow-hidden border-b border-[#B8862D]/40 bg-gradient-to-l from-[#7A1C32] via-[#5C1224] to-[#14161D] text-white shadow-[0_6px_22px_-6px_rgba(20,22,29,0.45)]">
         {/* زخرفة هندسية خفيفة مستوحاة من الزليج المغربي الأصيل (SVG خفيف جداً دون صور) */}
         <svg
           aria-hidden="true"
-          className="pointer-events-none absolute inset-0 h-full w-full opacity-[0.11]"
+          className="pointer-events-none absolute inset-0 h-full w-full opacity-[0.12]"
           xmlns="http://www.w3.org/2000/svg"
         >
           <defs>
@@ -58,19 +58,19 @@ export function OfficialHeader() {
               height="48"
               patternUnits="userSpaceOnUse"
             >
-              {/* نجمة ثمانية مغربية (خاتم الزليج) */}
+              {/* نجمة ثمانية مغربية ذهبية (خاتم الزليج) */}
               <path
                 d="M24 4 L29 15 L40 12 L33 22 L44 24 L33 26 L40 36 L29 33 L24 44 L19 33 L8 36 L15 26 L4 24 L15 22 L8 12 L19 15 Z"
                 fill="none"
-                stroke="#BAE6FD"
+                stroke="#E8C97E"
                 strokeWidth="1"
               />
-              <circle cx="24" cy="24" r="3" fill="#E0F2FE" fillOpacity="0.45" />
+              <circle cx="24" cy="24" r="3" fill="#FBF4E4" fillOpacity="0.45" />
               <path
                 d="M0 0 L6 6 M48 0 L42 6 M0 48 L6 42 M48 48 L42 42"
-                stroke="#FDE68A"
-                strokeWidth="0.8"
-                strokeOpacity="0.55"
+                stroke="#E8C97E"
+                strokeWidth="0.9"
+                strokeOpacity="0.6"
               />
             </pattern>
           </defs>
@@ -83,7 +83,7 @@ export function OfficialHeader() {
           <div className="flex items-center gap-2.5">
             <PwaInstallButton />
             <div className="flex items-center gap-2.5">
-              <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-sky-200/60 bg-sky-100/20 text-xs font-extrabold text-white">
+              <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-[#E8C97E]/70 bg-[#B8862D]/25 text-xs font-extrabold text-[#FBF4E4]">
                 {user.fullName
                   .split(' ')
                   .filter(Boolean)
@@ -95,7 +95,7 @@ export function OfficialHeader() {
                 <div className="text-xs font-bold text-white">
                   {user.fullName}
                 </div>
-                <div className="text-[11px] text-sky-100">
+                <div className="text-[11px] text-[#E8C97E]">
                   {roleMeta.ar} • <span dir="ltr">{roleMeta.fr}</span>
                 </div>
               </div>
@@ -105,27 +105,27 @@ export function OfficialHeader() {
               type="button"
               onClick={() => setPwdOpen(true)}
               title="تغيير كلمة المرور"
-              className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-xl border border-white/25 bg-white/10 px-3 text-xs font-semibold text-white transition hover:bg-white/20"
+              className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-xl border border-[#E8C97E]/35 bg-white/10 px-3 text-xs font-semibold text-[#FAF7F0] transition hover:bg-white/20"
             >
-              <KeyRound className="h-3.5 w-3.5" />
+              <KeyRound className="h-3.5 w-3.5 text-[#E8C97E]" />
               <span className="hidden sm:inline">كلمة المرور</span>
             </button>
 
             <button
               type="button"
               onClick={logout}
-              className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-xl border border-sky-200/30 bg-emerald-deep/75 px-3 text-xs font-semibold text-white transition hover:bg-emerald-deep"
+              className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-xl border border-[#E8C97E]/35 bg-[#14161D]/85 px-3 text-xs font-semibold text-white shadow-xs transition hover:bg-[#14161D]"
             >
-              <LogOut className="h-3.5 w-3.5" />
+              <LogOut className="h-3.5 w-3.5 text-[#E8C97E]" />
               <span>خروج</span>
             </button>
           </div>
         </div>
 
-        {/* شريط زليج هندسي رفيع أسفل الترويسة بألوان المؤسسة */}
+        {/* شريط ملكي رفيع أسفل الترويسة: ذهبي فاخر + بنفسجي ملكي + أخضر زمردي + أزرق ملكي */}
         <div
           aria-hidden="true"
-          className="h-1 w-full bg-gradient-to-l from-[#38BDF8] via-[#BAE6FD] to-[#F59E0B]/70 opacity-85"
+          className="h-1 w-full bg-gradient-to-l from-[#B8862D] via-[#E8C97E] via-40% via-[#5B21B6] via-70% to-[#047857]"
         />
       </header>
 

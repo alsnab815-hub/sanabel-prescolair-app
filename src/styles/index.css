@@ -1,56 +1,66 @@
 @import "tailwindcss";
 
 @theme {
-  /* اللون الأساسي: عنابي (Burgundy / Bordeaux) */
+  /* اللون الأساسي: عنابي فاخر (Royal Burgundy) */
   --color-emerald-deep: #5C1224;
   --color-emerald-brand: #7A1C32;
   --color-emerald-mid: #93243E;
   --color-emerald-soft: #FDF2F4;
-  --color-emerald-muted: #F8DCE2;
+  --color-emerald-muted: #F7D7DF;
 
-  /* اللون الثانوي: أزرق سماوي خفيف (Light Sky Blue) */
-  --color-sage-50: #F0F9FF;
-  --color-sage-100: #E0F2FE;
-  --color-sage-200: #BAE6FD;
-  --color-sage-300: #7DD3FC;
-  --color-sage-600: #0369A1;
-  --color-sage-700: #075985;
+  /* العاجي الفاخر + البنفسجي الملكي (استبدال الأزرق السماوي الباهت) */
+  --color-sage-50: #FAF6EE;
+  --color-sage-100: #F4ECDD;
+  --color-sage-200: #E4D4B7;
+  --color-sage-300: #D2B887;
+  --color-sage-600: #5B21B6;
+  --color-sage-700: #4C1D95;
 
-  /* لمسات مساعدة متناسقة مع الأزرق السماوي والعنابي */
-  --color-gold-brand: #0284C7;
-  --color-gold-dark: #0369A1;
-  --color-gold-light: #7DD3FC;
-  --color-gold-soft: #E0F2FE;
+  /* الذهبي الفاخر (Luxury Gold) */
+  --color-gold-brand: #B8862D;
+  --color-gold-dark: #8F641B;
+  --color-gold-light: #E8C97E;
+  --color-gold-soft: #FBF4E4;
 
-  /* خلفيات بيضاء وفاتحة مريحة للقراءة */
-  --color-ivory: #F8FAFC;
-  --color-ivory-dark: #EFF6FF;
+  /* الألوان الملكية المنسّقة الإضافية */
+  --color-royal-purple: #5B21B6;
+  --color-royal-purple-soft: #F3E8FF;
+  --color-royal-emerald: #047857;
+  --color-royal-emerald-soft: #ECFDF5;
+  --color-royal-blue: #1E3A8A;
+  --color-royal-blue-soft: #EFF6FF;
+  --color-royal-black: #14161D;
+  --color-royal-black-soft: #222633;
+
+  /* العاجي الفاخر للخلفيات المريحة للعين */
+  --color-ivory: #FAF7F0;
+  --color-ivory-dark: #F2EBE0;
   --color-surface: #FFFFFF;
 
   /* ألوان نتائج التقويم المعتمدة (محفوظة بوضوح تام دون تأثر بالهوية) */
-  --color-lvl-acquired: #15803d;
-  --color-lvl-acquired-bg: #dcfce7;
-  --color-lvl-acquired-border: #86efac;
+  --color-lvl-acquired: #047857;
+  --color-lvl-acquired-bg: #ECFDF5;
+  --color-lvl-acquired-border: #6EE7B7;
 
-  --color-lvl-progress: #ea580c;
-  --color-lvl-progress-bg: #ffedd5;
-  --color-lvl-progress-border: #fdba74;
+  --color-lvl-progress: #B8862D;
+  --color-lvl-progress-bg: #FBF4E4;
+  --color-lvl-progress-border: #E8C97E;
 
-  --color-lvl-not-acquired: #dc2626;
-  --color-lvl-not-acquired-bg: #fee2e2;
-  --color-lvl-not-acquired-border: #fca5a5;
+  --color-lvl-not-acquired: #BE123C;
+  --color-lvl-not-acquired-bg: #FFF1F2;
+  --color-lvl-not-acquired-border: #FDA4AF;
 
-  --color-lvl-pending: #64748b;
-  --color-lvl-pending-bg: #f1f5f9;
-  --color-lvl-pending-border: #cbd5e1;
+  --color-lvl-pending: #475569;
+  --color-lvl-pending-bg: #F1F5F9;
+  --color-lvl-pending-border: #CBD5E1;
 
   --font-sans: "Noto Sans Arabic", "Segoe UI", Tahoma, Arial, sans-serif;
 }
 
 :root {
   --app-menu-bg: #7A1C32;
-  --app-text: #1E293B;
-  --app-icon: #0369A1;
+  --app-text: #14161D;
+  --app-icon: #5B21B6;
   --app-button: #7A1C32;
   --app-card-radius: 16px;
   --app-btn-radius: 12px;

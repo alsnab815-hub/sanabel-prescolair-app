@@ -10,7 +10,7 @@ export function Card({
 }) {
   return (
     <div
-      className={`sanabel-card border border-sage-200/80 shadow-[0_1px_2px_rgba(6,78,59,0.04)] ${className}`}
+      className={`sanabel-card border border-sage-200/90 shadow-[0_2px_10px_-4px_rgba(92,18,36,0.08)] ${className}`}
     >
       {children}
     </div>
@@ -64,15 +64,15 @@ export function Button({
 }) {
   const variants: Record<ButtonVariant, string> = {
     primary:
-      'sanabel-btn-primary hover:opacity-92 focus-visible:ring-emerald-brand/30 shadow-xs',
+      'sanabel-btn-primary hover:opacity-92 focus-visible:ring-emerald-brand/30 shadow-[0_4px_12px_-3px_rgba(122,28,50,0.4)]',
     secondary:
-      'bg-emerald-soft text-emerald-deep hover:bg-emerald-muted/80 focus-visible:ring-emerald-brand/25',
-    gold: 'bg-gold-brand text-white hover:bg-gold-dark focus-visible:ring-gold-brand/30 shadow-xs',
+      'bg-emerald-soft text-emerald-deep border border-emerald-muted hover:bg-emerald-muted/80 focus-visible:ring-emerald-brand/25',
+    gold: 'bg-gradient-to-l from-[#8F641B] via-[#B8862D] to-[#C89B3C] text-white hover:brightness-105 focus-visible:ring-gold-brand/30 shadow-[0_4px_12px_-3px_rgba(184,134,45,0.4)]',
     outline:
-      'border border-sage-200 bg-white text-slate-700 hover:bg-sage-50 hover:border-sage-600/30',
-    ghost: 'text-slate-600 hover:bg-sage-100 hover:text-emerald-deep',
+      'border border-sage-200 bg-white text-[#14161D] hover:bg-sage-50 hover:border-gold-brand/50',
+    ghost: 'text-[#14161D]/80 hover:bg-sage-100 hover:text-emerald-deep',
     danger:
-      'bg-[#A84D3C] text-white hover:bg-[#8E3F31] focus-visible:ring-[#A84D3C]/30',
+      'bg-[#9F1239] text-white hover:bg-[#881337] focus-visible:ring-[#9F1239]/30',
   };
 
   const sizes: Record<ButtonSize, string> = {
