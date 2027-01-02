@@ -57,7 +57,7 @@ export function EducatorLessonPlansPanel({
   teacherSpecialties: Specialty[];
   institution: InstitutionSettingsDto;
 }) {
-  const { notify } = useAuth();
+  const { notify, user } = useAuth();
   const [plans, setPlans] = useState<LessonPlanDto[]>([]);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -451,6 +451,46 @@ export function EducatorLessonPlansPanel({
             <Button
               size="sm"
               variant="outline"
+              disabled={saving || downloadingId === 'draft_preview' || !activityTitle.trim()}
+              onClick={() => {
+                const selectedClass = assignedClasses.find((c) => c.classId === classId);
+                void handleDownloadPdf({
+                  id: 'draft_preview',
+                  teacherId: '',
+                  teacherName: user?.fullName || 'المربية',
+                  classId: classId || null,
+                  classCode: selectedClass?.classCode || null,
+                  levelCode,
+                  specialty,
+                  projectTheme,
+                  subTheme,
+                  learningDomain,
+                  activityTitle: activityTitle.trim(),
+                  weekLabel,
+                  durationMinutes,
+                  objectives,
+                  didacticTools,
+                  phaseObservation,
+                  phasePractice,
+                  phaseApplication,
+                  evaluationNotes,
+                  status: 'draft',
+                  adminFeedback: '',
+                  submittedAt: null,
+                  reviewedAt: null,
+                  createdAt: new Date().toISOString(),
+                  updatedAt: new Date().toISOString(),
+                });
+              }}
+            >
+              <Download className="h-3.5 w-3.5" />
+              <span>
+                {downloadingId === 'draft_preview' ? 'جارٍ التجهيز...' : 'تنزيل الجذاذة PDF'}
+              </span>
+            </Button>
+            <Button
+              size="sm"
+              variant="outline"
               disabled={saving}
               onClick={() => void handleSave(false)}
             >
@@ -521,7 +561,7 @@ export function EducatorLessonPlansPanel({
                       onClick={() => void handleDownloadPdf(p)}
                     >
                       <Download className="h-3.5 w-3.5" />
-                      <span>{downloadingId === p.id ? 'جارٍ...' : 'طباعة PDF'}</span>
+                      <span>{downloadingId === p.id ? 'جارٍ التنزيل...' : 'تنزيل PDF'}</span>
                     </Button>
                     {p.status !== 'approved' && (
                       <>

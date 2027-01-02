@@ -16,6 +16,19 @@ export function AdminLessonPlansPanel({
   const [loading, setLoading] = useState(true);
   const [feedbackDraft, setFeedbackDraft] = useState<Record<string, string>>({});
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [downloadingId, setDownloadingId] = useState<string | null>(null);
+
+  const handleDownloadPdf = async (plan: LessonPlanDto) => {
+    try {
+      setDownloadingId(plan.id);
+      await downloadLessonPlanPdfDirect(institution, plan);
+      notify('تم تنزيل الجذاذة التربوية بصيغة PDF A4 بنجاح.', 'success');
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'تعذّر تنزيل ملف PDF.', 'error');
+    } finally {
+      setDownloadingId(null);
+    }
+  };
 
   const load = useCallback(async () => {
     try {
@@ -121,10 +134,11 @@ export function AdminLessonPlansPanel({
                   <Button
                     size="sm"
                     variant="outline"
-                    onClick={() => void downloadLessonPlanPdfDirect(institution, p)}
+                    disabled={downloadingId === p.id}
+                    onClick={() => void handleDownloadPdf(p)}
                   >
                     <Download className="h-3.5 w-3.5" />
-                    <span>طباعة PDF</span>
+                    <span>{downloadingId === p.id ? 'جارٍ التنزيل...' : 'تنزيل الجذاذة PDF'}</span>
                   </Button>
                   <Button
                     size="sm"
