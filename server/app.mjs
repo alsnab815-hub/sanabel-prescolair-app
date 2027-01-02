@@ -1475,7 +1475,7 @@ function summarizeAbsenceRows(rows) {
       sessionPeriod,
       weekKey,
       reason: r.reason || '',
-      source: r.source || 'teacher_app',
+      source: r.source || 'educator',
       recordedByName: r.recorded_by_name || null,
       createdAt: r.created_at || null,
     });
@@ -5699,7 +5699,7 @@ export function createSanabelRequestHandler(dbOrRaw, options = {}) {
           const id = uid('abs');
           await db.run(
             `INSERT INTO child_absences (id, child_id, absence_date, session_period, week_key, reason, source, recorded_by, created_at, updated_at)
-             VALUES (?, ?, ?, ?, ?, ?, 'teacher_app', ?, ?, ?)
+             VALUES (?, ?, ?, ?, ?, ?, 'educator', ?, ?, ?)
              ON CONFLICT (child_id, absence_date, session_period) DO UPDATE SET
                reason = excluded.reason,
                recorded_by = excluded.recorded_by,
@@ -5854,7 +5854,7 @@ export function createSanabelRequestHandler(dbOrRaw, options = {}) {
         const now = new Date().toISOString();
         await db.run(
           `INSERT INTO child_absences (id, child_id, absence_date, session_period, week_key, reason, source, recorded_by, created_at, updated_at)
-           VALUES (?, ?, ?, ?, ?, ?, 'admin_app', ?, ?, ?)
+           VALUES (?, ?, ?, ?, ?, ?, 'admin', ?, ?, ?)
            ON CONFLICT (child_id, absence_date, session_period) DO UPDATE SET
              reason = excluded.reason,
              recorded_by = excluded.recorded_by,

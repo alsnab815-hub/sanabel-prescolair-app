@@ -264,7 +264,7 @@ export interface ChildAbsenceRecordDto {
   sessionPeriod: AbsenceSessionPeriod;
   weekKey: string;
   reason: string;
-  source: 'excel_import' | 'teacher_app' | 'admin_app';
+  source: 'excel_import' | 'educator' | 'admin';
   recordedByName: string | null;
   createdAt: string | null;
 }
