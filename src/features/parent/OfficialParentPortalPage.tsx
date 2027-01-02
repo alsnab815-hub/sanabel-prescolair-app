@@ -44,6 +44,7 @@ import { ChildrenDuasSection } from '../duas/ChildrenDuasSection';
 import { ChildCertificatesSection } from '../certificates/ChildCertificatesSection';
 import { ChildPedagogicalInsights } from './ChildPedagogicalInsights';
 import { ChildTalentSpotlight } from './ChildTalentSpotlight';
+import { ChildMilestonesCard } from './ChildMilestonesCard';
 import { ChildAbsenceSummaryCard } from '../../components/ui/ChildAbsenceSummaryCard';
 import { AssessmentReleaseCountdown } from './AssessmentReleaseCountdown';
 import { AnnouncementsBanner } from '../announcements/AnnouncementsBanner';
@@ -674,6 +675,14 @@ export function OfficialParentPortalPage() {
             uiLang={uiLang}
             hasPublishedReport={Boolean(data.generalSummary?.hasAnyEvaluation)}
             childName={child.fullName}
+          />
+          <ChildMilestonesCard
+            childName={child.fullName}
+            massarCode={child.massarCode}
+            birthDate={child.birthDate}
+            birthPlace={child.birthPlace}
+            gender={child.gender}
+            uiLang={uiLang}
           />
           <ChildTalentSpotlight
             childId={child.id}

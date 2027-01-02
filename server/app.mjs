@@ -2196,6 +2196,10 @@ export function createSanabelRequestHandler(dbOrRaw, options = {}) {
           levelNameFr: ch.level_name_fr,
           levelNameAr: ch.level_name_ar,
           photoUrl: ch.photo_url || null,
+          massarCode: ch.massar_code || '',
+          birthDate: ch.birth_date || null,
+          gender: ch.gender || '',
+          birthPlace: ch.birth_place || '',
           parents: parentsByChildId.get(ch.id) || [],
         }));
 
@@ -5465,6 +5469,7 @@ export function createSanabelRequestHandler(dbOrRaw, options = {}) {
 
         const linkedChildren = await db.all(
             `SELECT ch.id, ch.full_name, ch.photo_url, ch.class_id,
+                    ch.massar_code, ch.birth_date, ch.gender, ch.birth_place,
                     c.code AS class_code, c.name AS class_name,
                     l.id AS level_id, l.code AS level_code, l.name_fr AS level_name_fr, l.name_ar AS level_name_ar
              FROM parent_child_relationships pcr
@@ -5626,6 +5631,10 @@ export function createSanabelRequestHandler(dbOrRaw, options = {}) {
             levelCode: c.level_code,
             levelNameFr: c.level_name_fr,
             levelNameAr: c.level_name_ar,
+            massarCode: c.massar_code || '',
+            birthDate: c.birth_date || null,
+            gender: c.gender || '',
+            birthPlace: c.birth_place || '',
           })),
           activeSchoolYear: { id: selectedYear.id, label: selectedYear.label },
           periods,
@@ -5638,6 +5647,10 @@ export function createSanabelRequestHandler(dbOrRaw, options = {}) {
             levelCode: selectedChild.level_code,
             levelNameFr: selectedChild.level_name_fr,
             levelNameAr: selectedChild.level_name_ar,
+            massarCode: selectedChild.massar_code || '',
+            birthDate: selectedChild.birth_date || null,
+            gender: selectedChild.gender || '',
+            birthPlace: selectedChild.birth_place || '',
           },
           selectedPeriodId: selectedPeriod?.id || null,
         });

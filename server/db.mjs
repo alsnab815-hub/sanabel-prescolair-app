@@ -366,6 +366,18 @@ function ensureColumnUpgrades(db) {
   if (!hasColumn(db, 'children', 'arabic_name')) {
     db.exec("ALTER TABLE children ADD COLUMN arabic_name TEXT NOT NULL DEFAULT '';");
   }
+  if (!hasColumn(db, 'children', 'massar_code')) {
+    db.exec("ALTER TABLE children ADD COLUMN massar_code TEXT NOT NULL DEFAULT '';");
+  }
+  if (!hasColumn(db, 'children', 'birth_date')) {
+    db.exec('ALTER TABLE children ADD COLUMN birth_date TEXT;');
+  }
+  if (!hasColumn(db, 'children', 'gender')) {
+    db.exec("ALTER TABLE children ADD COLUMN gender TEXT NOT NULL DEFAULT '';");
+  }
+  if (!hasColumn(db, 'children', 'birth_place')) {
+    db.exec("ALTER TABLE children ADD COLUMN birth_place TEXT NOT NULL DEFAULT '';");
+  }
   if (!hasColumn(db, 'assessment_domains', 'description_ar')) {
     db.exec("ALTER TABLE assessment_domains ADD COLUMN description_ar TEXT NOT NULL DEFAULT '';");
   }

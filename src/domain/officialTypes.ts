@@ -1068,6 +1068,10 @@ export interface ParentPortalResponse {
     levelCode: string;
     levelNameFr: string;
     levelNameAr: string;
+    massarCode?: string;
+    birthDate?: string | null;
+    gender?: string;
+    birthPlace?: string;
   }>;
   activeSchoolYear: { id: string; label: string };
   periods: PeriodDto[];
@@ -1080,6 +1084,10 @@ export interface ParentPortalResponse {
     levelCode: string;
     levelNameFr: string;
     levelNameAr: string;
+    massarCode?: string;
+    birthDate?: string | null;
+    gender?: string;
+    birthPlace?: string;
   } | null;
   selectedPeriodId: string | null;
   generalSummary: ParentGeneralSummaryDto | null;
