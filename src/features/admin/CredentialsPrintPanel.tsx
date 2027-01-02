@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { Copy, Download, Eye, KeyRound, Printer, RefreshCw, Search, ShieldCheck } from 'lucide-react';
+import { Copy, Download, Eye, KeyRound, Printer, Search, ShieldCheck } from 'lucide-react';
 import { useAuth } from '../../application/AuthContext';
 import { apiRequest } from '../../data/apiClient';
 import type {
@@ -91,49 +91,6 @@ export function CredentialsPrintPanel({
       });
   }, [data.children, levelId, classId, search, sessionPasswords]);
 
-  const handleBulkResetAndPrint = async (printImmediately: boolean) => {
-    if (filteredRows.length === 0) {
-      notify('لا يوجد أطفال مطابقون للفلتر الحالي.', 'warning');
-      return;
-    }
-    if (
-      !window.confirm(
-        `سيتم إصدار كلمات مرور مؤقتة جديدة ومشفّرة لعدد (${filteredRows.length}) حساباً لتجهيز ملف الطباعة الآمن. متابعة؟`
-      )
-    ) {
-      return;
-    }
-    try {
-      setBusy(true);
-      const res = await apiRequest<{
-        ok: boolean;
-        institution: InstitutionSettingsDto;
-        credentials: GeneratedCredentialDto[];
-      }>('/api/admin/credentials/reset', {
-        method: 'POST',
-        body: JSON.stringify({
-          levelId,
-          classId,
-          search,
-          resetPasswords: true,
-        }),
-      });
-      onRememberCredentials(res.credentials);
-      await onReload();
-      notify(`تم تجهيز ${res.credentials.length} بطاقة دخول بكلمات مرور مؤقتة جديدة.`);
-      if (printImmediately) {
-        const opened = printCredentialsBatch(res.institution, res.credentials);
-        if (!opened) {
-          notify('يرجى السماح بالنوافذ المنبثقة لفتح ملف الطباعة PDF.', 'warning');
-        }
-      }
-    } catch (err) {
-      notify(err instanceof Error ? err.message : 'تعذّر إعادة تعيين الحسابات.', 'error');
-    } finally {
-      setBusy(false);
-    }
-  };
-
   const handleResetSingle = async (row: GeneratedCredentialDto) => {
     try {
       setBusy(true);
@@ -178,13 +135,6 @@ export function CredentialsPrintPanel({
       notify('لا توجد حسابات مربيات أو أساتذة بعد.', 'warning');
       return;
     }
-    if (
-      !window.confirm(
-        `سيتم إصدار كلمات مرور أولية جديدة لعدد (${data.teachers.length}) أستاذ(ة) وتجهيز بطاقات الطباعة PDF. متابعة؟`
-      )
-    ) {
-      return;
-    }
     try {
       setBusy(true);
       const res = await apiRequest<{
@@ -193,7 +143,7 @@ export function CredentialsPrintPanel({
         credentials: TeacherGeneratedCredentialDto[];
       }>('/api/admin/teachers/credentials/reset', {
         method: 'POST',
-        body: JSON.stringify({ resetPasswords: true }),
+        body: JSON.stringify({ resetPasswords: false }),
       });
       const opened = printTeacherCredentialsBatch(res.institution, res.credentials);
       if (!opened) notify('يرجى السماح بالنوافذ المنبثقة لفتح ملف الطباعة PDF.', 'warning');
@@ -259,11 +209,10 @@ export function CredentialsPrintPanel({
       <div className="flex items-start gap-2.5 rounded-2xl border border-sage-200 bg-sage-50 p-4 text-xs text-sage-700">
         <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-emerald-brand" />
         <div>
-          <strong className="text-emerald-deep">حماية كلمات المرور:</strong> تُحفظ
-          جميع كلمات المرور مشفّرة (scrypt) ولا يمكن استرجاع كلمات المرور القديمة.
-          لإدراج كلمات مرور أولية في ملف الطباعة الجماعي، استعمل زر{' '}
-          <strong>«إعادة تعيين وتجهيز الطباعة PDF»</strong> لإصدار كلمات مرور
-          مؤقتة قوية وجديدة.
+          <strong className="text-emerald-deep">ثبات دائم لبيانات الدخول:</strong>{' '}
+          تبقى أسماء المستخدمين وكلمات مرور الأطفال ثابتة ودائمة ولا تتغير تلقائياً عند أي
+          تحديث أو طباعة، وتم إلغاء إعادة التعيين الجماعي حمايةً لحسابات الأسر. يمكنك
+          معاينة وتنزيل وطباعة البطاقات الحالية مباشرة في أي وقت.
         </div>
       </div>
 
@@ -283,15 +232,6 @@ export function CredentialsPrintPanel({
                 {downloadingCardsPdf
                   ? 'جارٍ إعداد PDF...'
                   : `تنزيل بطاقات الأطفال PDF (${filteredRows.length})`}
-              </Button>
-              <Button
-                size="sm"
-                variant="secondary"
-                disabled={busy || filteredRows.length === 0}
-                onClick={() => handleBulkResetAndPrint(true)}
-              >
-                <RefreshCw className="h-3.5 w-3.5" />
-                إعادة تعيين جماعي وطباعة PDF ({filteredRows.length})
               </Button>
               <Button
                 size="sm"

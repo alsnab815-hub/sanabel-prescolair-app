@@ -402,6 +402,18 @@ export function OfficialLoginPage() {
                   </a>
                 </div>
 
+                <div className="rounded-xl border border-[#E4D4B7] bg-gradient-to-l from-[#FAF6EE] via-white to-[#FDF2F4]/60 px-3.5 py-2.5 text-center">
+                  <div className="flex flex-wrap items-center justify-center gap-1.5 text-[11px] font-extrabold">
+                    <span className="rounded-full bg-gradient-to-l from-[#7A1C32] to-[#5C1224] px-2.5 py-0.5 text-[10px] text-[#FBF4E4]" dir="ltr">
+                      v2.5
+                    </span>
+                    <span className="text-[#8F641B]">تحديث ملكي تنظيمي وبيداغوجي</span>
+                  </div>
+                  <div className="mt-1 text-[11px] font-bold text-[#5C1224]">
+                    إصدار «السنابل الملكية» — Édition Royale &amp; Pédagogique
+                  </div>
+                </div>
+
                 <div className="flex items-center justify-center gap-1.5 text-xs font-medium text-[#7A1C32]/70 sm:text-[11px]">
                   <ShieldCheck className="h-3.5 w-3.5 text-[#C89B3C]" />
                   <span>بوابة تربوية مؤمّنة — Institution Al-Sanabel</span>

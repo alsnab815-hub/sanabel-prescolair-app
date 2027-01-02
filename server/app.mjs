@@ -2401,11 +2401,15 @@ export function createSanabelRequestHandler(dbOrRaw, options = {}) {
               , parentId, ch.id);
               parent = { id: parentId, full_name: parentFullName, username, email: null };
             } else {
+              // الحفاظ الدائم على كلمة المرور الحالية للأطفال — ممنوع إعادة التعيين الجماعي التلقائي.
+              // لا يُسمح بالتجديد إلا لطلب فردي صريح لطفل واحد محدد فقط (childIds.length === 1 + forceReset).
+              const isExplicitSingleReset =
+                Array.isArray(b.childIds) &&
+                b.childIds.length === 1 &&
+                Boolean(b.forceReset) &&
+                resetPasswords;
               const existingPin = decryptPinFromVault(parent.pin_encrypted);
-              if (existingPin && !b.forceReset) {
-                // الحفاظ التام على كلمة المرور الحالية دون تغييرها أبداً عند الطباعة
-                temporaryPassword = existingPin;
-              } else if (resetPasswords) {
+              if (isExplicitSingleReset) {
                 temporaryPassword = generateChildPin();
                 await db.run(
                   'UPDATE users SET password_hash = ?, pin_encrypted = ?, is_active = TRUE WHERE id = ?',
@@ -2414,6 +2418,8 @@ export function createSanabelRequestHandler(dbOrRaw, options = {}) {
                   parent.id
                 );
                 await db.run('DELETE FROM sessions WHERE user_id = ?', parent.id);
+              } else {
+                temporaryPassword = existingPin || null;
               }
             }
 
