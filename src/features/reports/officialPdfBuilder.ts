@@ -13,6 +13,11 @@ import {
   pickDomainTitle,
   pickSkillTitle,
 } from '../../domain/specialtyLocale';
+import {
+  renderOfficialStampHtml,
+  resolveOfficialLogoSrc,
+  toMonochromeLogoDataUrl,
+} from './officialStamp';
 
 function esc(str: string | null | undefined): string {
   return String(str ?? '')
@@ -66,7 +71,10 @@ function openPrintHtml(html: string): boolean {
  * بناء كتل استمارة تقييم مكتسبات الطفل (لطفل واحد فقط بدقة وعزل تام).
  * يُستخدم لكلٍّ من التنزيل المباشر بصيغة PDF والطباعة A4.
  */
-function buildOfficialChildReportBlocks(report: ParentPortalResponse): {
+function buildOfficialChildReportBlocks(
+  report: ParentPortalResponse,
+  monoLogoSrc?: string
+): {
   safeFileName: string;
   footerText: string;
   blocks: string[];
@@ -463,16 +471,23 @@ function buildOfficialChildReportBlocks(report: ParentPortalResponse): {
         </div>`
       : `<div style="height:56px;"></div>`;
 
+  // الخاتم الرسمي الموحد للإدارة لا يظهر إلا بعد المصادقة الإدارية الرسمية فقط
+  const adminStampHtml = isAdminValidated
+    ? `<div style="display:flex;flex-direction:column;align-items:center;justify-content:center;padding-top:6px;">
+        ${renderOfficialStampHtml(inst, { size: 92, logoSrcOverride: monoLogoSrc })}
+      </div>`
+    : `<div style="height:56px;"></div>`;
+
   blocks.push(`
     <section dir="rtl" class="avoid-break" style="margin-top:16px;">
       ${adminValidationBanner}
       <div style="display:grid;grid-template-columns:repeat(3, 1fr);gap:12px;">
-        <div style="border:1.5px solid #7A1C32;border-radius:10px;padding:10px;min-height:104px;display:flex;flex-direction:column;justify-content:space-between;">
+        <div style="border:1.5px solid #7A1C32;border-radius:10px;padding:10px;min-height:118px;display:flex;flex-direction:column;justify-content:space-between;">
           <div style="text-align:center;border-bottom:1px dashed #cbd5e1;padding-bottom:6px;">
             <div style="font-weight:800;font-size:9.2pt;color:#5C1224;">إمضاء الإدارة</div>
             <div dir="ltr" style="font-size:7.8pt;color:#0369A1;">Signature de la direction</div>
           </div>
-          <div style="height:56px;"></div>
+          ${adminStampHtml}
         </div>
 
         <div style="border:1.5px solid #0284C7;border-radius:10px;padding:10px;min-height:104px;display:flex;flex-direction:column;justify-content:space-between;">
@@ -504,7 +519,8 @@ function buildOfficialChildReportBlocks(report: ParentPortalResponse): {
 export async function downloadOfficialChildReportPdfDirect(
   report: ParentPortalResponse
 ): Promise<boolean> {
-  const built = buildOfficialChildReportBlocks(report);
+  const monoLogoSrc = await toMonochromeLogoDataUrl(resolveOfficialLogoSrc(report.institution));
+  const built = buildOfficialChildReportBlocks(report, monoLogoSrc);
   if (!built) return false;
 
   const [{ jsPDF }, html2canvasMod] = await Promise.all([
@@ -1091,6 +1107,12 @@ function buildInstitutionalA4Document(
     </div>
   </div>
   ${bodyHtml}
+  <div style="margin-top:18px;display:flex;justify-content:flex-end;page-break-inside:avoid;">
+    <div style="text-align:center;">
+      <div style="font-size:10px;font-weight:800;color:#5C1224;margin-bottom:4px;">خاتم الإدارة — Cachet de la direction</div>
+      ${renderOfficialStampHtml(inst, { size: 96 })}
+    </div>
+  </div>
   <div class="footer">
     <span>${esc(inst.nameAr)} — ${esc(inst.nameFr)}</span>
     <span>وثيقة تربوية رسمية قابلة للطباعة A4</span>
@@ -1310,9 +1332,10 @@ export async function downloadTeachersCredentialsPdfDirect(
   credentials: TeacherGeneratedCredentialDto[],
   filename = 'بيانات_دخول_المربيات_والأساتذة.pdf'
 ): Promise<boolean> {
-  const [{ jsPDF }, html2canvasMod] = await Promise.all([
+  const [{ jsPDF }, html2canvasMod, monoLogoSrc] = await Promise.all([
     import('jspdf'),
     import('html2canvas'),
+    toMonochromeLogoDataUrl(resolveOfficialLogoSrc(inst)),
   ]);
   const html2canvas = html2canvasMod.default;
 
@@ -1390,7 +1413,14 @@ export async function downloadTeachersCredentialsPdfDirect(
       </tbody>
     </table>
 
-    <div style="margin-top:18px;padding-top:10px;border-top:1px solid #E2E8F0;display:flex;justify-content:space-between;font-size:10px;color:#64748B;">
+    <div style="margin-top:16px;display:flex;justify-content:flex-end;align-items:center;">
+      <div style="text-align:center;">
+        <div style="font-size:10.5px;font-weight:800;color:#5C1224;margin-bottom:4px;">خاتم الإدارة — Cachet de la direction</div>
+        ${renderOfficialStampHtml(inst, { size: 92, logoSrcOverride: monoLogoSrc })}
+      </div>
+    </div>
+
+    <div style="margin-top:12px;padding-top:10px;border-top:1px solid #E2E8F0;display:flex;justify-content:space-between;font-size:10px;color:#64748B;">
       <span>وثيقة سرية مخصصة لإدارة ${esc(inst.nameAr)}</span>
       <span dir="ltr">Sanabel Préscolaire — Document officiel A4</span>
     </div>
@@ -1519,6 +1549,7 @@ function buildChildCertificateMarkup(params: {
   periodLabelFr: string;
   certificate: ChildCertificateDto;
   lang: 'ar' | 'fr';
+  monoLogoSrc?: string;
 }): string {
   const {
     inst,
@@ -1621,15 +1652,18 @@ function buildChildCertificateMarkup(params: {
           </div>
         </div>
 
-        <!-- التذييل وتاريخ الإصدار والتوقيع -->
-        <div style="display:flex;align-items:flex-end;justify-content:space-between;border-top:1.5px dashed #CBD5E1;padding-top:12px;font-size:12px;color:#475569;position:relative;z-index:1;">
+        <!-- التذييل وتاريخ الإصدار والخاتم الرسمي والتوقيع -->
+        <div style="display:flex;align-items:center;justify-content:space-between;border-top:1.5px dashed #CBD5E1;padding-top:10px;font-size:12px;color:#475569;position:relative;z-index:1;">
           <div style="text-align:${isAr ? 'right' : 'left'};">
             <div style="font-weight:800;color:#334155;">${esc(dateLabel)}</div>
             ${inst.address ? `<div style="font-size:11px;color:#64748B;margin-top:2px;">${esc(inst.address)}</div>` : ''}
           </div>
-          <div style="text-align:center;min-width:190px;">
-            <div style="font-weight:800;color:#5C1224;font-size:13px;">${esc(dirSigLabel)}</div>
-            <div style="margin-top:20px;border-bottom:1.5px solid #94A3B8;width:170px;margin-left:auto;margin-right:auto;"></div>
+          <div style="display:flex;align-items:center;gap:14px;">
+            ${renderOfficialStampHtml(inst, { size: 96, logoSrcOverride: params.monoLogoSrc })}
+            <div style="text-align:center;min-width:150px;">
+              <div style="font-weight:800;color:#5C1224;font-size:13px;">${esc(dirSigLabel)}</div>
+              <div style="margin-top:22px;border-bottom:1.5px solid #94A3B8;width:140px;margin-left:auto;margin-right:auto;"></div>
+            </div>
           </div>
         </div>
       </div>
@@ -1651,9 +1685,10 @@ export async function downloadChildCertificatePdfDirect(params: {
   certificate: ChildCertificateDto;
   lang: 'ar' | 'fr';
 }): Promise<boolean> {
-  const [{ jsPDF }, html2canvasMod] = await Promise.all([
+  const [{ jsPDF }, html2canvasMod, monoLogoSrc] = await Promise.all([
     import('jspdf'),
     import('html2canvas'),
+    toMonochromeLogoDataUrl(resolveOfficialLogoSrc(params.inst)),
   ]);
   const html2canvas = html2canvasMod.default;
 
@@ -1661,7 +1696,7 @@ export async function downloadChildCertificatePdfDirect(params: {
   host.style.position = 'fixed';
   host.style.left = '-14000px';
   host.style.top = '0';
-  host.innerHTML = buildChildCertificateMarkup(params);
+  host.innerHTML = buildChildCertificateMarkup({ ...params, monoLogoSrc });
   document.body.appendChild(host);
 
   try {

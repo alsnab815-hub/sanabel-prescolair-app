@@ -37,6 +37,7 @@ import {
 } from '../reports/officialPdfBuilder';
 import { ChildrenDuasSection } from '../duas/ChildrenDuasSection';
 import { ChildCertificatesSection } from '../certificates/ChildCertificatesSection';
+import { OfficialInstitutionStamp } from '../../components/ui/OfficialInstitutionStamp';
 import { Button } from '../../components/ui/Primitives';
 
 const WELCOME_QUOTES = [
@@ -852,6 +853,25 @@ export function OfficialParentPortalPage() {
               );
             })}
           </div>
+
+          {/* الخاتم الرسمي للإدارة يظهر فقط على الاستمارات المصادق عليها والمرسلة */}
+          {data.sections.some((s) =>
+            ['validated', 'sent_to_parent', 'viewed_by_parent'].includes(
+              s.validationStatus || ''
+            )
+          ) && (
+            <div className="flex flex-wrap items-center justify-between gap-4 border-t border-sage-200 bg-sage-50/40 px-5 py-4">
+              <div>
+                <div className="text-xs font-extrabold text-emerald-deep">
+                  مصادقة وخاتم إدارة {data.institution.nameAr}
+                </div>
+                <div className="mt-0.5 text-[11px] text-slate-500" dir="ltr">
+                  Validation officielle &amp; Cachet — {data.institution.nameFr}
+                </div>
+              </div>
+              <OfficialInstitutionStamp institution={data.institution} size={96} />
+            </div>
+          )}
         </section>
       )}
 

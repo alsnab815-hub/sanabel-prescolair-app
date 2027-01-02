@@ -10,6 +10,7 @@ import {
   printChildCertificate,
 } from '../reports/officialPdfBuilder';
 import { Button } from '../../components/ui/Primitives';
+import { OfficialInstitutionStamp } from '../../components/ui/OfficialInstitutionStamp';
 
 interface ChildCertificatesSectionProps {
   institution: InstitutionSettingsDto;
@@ -351,6 +352,17 @@ export function ChildCertificatesSection({
                   style={{ color: previewCert.accentColor }}
                 >
                   ★ {lang === 'ar' ? previewCert.reasonAr : previewCert.reasonFr} ★
+                </div>
+
+                <div className="mt-4 flex items-center justify-between border-t border-dashed border-sage-200 pt-3">
+                  <div className="text-[11px] font-semibold text-slate-500">
+                    {previewCert.issuedAt
+                      ? `${lang === 'ar' ? 'تاريخ الإصدار:' : 'Délivré le :'} ${formatIssueDate(previewCert.issuedAt)}`
+                      : ''}
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <OfficialInstitutionStamp institution={institution} size={82} />
+                  </div>
                 </div>
               </div>
             </div>
