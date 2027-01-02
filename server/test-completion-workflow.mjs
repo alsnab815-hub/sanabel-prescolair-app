@@ -49,6 +49,11 @@ async function api(urlPath, { method = 'GET', token, body } = {}) {
   return { status: res.status, json };
 }
 
+// صورة PNG صالحة صغيرة تمثل توقيعاً إلكترونياً لاختبار التوقيعات
+const TEST_PNG_SIG =
+  'data:image/png;base64,' +
+  'iVBORw0KGgoAAAANSUhEUgAAAAoAAAAKCAYAAACNMs+9AAAAFUlEQVR42mNk+M9Qz0AEYBxVSF+FAP5FDvcfRYWgAAAAAElFTkSuQmCC'.repeat(2);
+
 function buildAllSkillResults(workspace, specialty, levelCode, status = 'acquired') {
   const out = {};
   for (const d of workspace.domains) {
@@ -169,7 +174,21 @@ try {
   });
   assert.equal(valPartial1.status, 400, 'Cannot validate before 100% completion');
 
-  // إكمال 100% من مهارات الإنجليزية -> تصبح 100% مكتملة (لأن مربية واحدة فقط مسندة للقسم)
+  // محاولة الإرسال إلى الإدارة بدون توقيع إلكتروني -> مرفوضة (400)
+  const submitNoSig = await api('/api/teacher/assessments', {
+    method: 'POST',
+    token: eng1Token,
+    body: {
+      childId: ch1.json.id,
+      periodId: p1.id,
+      specialty: 'Anglais',
+      results: eng1All,
+      submitForValidation: true,
+    },
+  });
+  assert.equal(submitNoSig.status, 400, 'Submission without electronic signature must be rejected');
+
+  // إكمال 100% من مهارات الإنجليزية مع التوقيع الإلكتروني -> تصبح 100% مكتملة (لأن مربية واحدة فقط مسندة للقسم)
   const full1 = await api('/api/teacher/assessments', {
     method: 'POST',
     token: eng1Token,
@@ -178,6 +197,7 @@ try {
       periodId: p1.id,
       specialty: 'Anglais',
       results: eng1All,
+      signatureDataUrl: TEST_PNG_SIG,
       submitForValidation: true,
     },
   });
@@ -358,7 +378,7 @@ try {
   });
   assert.equal(engNotEvalTry.status, 400, 'not_evaluated must only be allowed on domain_4');
 
-  // المربية الأولى (الفرنسية) تنهي 100% من جزئها فقط -> الاستمارة تبقى غير مكتملة (< 100%)
+  // المربية الأولى (الفرنسية) تنهي 100% من جزئها مع توقيعها فقط -> الاستمارة تبقى غير مكتملة (< 100%)
   const saveFr2 = await api('/api/teacher/assessments', {
     method: 'POST',
     token: fr2Token,
@@ -367,6 +387,7 @@ try {
       periodId: p1.id,
       specialty: 'Français',
       results: fr2All,
+      signatureDataUrl: TEST_PNG_SIG,
       submitForValidation: true,
     },
   });
@@ -404,7 +425,7 @@ try {
   });
   assert.equal(valBeforeEng2.status, 400, 'Cannot validate child form when 2nd educator has not finished');
 
-  // المربية الثانية (الإنجليزية) تنهي 100% من جزئها -> ترتفع الاستمارة تلقائياً إلى 100%
+  // المربية الثانية (الإنجليزية) تنهي 100% من جزئها مع توقيعها -> ترتفع الاستمارة تلقائياً إلى 100%
   const saveEng2 = await api('/api/teacher/assessments', {
     method: 'POST',
     token: eng2Token,
@@ -413,6 +434,7 @@ try {
       periodId: p1.id,
       specialty: 'Anglais',
       results: eng2All,
+      signatureDataUrl: TEST_PNG_SIG,
       submitForValidation: true,
     },
   });
@@ -572,12 +594,48 @@ try {
   assert.equal(rCor3.json.formProgress.isFormComplete, true);
   assert.equal(rCor3.json.formProgress.formCompletionPercent, 100);
 
-  // اختبار مصادقة المربية على الاستمارة بعد 100% -> ينجح، وتعديل الإدارة -> ينجح
+  // اختبار منع التوقيع نيابة عن أستاذ آخر (403)
+  const forgeSig = await api(`/api/teacher/assessments/${rFr3.json.assessment.id}/signature`, {
+    method: 'POST',
+    token: ar3Tok,
+    body: { signatureDataUrl: TEST_PNG_SIG },
+  });
+  assert.equal(forgeSig.status, 403, 'A teacher must NEVER be allowed to sign on behalf of another teacher');
+
+  // اختبار منع المصادقة والإرسال قبل استكمال جميع التوقيعات المطلوبة (400)
+  const tValBeforeSigs = await api(`/api/teacher/assessments/${rCor3.json.assessment.id}/validate`, {
+    method: 'POST',
+    token: ar3Tok,
+  });
+  assert.equal(tValBeforeSigs.status, 400, 'Cannot validate/send multi-educator form before all signatures are completed');
+
+  // توقيع كل أستاذة/أستاذ بحسابه الخاص على جزئه
+  assert.equal(
+    (await api(`/api/teacher/assessments/${rFr3.json.assessment.id}/signature`, { method: 'POST', token: fr3Tok, body: { signatureDataUrl: TEST_PNG_SIG } })).status,
+    200
+  );
+  assert.equal(
+    (await api(`/api/teacher/assessments/${rEng3.json.assessment.id}/signature`, { method: 'POST', token: eng3Tok, body: { signatureDataUrl: TEST_PNG_SIG } })).status,
+    200
+  );
+  assert.equal(
+    (await api(`/api/teacher/assessments/${rAr3.json.assessment.id}/signature`, { method: 'POST', token: ar3Tok, body: { signatureDataUrl: TEST_PNG_SIG } })).status,
+    200
+  );
+  const sigCor3 = await api(`/api/teacher/assessments/${rCor3.json.assessment.id}/signature`, {
+    method: 'POST',
+    token: ar3Tok,
+    body: { signatureDataUrl: TEST_PNG_SIG },
+  });
+  assert.equal(sigCor3.status, 200);
+  assert.equal(sigCor3.json.formProgress.allRequiredSignaturesComplete, true);
+
+  // اختبار مصادقة المربية على الاستمارة بعد 100% واكتمال التوقيعات -> ينجح، وتعديل الإدارة -> ينجح
   const tValOk = await api(`/api/teacher/assessments/${rCor3.json.assessment.id}/validate`, {
     method: 'POST',
     token: ar3Tok,
   });
-  assert.equal(tValOk.status, 200, 'Educator can validate completed (100%) assessment to Admin');
+  assert.equal(tValOk.status, 200, 'Educator can validate completed (100%) & fully signed assessment to Admin');
 
   const adminEdit = await api(`/api/admin/assessments/${rCor3.json.assessment.id}`, {
     method: 'PUT',
@@ -619,9 +677,33 @@ try {
 
   const p3BeforeDel = await api('/api/parent/portal', { token: p3Tok });
   assert.equal(p3BeforeDel.status, 200);
+  const corSecP3 = p3BeforeDel.json.sections.find((s) => s.specialty === 'Coran');
+  assert.equal(corSecP3.evaluated, true);
+  assert.ok(corSecP3.teacherSignatureDataUrl, 'Signed teacher signature must appear in final parent report');
+  assert.ok(corSecP3.teacherSignedAt, 'Signature timestamp must appear in final parent report');
+
+  // التحقق من توليد الشهادات التقديرية الذكية للطفل بناءً على نتائجه الفعلية فقط
+  const adminRepCh3 = await api(`/api/admin/reports/child?childId=${ch3.json.id}&periodId=${p1.id}`, {
+    token: adminToken,
+  });
+  assert.equal(adminRepCh3.status, 200);
+  assert.ok(
+    Array.isArray(adminRepCh3.json.certificates) && adminRepCh3.json.certificates.length >= 4,
+    'Child with mastered evaluations across domains must earn personalized certificates'
+  );
+  assert.ok(
+    adminRepCh3.json.certificates.every((c) => c.messageAr.includes('عمر السعدي') && c.messageFr.includes('عمر السعدي')),
+    'Every certificate must carry the child full name in both Arabic and French'
+  );
+  // طفل بدون تقييمات في الفترة الثانية -> 0 شهادات (منع التخمين)
+  const adminRepCh3Empty = await api(`/api/admin/reports/child?childId=${ch3.json.id}&periodId=${p2Test.id}`, {
+    token: adminToken,
+  });
+  assert.equal(adminRepCh3Empty.status, 200);
   assert.equal(
-    p3BeforeDel.json.sections.find((s) => s.specialty === 'Coran').evaluated,
-    true
+    (adminRepCh3Empty.json.certificates || []).length,
+    0,
+    'Child with no evaluations must earn 0 certificates (no guessing)'
   );
 
   // منع المربية من حذف الاستمارة بعد إرسالها لولي الأمر (403)، بينما الإدارة تستطيع حذفها نهائياً وتختفي من جميع الواجهات

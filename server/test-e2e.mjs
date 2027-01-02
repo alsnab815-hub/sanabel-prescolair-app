@@ -513,7 +513,25 @@ try {
   assert.equal(completeCoranSave.json.formProgress.formCompletionPercent, 100);
   assert.equal(completeCoranSave.json.formProgress.isFormComplete, true);
 
+  const e2eTestSig =
+    'data:image/png;base64,' +
+    'iVBORw0KGgoAAAANSUhEUgAAAAoAAAAKCAYAAACNMs+9AAAAFUlEQVR42mNk+M9Qz0AEYBxVSF+FAP5FDvcfRYWgAAAAAElFTkSuQmCC'.repeat(2);
+
   for (const aRow of allSavedForChild1) {
+    // التحقق من منع الإرسال بدون توقيع إلكتروني ثم التوقيع والإرسال
+    const subNoSig = await api(`/api/teacher/assessments/${aRow.id}/submit`, {
+      method: 'POST',
+      token: teacherToken,
+    });
+    assert.equal(subNoSig.status, 400, 'Cannot submit to admin without electronic signature');
+
+    const signRes = await api(`/api/teacher/assessments/${aRow.id}/signature`, {
+      method: 'POST',
+      token: teacherToken,
+      body: { signatureDataUrl: e2eTestSig },
+    });
+    assert.equal(signRes.status, 200);
+
     const subRes = await api(`/api/teacher/assessments/${aRow.id}/submit`, {
       method: 'POST',
       token: teacherToken,

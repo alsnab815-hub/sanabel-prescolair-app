@@ -1,6 +1,7 @@
 import {
   SPECIALTIES,
   type AdminAnalyticsResponse,
+  type ChildCertificateDto,
   type GeneratedCredentialDto,
   type InstitutionSettingsDto,
   type ParentPortalResponse,
@@ -436,6 +437,32 @@ function buildOfficialChildReportBlocks(report: ParentPortalResponse): {
       </div>`
     : '';
 
+  // تجميع التوقيعات الإلكترونية الفعلية للمربيات والأساتذة المشاركين في تقييم هذا الطفل
+  const signedContributors = (report.contributors || []).filter(
+    (c) => Boolean(c.teacherSignatureDataUrl)
+  );
+  const teacherSignaturesHtml =
+    signedContributors.length > 0
+      ? `<div style="display:flex;flex-wrap:wrap;justify-content:center;gap:8px;padding-top:6px;">
+          ${signedContributors
+            .map((c) => {
+              const sDate = c.teacherSignedAt
+                ? new Date(c.teacherSignedAt).toLocaleDateString('fr-FR', {
+                    year: 'numeric',
+                    month: '2-digit',
+                    day: '2-digit',
+                  })
+                : '';
+              return `<div style="text-align:center;min-width:92px;">
+                <img src="${esc(c.teacherSignatureDataUrl)}" alt="${esc(c.teacherName)}" style="max-height:40px;max-width:110px;object-fit:contain;display:block;margin:0 auto;" />
+                <div style="font-size:7.2pt;font-weight:700;color:#0f172a;margin-top:2px;">${esc(c.teacherName)}</div>
+                <div style="font-size:6.6pt;color:#475569;">${esc(c.specialty)}${sDate ? ` • ${esc(sDate)}` : ''}</div>
+              </div>`;
+            })
+            .join('')}
+        </div>`
+      : `<div style="height:56px;"></div>`;
+
   blocks.push(`
     <section dir="rtl" class="avoid-break" style="margin-top:16px;">
       ${adminValidationBanner}
@@ -453,7 +480,7 @@ function buildOfficialChildReportBlocks(report: ParentPortalResponse): {
             <div style="font-weight:800;font-size:9.2pt;color:#5C1224;">إمضاء المربية أو الأستاذ</div>
             <div dir="ltr" style="font-size:7.8pt;color:#0369A1;">Signature de l'éducatrice / de l'enseignant(e)</div>
           </div>
-          <div style="height:56px;"></div>
+          ${teacherSignaturesHtml}
         </div>
 
         <div style="border:1.5px solid #64748b;border-radius:10px;padding:10px;min-height:104px;display:flex;flex-direction:column;justify-content:space-between;">
@@ -1478,6 +1505,211 @@ export function printClassSummaryReportPdf(
   );
 }
 
+
+/**
+ * بناء شهادة تقديرية مزخرفة وأنيقة للطفل (A4 عرضي) بالعربية أو الفرنسية مع هوية مؤسسة السنابل.
+ */
+function buildChildCertificateMarkup(params: {
+  inst: InstitutionSettingsDto;
+  childName: string;
+  levelNameFr: string;
+  classCode: string;
+  schoolYearLabel: string;
+  periodLabelAr: string;
+  periodLabelFr: string;
+  certificate: ChildCertificateDto;
+  lang: 'ar' | 'fr';
+}): string {
+  const {
+    inst,
+    childName,
+    levelNameFr,
+    classCode,
+    schoolYearLabel,
+    periodLabelAr,
+    periodLabelFr,
+    certificate,
+    lang,
+  } = params;
+  const isAr = lang === 'ar';
+  const dir = isAr ? 'rtl' : 'ltr';
+  const accent = certificate.accentColor || '#7A1C32';
+  const dateStr = new Date().toLocaleDateString(isAr ? 'ar-MA' : 'fr-FR', {
+    year: 'numeric',
+    month: 'long',
+    day: 'numeric',
+  });
+
+  const heading = isAr ? 'شهادة تقديرية' : "Certificat d'Encouragement";
+  const subHeading = isAr ? certificate.titleAr : certificate.titleFr;
+  const presentedTo = isAr
+    ? 'تُمنح بكل فخر واعتزاز للطفل(ة) المتألق(ة):'
+    : 'Décerné avec grande fierté à l’élève :';
+  const bodyMessage = isAr ? certificate.messageAr : certificate.messageFr;
+  const reasonText = isAr ? certificate.reasonAr : certificate.reasonFr;
+  const levelLine = isAr
+    ? `المستوى: ${levelNameFr} — القسم: ${classCode} • ${periodLabelAr} (${schoolYearLabel})`
+    : `Niveau : ${levelNameFr} — Classe : ${classCode} • ${periodLabelFr} (${schoolYearLabel})`;
+  const dirSigLabel = isAr ? 'إدارة المؤسسة' : 'La Direction';
+  const dateLabel = isAr ? `حُرّر بتاريخ: ${dateStr}` : `Fait le : ${dateStr}`;
+
+  return `<div dir="${dir}" style="width:1040px;height:735px;background:#FFFDF9;padding:24px;box-sizing:border-box;font-family:${isAr ? "'Noto Sans Arabic','Cairo','Segoe UI',Tahoma,sans-serif" : "'Inter','Segoe UI',Arial,sans-serif"};position:relative;">
+    <!-- الإطار الخارجي المزدوج المزخرف -->
+    <div style="width:100%;height:100%;border:6px double #7A1C32;border-radius:18px;padding:12px;box-sizing:border-box;background:linear-gradient(135deg,#FFFDF9 0%,#FDF2F4 50%,#F0F9FF 100%);position:relative;">
+      <div style="width:100%;height:100%;border:2px solid #0284C7;border-radius:12px;padding:28px 42px;box-sizing:border-box;background:rgba(255,255,255,0.94);display:flex;flex-direction:column;justify-content:space-between;text-align:center;">
+        <!-- الترويسة والشعار -->
+        <div style="display:flex;align-items:center;justify-content:space-between;border-bottom:2px solid #F8DCE2;padding-bottom:14px;">
+          <div style="display:flex;align-items:center;gap:12px;text-align:${isAr ? 'right' : 'left'};">
+            ${renderLogoHtml(inst, 62)}
+            <div>
+              <div style="font-size:16px;font-weight:800;color:#5C1224;">${esc(inst.nameAr)}</div>
+              <div dir="ltr" style="font-size:12px;font-weight:700;color:#0369A1;margin-top:2px;">${esc(inst.nameFr)}</div>
+            </div>
+          </div>
+          <div style="display:inline-flex;align-items:center;gap:8px;background:#FDF2F4;border:1.5px solid #F5B8C6;border-radius:999px;padding:6px 16px;font-size:12px;font-weight:800;color:#7A1C32;">
+            ★ ${esc(schoolYearLabel)} ★
+          </div>
+        </div>
+
+        <!-- العنوان والوسام واسم الطفل -->
+        <div style="padding:10px 0;">
+          <div style="font-size:15px;font-weight:800;letter-spacing:${isAr ? '0' : '1.5px'};color:#0369A1;text-transform:uppercase;">
+            ${esc(heading)}
+          </div>
+          <div style="margin:8px auto 0;display:inline-block;background:${esc(accent)};color:#ffffff;padding:8px 28px;border-radius:999px;font-size:24px;font-weight:800;box-shadow:0 4px 12px rgba(15,23,42,0.12);">
+            ${esc(subHeading)}
+          </div>
+
+          <div style="margin-top:18px;font-size:14px;color:#475569;font-weight:600;">
+            ${esc(presentedTo)}
+          </div>
+          <div style="margin-top:8px;font-size:34px;font-weight:900;color:#5C1224;letter-spacing:0.3px;">
+            <span dir="auto">${esc(childName)}</span>
+          </div>
+          <div style="margin-top:6px;font-size:12.5px;font-weight:700;color:#0369A1;">
+            ${esc(levelLine)}
+          </div>
+
+          <div style="margin:18px auto 0;max-width:780px;background:#F8FAFC;border:1.5px solid #BAE6FD;border-radius:14px;padding:16px 22px;">
+            <div style="font-size:15.5px;line-height:1.75;font-weight:700;color:#1E293B;">
+              ${esc(bodyMessage)}
+            </div>
+            <div style="margin-top:8px;font-size:12px;font-weight:700;color:${esc(accent)};">
+              ★ ${esc(reasonText)} ★
+            </div>
+          </div>
+        </div>
+
+        <!-- التذييل والتوقيع -->
+        <div style="display:flex;align-items:flex-end;justify-content:space-between;border-top:1.5px dashed #CBD5E1;padding-top:14px;font-size:12px;color:#475569;">
+          <div style="text-align:${isAr ? 'right' : 'left'};">
+            <div style="font-weight:700;color:#334155;">${esc(dateLabel)}</div>
+            ${inst.address ? `<div style="font-size:11px;color:#64748B;margin-top:2px;">${esc(inst.address)}</div>` : ''}
+          </div>
+          <div style="text-align:center;min-width:190px;">
+            <div style="font-weight:800;color:#5C1224;font-size:13px;">${esc(dirSigLabel)}</div>
+            <div style="margin-top:22px;border-bottom:1.5px solid #94A3B8;width:170px;margin-left:auto;margin-right:auto;"></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>`;
+}
+
+/**
+ * تنزيل الشهادة التقديرية للطفل مباشرة بصيغة PDF (A4 عرضي) بالعربية أو الفرنسية.
+ */
+export async function downloadChildCertificatePdfDirect(params: {
+  inst: InstitutionSettingsDto;
+  childName: string;
+  levelNameFr: string;
+  classCode: string;
+  schoolYearLabel: string;
+  periodLabelAr: string;
+  periodLabelFr: string;
+  certificate: ChildCertificateDto;
+  lang: 'ar' | 'fr';
+}): Promise<boolean> {
+  const [{ jsPDF }, html2canvasMod] = await Promise.all([
+    import('jspdf'),
+    import('html2canvas'),
+  ]);
+  const html2canvas = html2canvasMod.default;
+
+  const host = document.createElement('div');
+  host.style.position = 'fixed';
+  host.style.left = '-14000px';
+  host.style.top = '0';
+  host.innerHTML = buildChildCertificateMarkup(params);
+  document.body.appendChild(host);
+
+  try {
+    if (document.fonts && document.fonts.ready) {
+      await document.fonts.ready;
+    }
+    const target = host.firstElementChild as HTMLElement;
+    const canvas = await html2canvas(target, {
+      scale: 2,
+      useCORS: true,
+      backgroundColor: '#FFFDF9',
+      logging: false,
+    });
+    const pdf = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
+    const pageW = pdf.internal.pageSize.getWidth();
+    const pageH = pdf.internal.pageSize.getHeight();
+    pdf.addImage(canvas.toDataURL('image/png'), 'PNG', 0, 0, pageW, pageH, undefined, 'FAST');
+    const slug = params.childName
+      .trim()
+      .replace(/[^\p{L}\p{N}_-]+/gu, '_')
+      .replace(/^_+|_+$/g, '') || 'Enfant';
+    pdf.save(`Certificat_${params.certificate.code}_${slug}_${params.lang.toUpperCase()}.pdf`);
+    return true;
+  } finally {
+    document.body.removeChild(host);
+  }
+}
+
+/**
+ * طباعة الشهادة التقديرية للطفل على ورق A4 عرضي (بالعربية أو الفرنسية).
+ */
+export function printChildCertificate(params: {
+  inst: InstitutionSettingsDto;
+  childName: string;
+  levelNameFr: string;
+  classCode: string;
+  schoolYearLabel: string;
+  periodLabelAr: string;
+  periodLabelFr: string;
+  certificate: ChildCertificateDto;
+  lang: 'ar' | 'fr';
+}): boolean {
+  const markup = buildChildCertificateMarkup(params);
+  const html = `<!doctype html>
+<html lang="${params.lang}" dir="${params.lang === 'ar' ? 'rtl' : 'ltr'}">
+<head>
+  <meta charset="utf-8" />
+  <title>${esc(params.certificate.titleAr)} — ${esc(params.childName)}</title>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;800&family=Noto+Sans+Arabic:wght@400;600;700;800&display=swap" rel="stylesheet" />
+  <style>
+    @page { size: A4 landscape; margin: 0; }
+    * { box-sizing: border-box; }
+    body { margin: 0; background: #f8fafc; display: flex; flex-direction: column; align-items: center; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+    .bar { width: 100%; background: #7A1C32; color: #fff; padding: 10px 16px; display: flex; justify-content: space-between; align-items: center; font-family: "Noto Sans Arabic", Arial, sans-serif; font-size: 13px; }
+    .bar button { background: #fff; color: #7A1C32; border: none; border-radius: 8px; padding: 6px 14px; font-weight: 700; cursor: pointer; }
+    .wrap { padding: 16px; }
+    @media print { .bar { display: none !important; } .wrap { padding: 0; } body { background: #fff; } }
+  </style>
+</head>
+<body>
+  <div class="bar">
+    <span>${esc(params.certificate.titleAr)} — ${esc(params.childName)}</span>
+    <button onclick="window.print()">طباعة / PDF</button>
+  </div>
+  <div class="wrap">${markup}</div>
+</body>
+</html>`;
+  return openPrintHtml(html);
+}
 
 /**
  * تنزيل ملف نصي مرتب (UTF-8) لبيانات دخول فردية دون الحاجة لنوافذ منبثقة.

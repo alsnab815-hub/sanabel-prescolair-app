@@ -35,6 +35,7 @@ import {
   printOfficialChildReport,
 } from '../reports/officialPdfBuilder';
 import { ChildrenDuasSection } from '../duas/ChildrenDuasSection';
+import { ChildCertificatesSection } from '../certificates/ChildCertificatesSection';
 import { Button } from '../../components/ui/Primitives';
 
 const WELCOME_QUOTES = [
@@ -761,11 +762,47 @@ export function OfficialParentPortalPage() {
                       <strong>{cLoc.recommendationsLabel}:</strong> {c.recommendations}
                     </p>
                   )}
+                  {c.teacherSignatureDataUrl && (
+                    <div className="mt-2.5 flex items-center justify-between gap-2 border-t border-sage-200/70 pt-2">
+                      <span className="text-[10px] font-semibold text-slate-500">
+                        التوقيع الإلكتروني:
+                        {c.teacherSignedAt
+                          ? ` ${new Date(c.teacherSignedAt).toLocaleDateString('ar-MA')}`
+                          : ''}
+                      </span>
+                      <img
+                        src={c.teacherSignatureDataUrl}
+                        alt={`توقيع ${c.teacherName}`}
+                        className="h-10 max-w-[120px] rounded border border-sage-200 bg-white p-0.5 object-contain"
+                      />
+                    </div>
+                  )}
                 </div>
               );
             })}
           </div>
         </section>
+      )}
+
+      {/* الشهادات التقديرية الذكية للطفل بناءً على نتائج تقييمه الفعلية */}
+      {data.certificates && data.certificates.length > 0 && (
+        <div className="no-print">
+          <ChildCertificatesSection
+            institution={data.institution}
+            childName={child.fullName}
+            levelNameFr={child.levelNameFr}
+            classCode={child.classCode}
+            schoolYearLabel={data.activeSchoolYear.label}
+            periodLabelAr={
+              data.periods.find((p) => p.id === data.selectedPeriodId)?.nameAr || ''
+            }
+            periodLabelFr={
+              data.periods.find((p) => p.id === data.selectedPeriodId)?.nameFr || ''
+            }
+            certificates={data.certificates}
+            onNotify={(msg, tone) => notify(msg, tone)}
+          />
+        </div>
       )}
 
       {/* قسم أدعية الأطفال اليومية والقرآنية */}

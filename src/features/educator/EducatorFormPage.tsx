@@ -36,6 +36,7 @@ import {
   pickSkillTitle,
 } from '../../domain/specialtyLocale';
 import { Button } from '../../components/ui/Primitives';
+import { SignaturePadCard } from './SignaturePadCard';
 
 interface LoadedAssessmentResponse {
   assessment: {
@@ -53,6 +54,9 @@ interface LoadedAssessmentResponse {
     submittedAt?: string | null;
     version?: number;
     updatedAt: string;
+    teacherSignatureDataUrl?: string | null;
+    teacherSignedAt?: string | null;
+    teacherSignedBy?: string | null;
   } | null;
   results: Record<string, EvaluationStatus>;
   formProgress?: TeacherFormProgressSummaryDto;
@@ -82,6 +86,9 @@ export function EducatorFormPage() {
   const [validationStatus, setValidationStatus] = useState<ValidationStatus>('draft');
   const [assessmentVersion, setAssessmentVersion] = useState<number | null>(null);
   const [formProgress, setFormProgress] = useState<TeacherFormProgressSummaryDto | null>(null);
+  const [teacherSignatureDataUrl, setTeacherSignatureDataUrl] = useState<string | null>(null);
+  const [teacherSignedAt, setTeacherSignedAt] = useState<string | null>(null);
+  const [savingSignature, setSavingSignature] = useState(false);
 
   const [loadingForm, setLoadingForm] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -283,6 +290,8 @@ export function EducatorFormPage() {
           setRecommendations(data.assessment.recommendations || '');
           setShareWithParent(data.assessment.shareWithParent);
           setLastUpdatedAt(data.assessment.updatedAt);
+          setTeacherSignatureDataUrl(data.assessment.teacherSignatureDataUrl || null);
+          setTeacherSignedAt(data.assessment.teacherSignedAt || null);
         } else {
           setAssessmentId(null);
           setValidationStatus('draft');
@@ -294,6 +303,8 @@ export function EducatorFormPage() {
           setRecommendations('');
           setShareWithParent(true);
           setLastUpdatedAt(null);
+          setTeacherSignatureDataUrl(null);
+          setTeacherSignedAt(null);
         }
       } catch (err) {
         if (!active) return;
@@ -635,8 +646,117 @@ export function EducatorFormPage() {
     return () => window.removeEventListener('beforeunload', onBeforeUnload);
   }, [dirtyVersion, isLockedValidated]);
 
+  const handleSaveSignature = async (signatureDataUrl: string) => {
+    if (!selectedChildId || !selectedPeriodId || !selectedSpecialty || isLockedValidated) return;
+    try {
+      setSavingSignature(true);
+      let targetAssessmentId = assessmentId;
+
+      // إذا لم تُحفظ المسودة بعد في قاعدة البيانات نحفظها أولاً مع التوقيع في طلب واحد
+      if (!targetAssessmentId) {
+        const validIds = new Set(
+          activeDomains.flatMap((d) => d.visibleSkills.map((s) => s.id))
+        );
+        const cleanResults: Record<string, EvaluationStatus> = {};
+        for (const [k, v] of Object.entries(results)) {
+          if (validIds.has(k)) cleanResults[k] = v;
+        }
+        const created = await apiRequest<{
+          ok: boolean;
+          assessment: {
+            id: string;
+            updatedAt: string;
+            validationStatus?: ValidationStatus;
+            version?: number;
+            evaluatedCount: number;
+            teacherSignatureDataUrl?: string | null;
+            teacherSignedAt?: string | null;
+          };
+          formProgress?: TeacherFormProgressSummaryDto;
+        }>('/api/teacher/assessments', {
+          method: 'POST',
+          body: JSON.stringify({
+            childId: selectedChildId,
+            periodId: selectedPeriodId,
+            specialty: selectedSpecialty,
+            results: cleanResults,
+            generalNotes,
+            difficulties,
+            supportNeeded,
+            recommendations,
+            shareWithParent,
+            submitForValidation: false,
+            signatureDataUrl,
+            createOnly: false,
+            expectedVersion: assessmentVersion,
+          }),
+        });
+        setAssessmentId(created.assessment.id);
+        if (created.assessment.version !== undefined) {
+          setAssessmentVersion(created.assessment.version);
+        }
+        if (created.formProgress) setFormProgress(created.formProgress);
+        setLastUpdatedAt(created.assessment.updatedAt);
+        setTeacherSignatureDataUrl(created.assessment.teacherSignatureDataUrl || signatureDataUrl);
+        setTeacherSignedAt(created.assessment.teacherSignedAt || new Date().toISOString());
+        setDirtyVersion(0);
+        setAutoSaveState('saved');
+        notify('تم حفظ التوقيع الإلكتروني وتأكيده بنجاح.');
+        return;
+      }
+
+      const res = await apiRequest<{
+        ok: boolean;
+        teacherSignatureDataUrl: string;
+        teacherSignedAt: string;
+        version?: number;
+        formProgress?: TeacherFormProgressSummaryDto;
+      }>(`/api/teacher/assessments/${targetAssessmentId}/signature`, {
+        method: 'POST',
+        body: JSON.stringify({ signatureDataUrl }),
+      });
+      setTeacherSignatureDataUrl(res.teacherSignatureDataUrl);
+      setTeacherSignedAt(res.teacherSignedAt);
+      if (res.version !== undefined) setAssessmentVersion(res.version);
+      if (res.formProgress) setFormProgress(res.formProgress);
+      notify('تم حفظ التوقيع الإلكتروني وتأكيده بنجاح.');
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'تعذّر حفظ التوقيع الإلكتروني.', 'error');
+    } finally {
+      setSavingSignature(false);
+    }
+  };
+
+  const handleClearSavedSignature = async () => {
+    if (!assessmentId || isLockedValidated) return;
+    try {
+      setSavingSignature(true);
+      const res = await apiRequest<{
+        ok: boolean;
+        version?: number;
+        formProgress?: TeacherFormProgressSummaryDto;
+      }>(`/api/teacher/assessments/${assessmentId}/signature`, { method: 'DELETE' });
+      setTeacherSignatureDataUrl(null);
+      setTeacherSignedAt(null);
+      if (res.version !== undefined) setAssessmentVersion(res.version);
+      if (res.formProgress) setFormProgress(res.formProgress);
+      notify('تم مسح التوقيع الإلكتروني. يمكنك إعادة رسمه الآن.');
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'تعذّر مسح التوقيع الإلكتروني.', 'error');
+    } finally {
+      setSavingSignature(false);
+    }
+  };
+
   const handleSave = async (submitForValidation = false) => {
     if (!selectedChildId || !selectedPeriodId || !selectedSpecialty || isLockedValidated) return;
+    if (submitForValidation && !teacherSignatureDataUrl) {
+      notify(
+        'يرجى إضافة وتأكيد توقيعك الإلكتروني أسفل الاستمارة قبل إرسالها إلى الإدارة.',
+        'warning'
+      );
+      return;
+    }
     if (
       submitForValidation &&
       !window.confirm(
@@ -820,6 +940,8 @@ export function EducatorFormPage() {
       setSupportNeeded('');
       setRecommendations('');
       setLastUpdatedAt(null);
+      setTeacherSignatureDataUrl(null);
+      setTeacherSignedAt(null);
       setDirtyVersion(0);
       setAutoSaveState('idle');
       setAutoSaveError(null);
@@ -1492,6 +1614,18 @@ export function EducatorFormPage() {
                 </label>
               </section>
 
+              {/* مساحة التوقيع الإلكتروني للمربية أو الأستاذ */}
+              <SignaturePadCard
+                teacherName={workspace.teacher.fullName}
+                savedSignatureDataUrl={teacherSignatureDataUrl}
+                savedSignedAt={teacherSignedAt}
+                disabled={isLockedValidated}
+                saving={savingSignature}
+                dir={loc.dir}
+                onSaveSignature={handleSaveSignature}
+                onClearSavedSignature={handleClearSavedSignature}
+              />
+
               {saveBanner && (
                 <div
                   className={`flex items-center gap-2.5 rounded-xl border px-4 py-3 text-xs font-semibold ${
@@ -1655,7 +1789,12 @@ export function EducatorFormPage() {
                         variant="primary"
                         size="md"
                         onClick={() => void handleSave(true)}
-                        disabled={saving}
+                        disabled={saving || !teacherSignatureDataUrl}
+                        title={
+                          !teacherSignatureDataUrl
+                            ? 'يرجى إضافة وتأكيد التوقيع الإلكتروني أولاً قبل الإرسال إلى الإدارة'
+                            : 'إرسال الاستمارة الموقّعة إلى الإدارة'
+                        }
                       >
                         <Send className="h-4 w-4" />
                         <span>إرسال إلى الإدارة</span>

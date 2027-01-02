@@ -332,6 +332,15 @@ function ensureColumnUpgrades(db) {
   if (!hasColumn(db, 'assessments', 'viewed_by_parent_at')) {
     db.exec('ALTER TABLE assessments ADD COLUMN viewed_by_parent_at TEXT;');
   }
+  if (!hasColumn(db, 'assessments', 'teacher_signature_data_url')) {
+    db.exec('ALTER TABLE assessments ADD COLUMN teacher_signature_data_url TEXT;');
+  }
+  if (!hasColumn(db, 'assessments', 'teacher_signed_at')) {
+    db.exec('ALTER TABLE assessments ADD COLUMN teacher_signed_at TEXT;');
+  }
+  if (!hasColumn(db, 'assessments', 'teacher_signed_by')) {
+    db.exec('ALTER TABLE assessments ADD COLUMN teacher_signed_by TEXT REFERENCES users(id) ON DELETE SET NULL;');
+  }
   if (!hasColumn(db, 'users', 'pin_encrypted')) {
     db.exec('ALTER TABLE users ADD COLUMN pin_encrypted TEXT;');
   }

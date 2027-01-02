@@ -3,6 +3,7 @@ import {
   Activity,
   AlertCircle,
   ArrowRight,
+  Award,
   BarChart3,
   BookHeart,
   BookOpen,
@@ -55,6 +56,7 @@ import { CurriculumManager } from './CurriculumManager';
 import { CredentialsPrintPanel } from './CredentialsPrintPanel';
 import { InstitutionSettingsPanel } from './InstitutionSettingsPanel';
 import { ChildrenDuasSection } from '../duas/ChildrenDuasSection';
+import { ChildCertificatesSection } from '../certificates/ChildCertificatesSection';
 import {
   downloadCredentialsTextFile,
   downloadOfficialChildReportPdfDirect,
@@ -188,6 +190,7 @@ export function AdministrationPage() {
       scale_type: ScaleType;
     }>;
   } | null>(null);
+  const [certModalReport, setCertModalReport] = useState<ParentPortalResponse | null>(null);
 
   const reload = useCallback(async () => {
     try {
@@ -858,6 +861,31 @@ export function AdministrationPage() {
       await reload();
     } catch (err) {
       notify(err instanceof Error ? err.message : 'تعذّر الإضافة.', 'error');
+    }
+  };
+
+  const handleOpenChildCertificates = async (
+    targetChildId: string,
+    targetPeriodId?: string
+  ) => {
+    try {
+      const params = new URLSearchParams({ childId: targetChildId });
+      if (targetPeriodId && targetPeriodId !== 'all') {
+        params.set('periodId', targetPeriodId);
+      }
+      const report = await apiRequest<ParentPortalResponse>(
+        `/api/admin/reports/child?${params.toString()}`
+      );
+      if (!report.certificates || report.certificates.length === 0) {
+        notify(
+          'لا توجد شهادات تقديرية مستحقة لهذا الطفل بعد بناءً على المهارات المقوَّمة في هذه الفترة.',
+          'warning'
+        );
+        return;
+      }
+      setCertModalReport(report);
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'تعذّر تحميل الشهادات التقديرية.', 'error');
     }
   };
 
@@ -1908,14 +1936,25 @@ export function AdministrationPage() {
                               </div>
                             </td>
                             <td className="px-4 py-2.5">
-                              <Button
-                                size="sm"
-                                variant="primary"
-                                onClick={() => handleDownloadChildPdf(r.childId, r.periodId)}
-                              >
-                                <Download className="h-3.5 w-3.5" />
-                                PDF
-                              </Button>
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <Button
+                                  size="sm"
+                                  variant="primary"
+                                  onClick={() => handleDownloadChildPdf(r.childId, r.periodId)}
+                                >
+                                  <Download className="h-3.5 w-3.5" />
+                                  PDF
+                                </Button>
+                                <Button
+                                  size="sm"
+                                  variant="outline"
+                                  onClick={() => void handleOpenChildCertificates(r.childId, r.periodId)}
+                                  title="معاينة وتنزيل الشهادات التقديرية المستحقة للطفل"
+                                >
+                                  <Award className="h-3.5 w-3.5 text-[#7A1C32]" />
+                                  <span>الشهادات</span>
+                                </Button>
+                              </div>
                             </td>
                           </tr>
                         );
@@ -3370,6 +3409,42 @@ export function AdministrationPage() {
           </div>
         )}
       </Modal>
+
+      {certModalReport && certModalReport.selectedChild && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-3 backdrop-blur-xs">
+          <div className="max-h-[92vh] w-full max-w-3xl overflow-y-auto rounded-2xl bg-white p-4 shadow-xl sm:p-5">
+            <div className="mb-2 flex items-center justify-between border-b border-sage-100 pb-2.5">
+              <div className="text-sm font-extrabold text-emerald-deep">
+                الشهادات التقديرية — {certModalReport.selectedChild.fullName}
+              </div>
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => setCertModalReport(null)}
+              >
+                إغلاق
+              </Button>
+            </div>
+            <ChildCertificatesSection
+              institution={certModalReport.institution}
+              childName={certModalReport.selectedChild.fullName}
+              levelNameFr={certModalReport.selectedChild.levelNameFr}
+              classCode={certModalReport.selectedChild.classCode}
+              schoolYearLabel={certModalReport.activeSchoolYear.label}
+              periodLabelAr={
+                certModalReport.periods.find((p) => p.id === certModalReport.selectedPeriodId)
+                  ?.nameAr || ''
+              }
+              periodLabelFr={
+                certModalReport.periods.find((p) => p.id === certModalReport.selectedPeriodId)
+                  ?.nameFr || ''
+              }
+              certificates={certModalReport.certificates || []}
+              onNotify={(msg, tone) => notify(msg, tone)}
+            />
+          </div>
+        </div>
+      )}
     </div>
   );
 }

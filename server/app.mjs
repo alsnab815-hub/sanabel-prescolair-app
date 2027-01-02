@@ -310,7 +310,8 @@ async function computeCompletionStatus(
 
   // المهارات المقوّمة فعلياً لكل تخصص في هذه الاستمارة (مع إزالة أي تكرار عبر Set)
   const assessRows = await db.all(
-    `SELECT a.id, a.specialty, a.updated_at, a.validation_status
+    `SELECT a.id, a.specialty, a.updated_at, a.validation_status,
+            a.teacher_signature_data_url, a.teacher_signed_at, a.teacher_signed_by
      FROM assessments a
      WHERE a.child_id = ? AND a.school_year_id = ? AND a.period_id = ?`,
     childId,
@@ -371,12 +372,23 @@ async function computeCompletionStatus(
       requiredCount,
       partPercent,
       validationStatus: found?.validation_status || null,
+      signed: Boolean(found?.teacher_signature_data_url && found?.teacher_signed_at),
+      signedAt: found?.teacher_signed_at || null,
       updatedAt: found?.updated_at || null,
     });
   }
 
   const totalAssignedCount = detailedSlots.length;
   const completedCount = detailedSlots.filter((s) => s.completed).length;
+  const signedPartsCount = detailedSlots.filter((s) => s.signed).length;
+  const allRequiredSignaturesComplete =
+    totalAssignedCount > 0 && signedPartsCount === totalAssignedCount;
+  const unsignedParts = detailedSlots
+    .filter((s) => !s.signed)
+    .map((s) => ({
+      specialty: s.specialty,
+      teacherName: s.teacherName,
+    }));
   const isFormComplete =
     totalAssignedCount > 0 &&
     completedCount === totalAssignedCount &&
@@ -431,6 +443,9 @@ async function computeCompletionStatus(
     totalEvaluatedSkills,
     completedCount,
     totalAssignedCount,
+    signedPartsCount,
+    allRequiredSignaturesComplete,
+    unsignedParts,
     completedTeachers,
     pendingTeachers,
     slots: detailedSlots,
@@ -482,9 +497,261 @@ async function computeSafeTeacherFormProgress(
     ownPartPercent: ownSlot ? ownSlot.partPercent : 0,
     ownEvaluatedCount: ownSlot ? ownSlot.evaluatedCount : 0,
     ownRequiredCount: ownSlot ? ownSlot.requiredCount : 0,
+    ownSigned: ownSlot ? Boolean(ownSlot.signed) : false,
+    signedPartsCount: full.signedPartsCount,
+    allRequiredSignaturesComplete: full.allRequiredSignaturesComplete,
+    unsignedParts: full.unsignedParts,
     completedParts,
     missingParts,
   };
+}
+
+function validateSignatureDataUrl(raw) {
+  const val = String(raw || '').trim();
+  if (!val) {
+    throw new HttpError(400, 'يرجى رسم التوقيع الإلكتروني قبل الحفظ.');
+  }
+  if (!/^data:image\/png;base64,[A-Za-z0-9+/=]+$/.test(val)) {
+    throw new HttpError(400, 'صيغة التوقيع الإلكتروني غير صالحة (يجب أن تكون صورة PNG).');
+  }
+  if (val.length < 120 || val.length > 250_000) {
+    throw new HttpError(400, 'حجم التوقيع الإلكتروني غير صالح.');
+  }
+  return val;
+}
+
+/**
+ * استخراج الشهادات التقديرية الذكية للطفل استناداً فقط إلى المهارات المقوَّمة فعلياً
+ * دون أي تخمين أو احتساب للمهارات غير المقوَّمة.
+ */
+function computeChildCertificates(sections, generalSummary, childFullName) {
+  if (!generalSummary || !generalSummary.hasAnyEvaluation) return [];
+
+  // تجميع إحصائيات المجالات الثمانية حسب رقم المجال (1..8) عبر العربية والفرنسية
+  const domainBucket = new Map();
+  const addDomainMetrics = (idx, stats) => {
+    if (!stats || stats.evaluatedCount <= 0) return;
+    const prev = domainBucket.get(idx) || { evaluated: 0, acquired: 0 };
+    prev.evaluated += stats.evaluatedCount;
+    prev.acquired += stats.acquiredCount;
+    domainBucket.set(idx, prev);
+  };
+
+  let englishMetrics = { evaluated: 0, acquired: 0 };
+
+  for (const sec of sections || []) {
+    for (const dom of sec.domains || []) {
+      // استبعاد المهارات التي قيمت بـ not_evaluated لأنها غير مقوّمة فعلياً
+      const allSkills = (dom.subdomains || []).flatMap((sd) => sd.skills || []);
+      const actuallyEvaluated = allSkills.filter((sk) => sk.status !== 'not_evaluated');
+      if (actuallyEvaluated.length === 0) continue;
+      const acq = actuallyEvaluated.filter((sk) => sk.status === 'acquired').length;
+      const stats = { evaluatedCount: actuallyEvaluated.length, acquiredCount: acq };
+
+      if (sec.specialty === 'Anglais') {
+        englishMetrics.evaluated += stats.evaluatedCount;
+        englishMetrics.acquired += stats.acquiredCount;
+        continue;
+      }
+      if (sec.specialty === 'Coran') continue;
+
+      const idMatch = String(dom.id || '').match(/^dom_(?:ar|fr)_([1-8])$/);
+      if (idMatch) {
+        addDomainMetrics(Number(idMatch[1]), stats);
+        continue;
+      }
+
+      const hay = `${dom.titleAr || ''} ${dom.titleFr || ''}`.toLowerCase();
+      if (/استقلالي|autonomie|comportement scolaire/.test(hay)) addDomainMetrics(1, stats);
+      else if (/استكشاف الذات|découverte de soi|environnement/.test(hay)) addDomainMetrics(2, stats);
+      else if (/منطق|رياضي|mathématique|logique/.test(hay)) addDomainMetrics(3, stats);
+      else if (/تعبير|تواصل|linguistique|communication/.test(hay)) addDomainMetrics(4, stats);
+      else if (/حسي|فني|جمالي|sensorimoteur|artistique|esthétique/.test(hay)) addDomainMetrics(5, stats);
+      else if (/قيم|عيش مشترك|valeurs|vivre-ensemble/.test(hay)) addDomainMetrics(6, stats);
+      else if (/تخطيط|تنظيم|تنفيذ|planification|organisation|exécutive/.test(hay)) addDomainMetrics(7, stats);
+      else if (/ملاحظة|قدرات|observation pédagogique|facultés/.test(hay)) addDomainMetrics(8, stats);
+    }
+  }
+
+  const getPct = (m) => (m && m.evaluated > 0 ? Math.round((m.acquired / m.evaluated) * 100) : 0);
+  const isMastered = (idx) => {
+    const m = domainBucket.get(idx);
+    return Boolean(m && m.evaluated > 0 && m.acquired >= 1 && getPct(m) >= 75);
+  };
+
+  const masteredDomainIds = [1, 2, 3, 4, 5, 6, 7, 8].filter(isMastered);
+  const certs = [];
+  const name = childFullName || 'الطفل';
+
+  // 1. شهادة الاستقلالية (المجال 1)
+  if (isMastered(1)) {
+    const pct = getPct(domainBucket.get(1));
+    certs.push({
+      id: 'cert_autonomy',
+      code: 'autonomy',
+      titleAr: 'شهادة الاستقلالية',
+      titleFr: "Certificat d'Autonomie",
+      messageAr: `تقديراً لـ ${name} على اعتمادك الجميل على نفسك، وانضباطك الإيجابي، وثقتك المتنامية في إنجاز أنشطتك اليومية داخل القسم.`,
+      messageFr: `Félicitations à ${name} pour son autonomie remarquable, son sens des responsabilités et sa belle assurance au quotidien en classe.`,
+      reasonAr: `تميّز في مجال السلوك المدرسي والاستقلالية (${pct}%)`,
+      reasonFr: `Excellence en comportement scolaire et autonomie (${pct}%)`,
+      accentColor: '#0284C7',
+      scorePercent: pct,
+    });
+  }
+
+  // 2. شهادة المثابرة والاجتهاد (المجال 7 أو التقدم العام القوي)
+  const overallStrong =
+    generalSummary.totalEvaluatedSkills >= 3 &&
+    generalSummary.acquiredCount >= 3 &&
+    generalSummary.overallProgressPercent >= 75;
+  if (isMastered(7) || overallStrong) {
+    const pct = isMastered(7)
+      ? getPct(domainBucket.get(7))
+      : generalSummary.overallProgressPercent;
+    certs.push({
+      id: 'cert_perseverance',
+      code: 'perseverance',
+      titleAr: 'شهادة المثابرة والاجتهاد',
+      titleFr: "Certificat de Persévérance et d'Assiduité",
+      messageAr: `أحسنت يا ${name}! لقد أظهرت اجتهاداً متواصلاً وحماساً رائعاً في التعلّم وإتمام أنشطتك بكل همّة وإتقان.`,
+      messageFr: `Bravo ${name} ! Ton sérieux, ta persévérance et tes efforts constants tout au long de cette période font notre grande fierté.`,
+      reasonAr: isMastered(7)
+        ? `تميّز في مجال التخطيط والتنظيم والوظائف التنفيذية (${pct}%)`
+        : `تقدم عام متميز في المكتسبات المقوَّمة (${pct}%)`,
+      reasonFr: isMastered(7)
+        ? `Excellence en planification, organisation et fonctions exécutives (${pct}%)`
+        : `Progression globale remarquable sur les acquis évalués (${pct}%)`,
+      accentColor: '#7A1C32',
+      scorePercent: pct,
+    });
+  }
+
+  // 3. شهادة الصبر (المجال 2 أو المجال 8 أو التميز في حفظ القرآن الكريم)
+  const quranSum = generalSummary.quranSummary;
+  const quranMastered =
+    quranSum &&
+    quranSum.evaluatedCount > 0 &&
+    quranSum.memorizedCount >= 1 &&
+    Math.round((quranSum.memorizedCount / quranSum.evaluatedCount) * 100) >= 75;
+  if (isMastered(2) || isMastered(8) || quranMastered) {
+    const pct = quranMastered
+      ? Math.round((quranSum.memorizedCount / quranSum.evaluatedCount) * 100)
+      : isMastered(8)
+        ? getPct(domainBucket.get(8))
+        : getPct(domainBucket.get(2));
+    certs.push({
+      id: 'cert_patience',
+      code: 'patience',
+      titleAr: 'شهادة الصبر',
+      titleFr: 'Certificat de Patience',
+      messageAr: `هنيئاً لك يا ${name} على هدوئك وصبرك الجميل، وقدرتك على التركيز والمتابعة بثبات في مختلف الأنشطة التربوية.`,
+      messageFr: `Félicitations à ${name} pour sa patience admirable, son calme et sa capacité à persévérer avec sérénité dans chaque activité.`,
+      reasonAr: quranMastered
+        ? `إتقان مميز في حفظ القرآن الكريم (${quranSum.memorizedCount}/${quranSum.evaluatedCount})`
+        : `تميّز في التركيز واكتشاف الذات والمحيط (${pct}%)`,
+      reasonFr: quranMastered
+        ? `Belle maîtrise en mémorisation du Coran (${quranSum.memorizedCount}/${quranSum.evaluatedCount})`
+        : `Excellence en découverte de soi et attention pédagogique (${pct}%)`,
+      accentColor: '#0F766E',
+      scorePercent: pct,
+    });
+  }
+
+  // 4. شهادة الرسام الصغير (المجال 5)
+  if (isMastered(5)) {
+    const pct = getPct(domainBucket.get(5));
+    certs.push({
+      id: 'cert_little_artist',
+      code: 'little_artist',
+      titleAr: 'شهادة الرسام الصغير',
+      titleFr: 'Certificat du Petit Artiste',
+      messageAr: `إبداع رائع يا ${name}! لقد برزت موهبتك الجميلة في الرسم والتلوين والذوق الفني والجمالي بكل إتقان وتناسق.`,
+      messageFr: `Magnifique talent, ${name} ! Ta sensibilité artistique, ta créativité graphique et ton sens esthétique illuminent la classe.`,
+      reasonAr: `تميّز في المجال الحسي الحركي والذوق الفني والجمالي (${pct}%)`,
+      reasonFr: `Excellence en développement sensorimoteur et goût artistique (${pct}%)`,
+      accentColor: '#B45309',
+      scorePercent: pct,
+    });
+  }
+
+  // 5. شهادة المبدع الصغير (التميز في مجالين على الأقل منها الإبداع/الاكتشاف/التخطيط)
+  const hasCreativeAnchor = isMastered(5) || isMastered(2) || isMastered(7);
+  if (hasCreativeAnchor && masteredDomainIds.length >= 2) {
+    const avgPct = Math.round(
+      masteredDomainIds.reduce((acc, idx) => acc + getPct(domainBucket.get(idx)), 0) /
+        masteredDomainIds.length
+    );
+    certs.push({
+      id: 'cert_little_creator',
+      code: 'little_creator',
+      titleAr: 'شهادة المبدع الصغير',
+      titleFr: 'Certificat du Petit Créateur',
+      messageAr: `مبارك لك يا ${name}! خيالك الواسع وفضولك المعرفي وتميّزك في عدة مجالات يجعل منك مبدعاً صغيراً نفخر به.`,
+      messageFr: `Bravo ${name} ! Ton imagination, ta curiosité et ton aisance dans plusieurs domaines font de toi un véritable petit créateur.`,
+      reasonAr: `تميّز متعدد المجالات (${masteredDomainIds.length} مجالات تربوية مكتسبة بنسبة ${avgPct}%)`,
+      reasonFr: `Excellence pluridisciplinaire (${masteredDomainIds.length} domaines maîtrisés à ${avgPct}%)`,
+      accentColor: '#7C3AED',
+      scorePercent: avgPct,
+    });
+  }
+
+  // 6. شهادة التواصل والتعبير (المجال 4 أو اللغة الإنجليزية)
+  const englishMastered =
+    englishMetrics.evaluated > 0 &&
+    englishMetrics.acquired >= 1 &&
+    getPct(englishMetrics) >= 75;
+  if (isMastered(4) || englishMastered) {
+    const pct = isMastered(4) ? getPct(domainBucket.get(4)) : getPct(englishMetrics);
+    certs.push({
+      id: 'cert_communication',
+      code: 'communication',
+      titleAr: 'شهادة التواصل والتعبير',
+      titleFr: "Certificat de Communication et d'Expression",
+      messageAr: `أبدعت يا ${name} في التعبير الشفهي والتواصل الواضح واللباقة في الحديث والإنصات داخل القسم.`,
+      messageFr: `Bravo ${name} pour la richesse de ton expression, ton aisance à communiquer et ta belle participation aux échanges en classe.`,
+      reasonAr: `تميّز في مجال التعبير اللغوي والتواصل (${pct}%)`,
+      reasonFr: `Excellence en expression linguistique et communication (${pct}%)`,
+      accentColor: '#0369A1',
+      scorePercent: pct,
+    });
+  }
+
+  // 7. شهادة التفكير المنطقي (المجال 3)
+  if (isMastered(3)) {
+    const pct = getPct(domainBucket.get(3));
+    certs.push({
+      id: 'cert_logical_thinking',
+      code: 'logical_thinking',
+      titleAr: 'شهادة التفكير المنطقي',
+      titleFr: 'Certificat de Pensée Logique',
+      messageAr: `ذكي ومتألق يا ${name}! لقد أظهرت قدرة رائعة على الملاحظة والترتيب والتفكير الرياضي والمنطقي السليم.`,
+      messageFr: `Félicitations ${name} ! Tu fais preuve d'un esprit curieux et d'une belle maîtrise du raisonnement logique et mathématique.`,
+      reasonAr: `تميّز في مجال بناء أدوات التفكير الرياضي والمنطقي (${pct}%)`,
+      reasonFr: `Excellence en raisonnement mathématique et logique (${pct}%)`,
+      accentColor: '#1D4ED8',
+      scorePercent: pct,
+    });
+  }
+
+  // 8. شهادة روح التعاون (المجال 6)
+  if (isMastered(6)) {
+    const pct = getPct(domainBucket.get(6));
+    certs.push({
+      id: 'cert_cooperation',
+      code: 'cooperation',
+      titleAr: 'شهادة روح التعاون',
+      titleFr: "Certificat d'Esprit de Coopération",
+      messageAr: `شكراً لك يا ${name} على أخلاقك الجميلة، ومساعدتك لأصدقائك، واحترامك لقواعد العيش المشترك داخل المؤسسة.`,
+      messageFr: `Bravo ${name} pour ta bienveillance, ton sens du partage et ton respect exemplaire des règles du vivre-ensemble.`,
+      reasonAr: `تميّز في مجال القيم وقواعد العيش المشترك (${pct}%)`,
+      reasonFr: `Excellence en valeurs et règles du vivre-ensemble (${pct}%)`,
+      accentColor: '#15803D',
+      scorePercent: pct,
+    });
+  }
+
+  return certs;
 }
 
 async function buildChildReportData(
@@ -635,6 +902,8 @@ async function buildChildReportData(
         difficulties: sharedNotes?.difficulties || '',
         supportNeeded: sharedNotes?.supportNeeded || '',
         recommendations: sharedNotes?.recommendations || '',
+        teacherSignatureDataUrl: assessment.teacher_signature_data_url || null,
+        teacherSignedAt: assessment.teacher_signed_at || null,
       });
     }
 
@@ -668,6 +937,8 @@ async function buildChildReportData(
       sentToParentAt: assessment?.sent_to_parent_at || null,
       viewedByParentAt: assessment?.viewed_by_parent_at || null,
       version: assessment?.version ?? null,
+      teacherSignatureDataUrl: assessment?.teacher_signature_data_url || null,
+      teacherSignedAt: assessment?.teacher_signed_at || null,
       domains,
       notes: sharedNotes,
     });
@@ -750,10 +1021,17 @@ async function buildChildReportData(
     ? await computeCompletionStatus(db, selectedChild.id, selectedChild.class_id, schoolYearRow.id, selectedPeriod.id)
     : undefined;
 
+  const certificates = computeChildCertificates(
+    sections,
+    generalSummary,
+    selectedChild.full_name
+  );
+
   return {
     institution: await getInstitutionSettings(db),
     generalSummary,
     contributors,
+    certificates,
     completion: completion
       ? {
           status: completion.status,
@@ -3804,8 +4082,163 @@ export function createSanabelRequestHandler(dbOrRaw, options = {}) {
             submittedAt: assessment.submitted_at || null,
             version: assessment.version ?? 1,
             updatedAt: assessment.updated_at,
+            teacherSignatureDataUrl: assessment.teacher_signature_data_url || null,
+            teacherSignedAt: assessment.teacher_signed_at || null,
+            teacherSignedBy: assessment.teacher_signed_by || null,
           },
           results,
+          formProgress,
+        });
+        return;
+      }
+
+      // حفظ أو مسح التوقيع الإلكتروني للمربية أو الأستاذ (مربوط بحسابه الشخصي فقط دون السماح بالإنابة)
+      const teacherSigMatch = pathname.match(/^\/api\/teacher\/assessments\/([^/]+)\/signature$/);
+      if (teacherSigMatch && method === 'POST') {
+        const { row: user } = await requireRole(req, 'teacher');
+        const assessmentId = teacherSigMatch[1];
+        const existing = await db.get(
+          `SELECT a.*, l.code AS level_code
+           FROM assessments a
+           JOIN levels l ON l.id = a.level_id
+           WHERE a.id = ?`,
+          assessmentId
+        );
+        if (!existing) throw new HttpError(404, 'الاستمارة غير موجودة.');
+        if (
+          ['submitted', 'under_review', 'validated', 'sent_to_parent', 'viewed_by_parent'].includes(
+            existing.validation_status
+          )
+        ) {
+          throw new HttpError(
+            403,
+            'لا يمكن تعديل التوقيع الإلكتروني بعد إرسال الاستمارة إلى الإدارة.'
+          );
+        }
+        if (!isTeacherAuthorizedForSpecialty(user, existing.specialty, existing.level_code)) {
+          throw new HttpError(403, 'لا يمكنك التوقيع على تخصص غير مسند لحسابك.');
+        }
+        const allowed = await db.get(
+          'SELECT id FROM teacher_assignments WHERE teacher_id = ? AND class_id = ? AND specialty = ?',
+          user.id,
+          existing.class_id,
+          existing.specialty
+        );
+        if (!allowed) {
+          throw new HttpError(
+            403,
+            'لا يمكنك التوقيع نيابة عن مربية أو أستاذ آخر أو خارج أقسامك المسندة.'
+          );
+        }
+        if (existing.teacher_id && existing.teacher_id !== user.id) {
+          throw new HttpError(
+            403,
+            'لا يمكن التوقيع نيابة عن شخص آخر — يجب على كل مربية أو أستاذ التوقيع بحسابه الخاص.'
+          );
+        }
+
+        const b = await readJsonBody(req);
+        const signatureDataUrl = validateSignatureDataUrl(b.signatureDataUrl);
+        const now = new Date().toISOString();
+        const nextVersion = Number(existing.version || 1) + 1;
+
+        await db.run(
+          `UPDATE assessments
+           SET teacher_signature_data_url = ?,
+               teacher_signed_at = ?,
+               teacher_signed_by = ?,
+               updated_at = ?,
+               version = ?
+           WHERE id = ?`,
+          signatureDataUrl,
+          now,
+          user.id,
+          now,
+          nextVersion,
+          assessmentId
+        );
+
+        await logActivity(db, {
+          userId: user.id,
+          role: 'teacher',
+          eventType: 'assessment_signed',
+          childId: existing.child_id,
+          periodId: existing.period_id,
+          specialty: existing.specialty,
+          metadata: { assessmentId, signedAt: now },
+        });
+
+        const formProgress = await computeSafeTeacherFormProgress(db, {
+          childId: existing.child_id,
+          classId: existing.class_id,
+          levelCode: existing.level_code,
+          schoolYearId: existing.school_year_id,
+          periodId: existing.period_id,
+          specialty: existing.specialty,
+        });
+
+        sendJson(res, 200, {
+          ok: true,
+          id: assessmentId,
+          teacherSignatureDataUrl: signatureDataUrl,
+          teacherSignedAt: now,
+          teacherSignedBy: user.id,
+          version: nextVersion,
+          formProgress,
+        });
+        return;
+      }
+
+      if (teacherSigMatch && method === 'DELETE') {
+        const { row: user } = await requireRole(req, 'teacher');
+        const assessmentId = teacherSigMatch[1];
+        const existing = await db.get(
+          `SELECT a.*, l.code AS level_code
+           FROM assessments a
+           JOIN levels l ON l.id = a.level_id
+           WHERE a.id = ?`,
+          assessmentId
+        );
+        if (!existing) throw new HttpError(404, 'الاستمارة غير موجودة.');
+        if (
+          ['submitted', 'under_review', 'validated', 'sent_to_parent', 'viewed_by_parent'].includes(
+            existing.validation_status
+          )
+        ) {
+          throw new HttpError(
+            403,
+            'لا يمكن مسح التوقيع الإلكتروني بعد إرسال الاستمارة إلى الإدارة.'
+          );
+        }
+        if (existing.teacher_id && existing.teacher_id !== user.id) {
+          throw new HttpError(403, 'لا يمكنك مسح توقيع مستخدم آخر.');
+        }
+        const now = new Date().toISOString();
+        const nextVersion = Number(existing.version || 1) + 1;
+        await db.run(
+          `UPDATE assessments
+           SET teacher_signature_data_url = NULL,
+               teacher_signed_at = NULL,
+               teacher_signed_by = NULL,
+               updated_at = ?,
+               version = ?
+           WHERE id = ?`,
+          now,
+          nextVersion,
+          assessmentId
+        );
+        const formProgress = await computeSafeTeacherFormProgress(db, {
+          childId: existing.child_id,
+          classId: existing.class_id,
+          levelCode: existing.level_code,
+          schoolYearId: existing.school_year_id,
+          periodId: existing.period_id,
+          specialty: existing.specialty,
+        });
+        sendJson(res, 200, {
+          ok: true,
+          id: assessmentId,
+          version: nextVersion,
           formProgress,
         });
         return;
@@ -3849,6 +4282,12 @@ export function createSanabelRequestHandler(dbOrRaw, options = {}) {
           }
           if (['validated', 'sent_to_parent', 'viewed_by_parent'].includes(existing.validation_status)) {
             throw new HttpError(403, 'الاستمارة مصادق عليها أو مرسلة بالفعل من طرف الإدارة.');
+          }
+          if (!existing.teacher_signature_data_url || existing.teacher_signed_by !== user.id) {
+            throw new HttpError(
+              400,
+              'لا يمكن إرسال الاستمارة إلى الإدارة قبل إضافة وتأكيد توقيعك الإلكتروني.'
+            );
           }
         }
         const now = new Date().toISOString();
@@ -3934,6 +4373,24 @@ export function createSanabelRequestHandler(dbOrRaw, options = {}) {
           throw new HttpError(
             400,
             `لا يمكن المصادقة على الاستمارة قبل اكتمال جميع الأجزاء المطلوبة من طرف جميع المربيات والأساتذة (نسبة الاكتمال الحالية: ${formProgress.formCompletionPercent}% — ${formProgress.completedPartsCount}/${formProgress.totalAssignedParts} أجزاء مكتملة).`
+          );
+        }
+        if (
+          user.role === 'teacher' &&
+          (!existing.teacher_signature_data_url || existing.teacher_signed_by !== user.id)
+        ) {
+          throw new HttpError(
+            400,
+            'لا يمكن المصادقة أو الإرسال إلى الإدارة قبل إضافة وتأكيد توقيعك الإلكتروني.'
+          );
+        }
+        if (!formProgress.allRequiredSignaturesComplete) {
+          const missingNames = (formProgress.unsignedParts || [])
+            .map((p) => `${p.specialty}${p.teacherName ? ` (${p.teacherName})` : ''}`)
+            .join('، ');
+          throw new HttpError(
+            400,
+            `لا يمكن إرسال الاستمارة المكتملة إلى الإدارة قبل استكمال جميع التوقيعات الإلكترونية المطلوبة (ينقص توقيع: ${missingNames}).`
           );
         }
 
@@ -4119,7 +4576,8 @@ export function createSanabelRequestHandler(dbOrRaw, options = {}) {
         const saved = await runInTransaction(db, async () => {
           const now = new Date().toISOString();
           const existing = await db.get(
-              `SELECT id, validation_status, version FROM assessments
+              `SELECT id, validation_status, version, teacher_signature_data_url, teacher_signed_at, teacher_signed_by
+               FROM assessments
                WHERE child_id = ? AND school_year_id = ? AND period_id = ? AND specialty = ?`
             , childId, activeYear.id, periodId, specialty);
 
@@ -4134,6 +4592,25 @@ export function createSanabelRequestHandler(dbOrRaw, options = {}) {
             b.expectedVersion !== undefined && b.expectedVersion !== null
               ? Number(b.expectedVersion)
               : null;
+
+          let nextSigDataUrl = existing?.teacher_signature_data_url || null;
+          let nextSignedAt = existing?.teacher_signed_at || null;
+          let nextSignedBy = existing?.teacher_signed_by || null;
+
+          if (b.signatureDataUrl && user.role === 'teacher') {
+            nextSigDataUrl = validateSignatureDataUrl(b.signatureDataUrl);
+            nextSignedAt = now;
+            nextSignedBy = user.id;
+          }
+
+          if (submitNow && user.role === 'teacher') {
+            if (!nextSigDataUrl || nextSignedBy !== user.id) {
+              throw new HttpError(
+                400,
+                'لا يمكن إرسال الاستمارة إلى الإدارة قبل إضافة وتأكيد توقيعك الإلكتروني.'
+              );
+            }
+          }
 
           let assessmentId;
           let nextStatus = submitNow ? 'submitted' : 'draft';
@@ -4179,6 +4656,7 @@ export function createSanabelRequestHandler(dbOrRaw, options = {}) {
                    general_notes = ?, difficulties = ?, support_needed = ?,
                    recommendations = ?, share_with_parent = ?,
                    validation_status = ?, submitted_at = COALESCE(?, submitted_at),
+                   teacher_signature_data_url = ?, teacher_signed_at = ?, teacher_signed_by = ?,
                    version = ?, updated_at = ?
                WHERE id = ?`
             , user.id,
@@ -4192,6 +4670,9 @@ export function createSanabelRequestHandler(dbOrRaw, options = {}) {
               shareWithParent,
               nextStatus,
               submitNow ? now : null,
+              nextSigDataUrl,
+              nextSignedAt,
+              nextSignedBy,
               nextVersion,
               now,
               assessmentId);
@@ -4201,8 +4682,9 @@ export function createSanabelRequestHandler(dbOrRaw, options = {}) {
               `INSERT INTO assessments
                (id, child_id, teacher_id, teacher_name_snapshot, class_id, level_id, school_year_id, period_id, specialty,
                 general_notes, difficulties, support_needed, recommendations, share_with_parent,
-                validation_status, submitted_at, version, created_at, updated_at)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`
+                validation_status, submitted_at, teacher_signature_data_url, teacher_signed_at, teacher_signed_by,
+                version, created_at, updated_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`
             , assessmentId,
               childId,
               user.id,
@@ -4219,6 +4701,9 @@ export function createSanabelRequestHandler(dbOrRaw, options = {}) {
               shareWithParent,
               nextStatus,
               submitNow ? now : null,
+              nextSigDataUrl,
+              nextSignedAt,
+              nextSignedBy,
               now,
               now);
           }
@@ -4248,6 +4733,9 @@ export function createSanabelRequestHandler(dbOrRaw, options = {}) {
             validationStatus: nextStatus,
             version: nextVersion,
             evaluatedCount: entries.length,
+            teacherSignatureDataUrl: nextSigDataUrl,
+            teacherSignedAt: nextSignedAt,
+            teacherSignedBy: nextSignedBy,
           };
         });
 

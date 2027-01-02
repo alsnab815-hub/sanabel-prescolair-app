@@ -440,6 +440,27 @@ export type CompletionStatusCode =
   | 'partiellement_complete'
   | 'complete';
 
+export interface ChildCertificateDto {
+  id: string;
+  code:
+    | 'autonomy'
+    | 'perseverance'
+    | 'patience'
+    | 'little_artist'
+    | 'little_creator'
+    | 'communication'
+    | 'logical_thinking'
+    | 'cooperation';
+  titleAr: string;
+  titleFr: string;
+  messageAr: string;
+  messageFr: string;
+  reasonAr: string;
+  reasonFr: string;
+  accentColor: string;
+  scorePercent: number;
+}
+
 export interface ReportContributorDto {
   teacherId: string;
   teacherName: string;
@@ -451,6 +472,8 @@ export interface ReportContributorDto {
   difficulties: string;
   supportNeeded: string;
   recommendations: string;
+  teacherSignatureDataUrl?: string | null;
+  teacherSignedAt?: string | null;
 }
 
 export interface FormTeacherProgressDto {
@@ -471,6 +494,13 @@ export interface TeacherFormProgressSummaryDto {
   ownPartPercent: number;
   ownEvaluatedCount: number;
   ownRequiredCount: number;
+  ownSigned?: boolean;
+  signedPartsCount?: number;
+  allRequiredSignaturesComplete?: boolean;
+  unsignedParts?: Array<{
+    specialty: Specialty;
+    teacherName: string;
+  }>;
   totalRequiredSkills?: number;
   totalEvaluatedSkills?: number;
   completedParts?: Array<{
@@ -875,6 +905,7 @@ export interface ParentPortalResponse {
   periodComparison?: ChildPeriodComparisonDto;
   feedback?: ParentFeedbackDto | null;
   contributors: ReportContributorDto[];
+  certificates?: ChildCertificateDto[];
   completion?: {
     status: CompletionStatusCode;
     labelFr: string;
@@ -895,6 +926,8 @@ export interface ParentPortalResponse {
     sentToParentAt?: string | null;
     viewedByParentAt?: string | null;
     version?: number | null;
+    teacherSignatureDataUrl?: string | null;
+    teacherSignedAt?: string | null;
     domains: ParentDomainReportDto[];
     notes: {
       generalNotes: string;
