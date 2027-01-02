@@ -1679,10 +1679,20 @@ export function createSanabelRequestHandler(dbOrRaw, options = {}) {
       // 1. المصادقة والجلسات (/api/auth/*)
       // =========================================================================
       if (pathname === '/api/health' && method === 'GET') {
+        let dbAlive = undefined;
+        if (url.searchParams.get('ping') === 'db') {
+          try {
+            await db.get('SELECT 1 AS alive');
+            dbAlive = true;
+          } catch {
+            dbAlive = false;
+          }
+        }
         sendJson(res, 200, {
           ok: true,
           institution: 'Institution Al-Sanabel',
           driver: db.driver,
+          ...(dbAlive !== undefined ? { dbAlive } : {}),
         });
         return;
       }
