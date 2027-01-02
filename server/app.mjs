@@ -7,6 +7,13 @@ import { uid } from './ids.mjs';
 import { ensureDbClient, parseJsonArray } from './dbClient.mjs';
 import { REQUIRED_SANABEL_TABLES } from './pgAdapter.mjs';
 import {
+  getAdminAiGovernance,
+  getAiSettings,
+  handleSanabelAiChat,
+  resolveAuthorizedSpaceMode,
+} from './sanabel-ai/index.mjs';
+import { getActiveAiProviderInfo } from './sanabel-ai/provider.mjs';
+import {
   buildCorsHeaders,
   buildSecurityHeaders,
   buildSessionCookie,
@@ -5578,6 +5585,114 @@ export function createSanabelRequestHandler(dbOrRaw, options = {}) {
           },
           selectedPeriodId: selectedPeriod?.id || null,
         });
+        return;
+      }
+
+      // =========================================================================
+      // المساعد الذكي المركزي Sanabel AI (محادثات مؤقتة Ephemeral بدون تخزين رسائل في DB)
+      // =========================================================================
+      if (pathname === '/api/ai/status' && method === 'GET') {
+        const { row: user } = await requireRole(req, 'admin', 'teacher', 'parent');
+        const requestedMode = url.searchParams.get('spaceMode') || '';
+        const spaceMode = resolveAuthorizedSpaceMode(user.role, requestedMode);
+        const settings = await getAiSettings(db);
+        const providerInfo = getActiveAiProviderInfo();
+        const limitMap = {
+          admin: settings.dailyLimitAdmin,
+          teacher: settings.dailyLimitTeacher,
+          parent: settings.dailyLimitParent,
+          child: settings.dailyLimitChild,
+        };
+        const dailyLimit = limitMap[spaceMode] ?? 30;
+        const todayIsoStart = new Date().toISOString().slice(0, 10) + 'T00:00:00.000Z';
+        const usedRow = await db.get(
+          `SELECT COUNT(*) AS cnt FROM ai_usage_logs WHERE user_id = ? AND created_at >= ?`,
+          user.id,
+          todayIsoStart
+        );
+        const usedToday = Number(usedRow?.cnt || 0);
+        const enabledForUser =
+          user.role === 'admin'
+            ? true
+            : settings.isEnabled &&
+              (spaceMode === 'teacher'
+                ? settings.allowTeacher
+                : spaceMode === 'child'
+                  ? settings.allowChild
+                  : settings.allowParent);
+
+        sendJson(res, 200, {
+          enabled: enabledForUser,
+          globalEnabled: settings.isEnabled,
+          allowChildMode: user.role === 'admin' || (settings.isEnabled && settings.allowChild),
+          spaceMode,
+          dailyLimit,
+          usedToday,
+          remainingToday: Math.max(0, dailyLimit - usedToday),
+          provider: providerInfo.provider,
+          model: providerInfo.model,
+          ephemeral: true,
+        });
+        return;
+      }
+
+      if (pathname === '/api/ai/chat' && method === 'POST') {
+        const { row: user } = await requireRole(req, 'admin', 'teacher', 'parent');
+        const b = await readJsonBody(req);
+        const result = await handleSanabelAiChat(db, {
+          user,
+          requestedSpaceMode: b.spaceMode,
+          message: b.message,
+          history: b.history,
+        });
+        sendJson(res, result.status, result.body);
+        return;
+      }
+
+      if (pathname === '/api/admin/ai/governance' && method === 'GET') {
+        await requireRole(req, 'admin');
+        const gov = await getAdminAiGovernance(db);
+        sendJson(res, 200, gov);
+        return;
+      }
+
+      if (pathname === '/api/admin/ai/settings' && method === 'PUT') {
+        await requireRole(req, 'admin');
+        const b = await readJsonBody(req);
+        const cur = await getAiSettings(db);
+        const clamp = (val, min, max, fallback) => {
+          const n = Number(val);
+          if (!Number.isFinite(n)) return fallback;
+          return Math.max(min, Math.min(max, Math.round(n)));
+        };
+        const isEnabled = b.isEnabled !== undefined ? Boolean(b.isEnabled) : cur.isEnabled;
+        const allowTeacher = b.allowTeacher !== undefined ? Boolean(b.allowTeacher) : cur.allowTeacher;
+        const allowParent = b.allowParent !== undefined ? Boolean(b.allowParent) : cur.allowParent;
+        const allowChild = b.allowChild !== undefined ? Boolean(b.allowChild) : cur.allowChild;
+        const dailyLimitAdmin = clamp(b.dailyLimitAdmin, 5, 1000, cur.dailyLimitAdmin);
+        const dailyLimitTeacher = clamp(b.dailyLimitTeacher, 5, 500, cur.dailyLimitTeacher);
+        const dailyLimitParent = clamp(b.dailyLimitParent, 5, 200, cur.dailyLimitParent);
+        const dailyLimitChild = clamp(b.dailyLimitChild, 5, 200, cur.dailyLimitChild);
+        const retentionDays = clamp(b.retentionDays, 7, 90, cur.retentionDays);
+
+        await db.run(
+          `UPDATE ai_settings
+           SET is_enabled = ?, allow_teacher = ?, allow_parent = ?, allow_child = ?,
+               daily_limit_admin = ?, daily_limit_teacher = ?, daily_limit_parent = ?, daily_limit_child = ?,
+               retention_days = ?, updated_at = CURRENT_TIMESTAMP
+           WHERE id = 1`,
+          isEnabled,
+          allowTeacher,
+          allowParent,
+          allowChild,
+          dailyLimitAdmin,
+          dailyLimitTeacher,
+          dailyLimitParent,
+          dailyLimitChild,
+          retentionDays
+        );
+        const gov = await getAdminAiGovernance(db);
+        sendJson(res, 200, { ok: true, ...gov });
         return;
       }
 

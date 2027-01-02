@@ -7,6 +7,7 @@ import { OfficialLoginPage } from '../features/auth/OfficialLoginPage';
 import { AdministrationPage } from '../features/admin/AdministrationPage';
 import { EducatorFormPage } from '../features/educator/EducatorFormPage';
 import { OfficialParentPortalPage } from '../features/parent/OfficialParentPortalPage';
+import { SanabelAiWidget } from '../features/ai/SanabelAiWidget';
 
 export function AppRoutes() {
   const { user, authChecked } = useAuth();
@@ -58,6 +59,7 @@ export function AppRoutes() {
           )}
           <Route path="*" element={<Navigate to={homePath} replace />} />
         </Routes>
+        <SanabelAiWidget />
       </div>
     </BrowserRouter>
   );

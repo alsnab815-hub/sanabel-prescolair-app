@@ -326,6 +326,36 @@ function initSchema(db) {
       updated_at TEXT NOT NULL DEFAULT (datetime('now')),
       UNIQUE (child_id, absence_date, session_period)
     );
+
+    -- 23. إعدادات وحوكمة المساعد الذكي المركزي Sanabel AI
+    CREATE TABLE IF NOT EXISTS ai_settings (
+      id INTEGER PRIMARY KEY CHECK (id = 1),
+      is_enabled INTEGER NOT NULL DEFAULT 1,
+      allow_teacher INTEGER NOT NULL DEFAULT 1,
+      allow_parent INTEGER NOT NULL DEFAULT 1,
+      allow_child INTEGER NOT NULL DEFAULT 1,
+      daily_limit_admin INTEGER NOT NULL DEFAULT 150,
+      daily_limit_teacher INTEGER NOT NULL DEFAULT 60,
+      daily_limit_parent INTEGER NOT NULL DEFAULT 30,
+      daily_limit_child INTEGER NOT NULL DEFAULT 25,
+      retention_days INTEGER NOT NULL DEFAULT 30,
+      updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+    INSERT OR IGNORE INTO ai_settings (id) VALUES (1);
+
+    CREATE TABLE IF NOT EXISTS ai_usage_logs (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      user_role TEXT NOT NULL CHECK (user_role IN ('admin', 'teacher', 'parent')),
+      space_mode TEXT NOT NULL CHECK (space_mode IN ('admin', 'teacher', 'parent', 'child')),
+      provider TEXT NOT NULL DEFAULT 'sanabel_local',
+      model TEXT NOT NULL DEFAULT 'grounded-v1',
+      prompt_tokens INTEGER NOT NULL DEFAULT 0,
+      completion_tokens INTEGER NOT NULL DEFAULT 0,
+      estimated_cost_usd REAL NOT NULL DEFAULT 0,
+      used_db_context INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
   `);
 }
 

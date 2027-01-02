@@ -22,6 +22,7 @@ import {
   School,
   Search,
   Send,
+  Sparkles,
   Trash2,
   UserCheck,
   Users,
@@ -59,6 +60,7 @@ import { OfficialInstitutionStamp } from '../../components/ui/OfficialInstitutio
 import { AdminAnnouncementsPanel } from '../announcements/AdminAnnouncementsPanel';
 import { AdminLessonPlansPanel } from './AdminLessonPlansPanel';
 import { AdminAbsencesPanel } from './AdminAbsencesPanel';
+import { AdminAiGovernancePanel } from './AdminAiGovernancePanel';
 import {
   downloadCredentialsTextFile,
   downloadOfficialChildReportPdfDirect,
@@ -91,6 +93,7 @@ type AdminTab =
   | 'curriculum'
   | 'lesson_plans'
   | 'absences'
+  | 'sanabel_ai'
   | 'results'
   | 'announcements'
   | 'duas'
@@ -1043,6 +1046,12 @@ export function AdministrationPage() {
       icon: Calendar,
     },
     {
+      id: 'sanabel_ai',
+      labelAr: 'Sanabel AI',
+      labelFr: 'Assistant IA',
+      icon: Sparkles,
+    },
+    {
       id: 'results',
       labelAr: 'استمارات التقييم والاكتمال',
       labelFr: 'Fiches & Statut',
@@ -1194,6 +1203,7 @@ export function AdministrationPage() {
       {tab === 'lesson_plans' && (
         <AdminLessonPlansPanel institution={data.institution} />
       )}
+      {tab === 'sanabel_ai' && <AdminAiGovernancePanel />}
       {tab === 'absences' && (
         <AdminAbsencesPanel
           classes={data.classes.map((c) => ({

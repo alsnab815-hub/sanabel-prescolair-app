@@ -15,6 +15,7 @@ import {
   School,
   Send,
   Settings,
+  Sparkles,
   UserCheck,
   Users,
 } from 'lucide-react';
@@ -30,6 +31,7 @@ export type HubSectionId =
   | 'curriculum'
   | 'lesson_plans'
   | 'absences'
+  | 'sanabel_ai'
   | 'results'
   | 'announcements'
   | 'duas'
@@ -295,6 +297,16 @@ export function AdminHubHome({
       borderHover: 'hover:border-[#7A1C32]/50',
     },
     {
+      id: 'sanabel_ai',
+      target: 'sanabel_ai',
+      titleAr: 'إعدادات ومراقبة Sanabel AI',
+      subtitle: 'التحكم في المساعد الذكي، الحدود اليومية، ومراقبة الاستهلاك والتكلفة',
+      icon: Sparkles,
+      iconBg: 'bg-[#14161D]',
+      iconColor: 'text-[#E8C97E]',
+      borderHover: 'hover:border-[#B8862D]/60',
+    },
+    {
       id: 'credentials',
       target: 'credentials',
       titleAr: 'التقارير وطباعة بيانات الدخول',
@@ -532,7 +544,7 @@ export function AdminHubHome({
               title: 'التقييم والمتابعة التربوية',
               subtitle: 'الإحصائيات، استمارات المكتسبات، المتابعة، والمناهج',
               accent: 'bg-[#7A1C32]',
-              ids: ['dashboard', 'results', 'absences', 'lesson_plans', 'followup', 'curriculum'],
+              ids: ['dashboard', 'results', 'absences', 'sanabel_ai', 'lesson_plans', 'followup', 'curriculum'],
             },
             {
               title: 'الأطفال والأطر التربوية والأقسام',
