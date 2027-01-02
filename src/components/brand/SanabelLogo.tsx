@@ -8,6 +8,7 @@ export function SanabelLogo({
   compact = false,
   inverted = false,
   forReport = false,
+  circularCrop = false,
   institutionOverride,
 }: {
   size?: number;
@@ -15,6 +16,7 @@ export function SanabelLogo({
   compact?: boolean;
   inverted?: boolean;
   forReport?: boolean;
+  circularCrop?: boolean;
   institutionOverride?: InstitutionSettingsDto | null;
 }) {
   const auth = useAuth();
@@ -48,10 +50,14 @@ export function SanabelLogo({
   return (
     <div className="inline-flex items-center gap-3 select-none">
       <div
-        className={`shrink-0 overflow-hidden rounded-2xl shadow-sm ring-1 ${
-          inverted
-            ? 'bg-white/95 ring-white/40'
-            : 'bg-white ring-sage-200'
+        className={`shrink-0 overflow-hidden ${
+          circularCrop
+            ? 'rounded-full bg-[#5A1123]'
+            : `rounded-2xl shadow-sm ring-1 ${
+                inverted
+                  ? 'bg-white/95 ring-white/40'
+                  : 'bg-white ring-sage-200'
+              }`
         }`}
         style={{ width: size, height: size }}
       >
@@ -60,7 +66,11 @@ export function SanabelLogo({
             src={activeImgSrc}
             alt={inst.nameAr}
             onError={handleImgError}
-            className="h-full w-full object-contain p-1"
+            className={
+              circularCrop
+                ? 'h-full w-full rounded-full object-cover object-center'
+                : 'h-full w-full object-contain p-1'
+            }
           />
         ) : (
           <svg

@@ -221,10 +221,23 @@ export function OfficialLoginPage() {
               </svg>
 
               <div className="relative z-10">
-                {/* ميدالية الشعار الرسمي لمؤسسة السنابل */}
-                <div className="mx-auto inline-flex items-center justify-center rounded-full bg-gradient-to-br from-[#F3DC9B] via-[#C89B3C] to-[#9E7422] p-[3px] shadow-[0_10px_28px_rgba(0,0,0,0.28)]">
-                  <div className="flex items-center justify-center rounded-full bg-white p-2 ring-2 ring-white/80">
-                    <SanabelLogo size={92} />
+                {/* حاوية مربعة فخمة بخلفية عنابية + إطار دائري ذهبي معدني لامع + قصّ دائري للشعار الأصلي */}
+                <div className="relative mx-auto flex h-[120px] w-[120px] items-center justify-center rounded-2xl border border-[#E5C878]/45 bg-gradient-to-br from-[#6D172C] via-[#541021] to-[#3B0915] shadow-[0_14px_30px_rgba(0,0,0,0.34),inset_0_1px_1px_rgba(255,255,255,0.18)]">
+                  {/* لمعة إضاءة ناعمة داخل الحاوية المربعة */}
+                  <div
+                    aria-hidden="true"
+                    className="pointer-events-none absolute inset-0 rounded-2xl bg-[radial-gradient(circle_at_30%_20%,rgba(243,220,155,0.18),transparent_62%)]"
+                  />
+                  {/* الإطار الدائري الذهبي اللامع بتأثير معدني وانعكاس ضوئي */}
+                  <div className="relative flex items-center justify-center rounded-full bg-[linear-gradient(135deg,#FFF5CC_0%,#DFB145_26%,#9B6D17_50%,#F6DC8C_74%,#B98826_100%)] p-[3px] shadow-[0_0_18px_rgba(229,200,120,0.35),inset_0_1px_2px_rgba(255,255,255,0.85)]">
+                    <div className="relative overflow-hidden rounded-full bg-[#4E0F1F] ring-1 ring-[#3A0915]/60">
+                      <SanabelLogo size={96} circularCrop />
+                      {/* انعكاس ضوئي زجاجي خفيف أعلى الدائرة */}
+                      <div
+                        aria-hidden="true"
+                        className="pointer-events-none absolute inset-0 rounded-full bg-[linear-gradient(145deg,rgba(255,255,255,0.22)_0%,rgba(255,255,255,0)_42%)]"
+                      />
+                    </div>
                   </div>
                 </div>
 
