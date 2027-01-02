@@ -32,21 +32,36 @@ export function hashSessionToken(token) {
   return crypto.createHash('sha256').update(String(token)).digest('hex');
 }
 
-function getPinVaultKey() {
-  const seed =
-    String(process.env.SANABEL_PIN_VAULT_KEY || '').trim() ||
-    String(process.env.SANABEL_ADMIN_PASSWORD || '').trim() ||
-    'sanabel-preschool-pin-vault-v1';
+const STABLE_PIN_VAULT_SEED = 'sanabel-preschool-pin-vault-v1';
+
+function derivePinVaultKey(seed) {
   return crypto.createHash('sha256').update(`sanabel_vault_v1:${seed}`).digest();
 }
 
+function getPrimaryPinVaultKey() {
+  const seed =
+    String(process.env.SANABEL_PIN_VAULT_KEY || '').trim() ||
+    STABLE_PIN_VAULT_SEED;
+  return derivePinVaultKey(seed);
+}
+
+function getCandidatePinVaultKeys() {
+  const seeds = [];
+  const explicit = String(process.env.SANABEL_PIN_VAULT_KEY || '').trim();
+  if (explicit) seeds.push(explicit);
+  seeds.push(STABLE_PIN_VAULT_SEED);
+  const adminPwd = String(process.env.SANABEL_ADMIN_PASSWORD || '').trim();
+  if (adminPwd && !seeds.includes(adminPwd)) seeds.push(adminPwd);
+  return seeds.map(derivePinVaultKey);
+}
+
 /**
- * تشفير رمز الدخول بـ AES-256-GCM لحفظه مشفراً (غير مكشوف) وإتاحة معاينته/طباعته
- * للإدارة فقط دون الحاجة لتغيير كلمة المرور عند كل طباعة أو تحديث.
+ * تشفير رمز الدخول بـ AES-256-GCM بمفتاح ثابت لا يتغير مع التحديثات أو تغيير كلمة مرور المدير،
+ * لضمان بقاء بيانات الدخول قابلة للمعاينة والطباعة للإدارة دون ظهورها كـ «مشفّرة» بعد أي تحديث.
  */
 export function encryptPinForVault(plainPin) {
   if (!plainPin) return null;
-  const key = getPinVaultKey();
+  const key = getPrimaryPinVaultKey();
   const iv = crypto.randomBytes(12);
   const cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
   const encrypted = Buffer.concat([cipher.update(String(plainPin), 'utf8'), cipher.final()]);
@@ -56,21 +71,24 @@ export function encryptPinForVault(plainPin) {
 
 export function decryptPinFromVault(stored) {
   if (!stored || typeof stored !== 'string' || !stored.startsWith('aes256gcm$')) return null;
-  try {
-    const parts = stored.split('$');
-    if (parts.length !== 4) return null;
-    const [, ivHex, tagHex, dataHex] = parts;
-    const key = getPinVaultKey();
-    const decipher = crypto.createDecipheriv('aes-256-gcm', key, Buffer.from(ivHex, 'hex'));
-    decipher.setAuthTag(Buffer.from(tagHex, 'hex'));
-    const dec = Buffer.concat([
-      decipher.update(Buffer.from(dataHex, 'hex')),
-      decipher.final(),
-    ]);
-    return dec.toString('utf8');
-  } catch {
-    return null;
+  const parts = stored.split('$');
+  if (parts.length !== 4) return null;
+  const [, ivHex, tagHex, dataHex] = parts;
+  const iv = Buffer.from(ivHex, 'hex');
+  const tag = Buffer.from(tagHex, 'hex');
+  const data = Buffer.from(dataHex, 'hex');
+
+  for (const key of getCandidatePinVaultKeys()) {
+    try {
+      const decipher = crypto.createDecipheriv('aes-256-gcm', key, iv);
+      decipher.setAuthTag(tag);
+      const dec = Buffer.concat([decipher.update(data), decipher.final()]);
+      return dec.toString('utf8');
+    } catch {
+      // نجرب المفتاح التالي (دعم كامل للحسابات السابقة دون تغيير أي كلمة مرور)
+    }
   }
+  return null;
 }
 
 /**
